@@ -864,6 +864,9 @@
     <data name="Settings_Appearance_Glass_Align_Close" xml:space="preserve">
         <value>Close</value>
     </data>
+    <data name="Settings_Appearance_Glass_ResetFace" xml:space="preserve">
+        <value>Restore native face tint</value>
+    </data>
     <data name="Settings_Appearance_Glass_Reset" xml:space="preserve">
         <value>Reset glass parameters</value>
     </data>
@@ -1636,13 +1639,13 @@ Copy current data to default folder? Choosing "Switch without migrating" starts 
     <value>Clarity</value>
   </data>
   <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
-    <value>0% is clearest; 100% strengthens the fill and tint</value>
+    <value>Move left for detail, right to mix in more blurred background. Face opacity controls tint.</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
     <value>Face opacity</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
-    <value>Strength of the material face over the backdrop; 100% is the original recipe</value>
+    <value>At 0% only the optics apply. Increase to blend in face brightness and fill.</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
     <value>Face brightness</value>

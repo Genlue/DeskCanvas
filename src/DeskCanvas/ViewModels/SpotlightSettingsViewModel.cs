@@ -1038,7 +1038,13 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         }
     }
 
-    private double clarityDraft, faceOpacityDraft, faceGainDraft, highlightScaleDraft, edgeBiasDraft, ringScaleDraft;
+    private double opticalClarityDraft, clarityDraft, faceOpacityDraft, faceGainDraft, highlightScaleDraft, edgeBiasDraft, ringScaleDraft;
+
+    public double GlassOpticalClarity
+    {
+        get => opticalClarityDraft;
+        set => SetGlassDraft(ref opticalClarityDraft, value);
+    }
 
     public double GlassClarity
     {
@@ -1085,7 +1091,7 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
     }
 
     /// <summary>
-    /// Persist the six optics sliders as one override record. Anything the launcher has not
+    /// Persist the optics sliders as one override record. Anything the launcher has not
     /// overridden yet starts from the global glass parameters, so a single slider move never
     /// silently resets the others to their defaults.
     /// </summary>
@@ -1098,6 +1104,7 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
 
         var next = (baseline with
         {
+            Clarity = opticalClarityDraft,
             BackdropClarity = clarityDraft,
             FaceOpacity = faceOpacityDraft,
             FaceGain = faceGainDraft,
@@ -1143,6 +1150,7 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         // The launcher's own optics, never the widget material's: an unset record means the
         // launcher defaults, so the sliders show what the card is really using.
         var glass = launcher.EffectiveLiquidGlass;
+        opticalClarityDraft = glass.Clarity;
         clarityDraft = glass.BackdropClarity;
         faceOpacityDraft = glass.FaceOpacity;
         faceGainDraft = glass.FaceGain;
@@ -2099,6 +2107,7 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         this.RaisePropertyChanged(nameof(ClipboardCountText));
         this.RaisePropertyChanged(nameof(ClipboardRetentionDays));
         this.RaisePropertyChanged(nameof(ClipboardRetentionUnit));
+        this.RaisePropertyChanged(nameof(GlassOpticalClarity));
         this.RaisePropertyChanged(nameof(GlassClarity));
         this.RaisePropertyChanged(nameof(GlassFaceOpacity));
         this.RaisePropertyChanged(nameof(GlassFaceGain));

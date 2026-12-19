@@ -110,6 +110,7 @@ namespace DeskCanvas.Locales {
         public static string Settings_Appearance_Glass_Align_Vertical => ResourceManager.GetString("Settings_Appearance_Glass_Align_Vertical", resourceCulture);
         public static string Settings_Appearance_Glass_Align_Reset => ResourceManager.GetString("Settings_Appearance_Glass_Align_Reset", resourceCulture);
         public static string Settings_Appearance_Glass_Align_Close => ResourceManager.GetString("Settings_Appearance_Glass_Align_Close", resourceCulture);
+        public static string Settings_Appearance_Glass_ResetFace => ResourceManager.GetString("Settings_Appearance_Glass_ResetFace", resourceCulture);
         public static string Settings_Appearance_Glass_Reset => ResourceManager.GetString("Settings_Appearance_Glass_Reset", resourceCulture);
         public static string Settings_Appearance_Glass_Refresh => ResourceManager.GetString("Settings_Appearance_Glass_Refresh", resourceCulture);
         public static string Settings_General_Update_Title => ResourceManager.GetString("Settings_General_Update_Title", resourceCulture);

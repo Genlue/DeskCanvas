@@ -41,6 +41,9 @@ public partial class Appearance : UserControl
     private void ApplySolidToDark(object? sender, RoutedEventArgs e) =>
         ((AppearanceViewModel)DataContext!).ApplySolidToDark();
 
+    private void ResetGlassFace(object? sender, RoutedEventArgs e) =>
+        ((AppearanceViewModel)DataContext!).ResetGlassFace();
+
     private void ResetLiquidGlass(object? sender, RoutedEventArgs e) =>
         ((AppearanceViewModel)DataContext!).ResetLiquidGlass();
 

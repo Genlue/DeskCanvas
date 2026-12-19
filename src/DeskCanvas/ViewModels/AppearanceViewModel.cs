@@ -332,6 +332,17 @@ public class AppearanceViewModel : ReactiveObject
         UpdateGlass(_ => new LiquidGlassSettings(), commitImmediately: true);
     }
 
+    // Older profiles stored the web demo's three face multipliers explicitly. Offer a
+    // narrow reset without altering capture cadence, resolution, calibration or other optics.
+    public void ResetGlassFace()
+    {
+        var recipe = new LiquidGlassSettings();
+        UpdateGlass(g => g with
+        {
+            FaceOpacity = recipe.FaceOpacity, FaceGain = recipe.FaceGain, FaceFill = recipe.FaceFill
+        }, commitImmediately: true);
+    }
+
     public void RefreshLiquidGlassWallpaper()
     {
         // Force a fresh desktop capture (the normal path reuses a short-lived cache).

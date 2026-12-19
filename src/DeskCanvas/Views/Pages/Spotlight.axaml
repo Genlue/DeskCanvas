@@ -973,10 +973,20 @@
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_Clarity}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_ClarityHint}">
+                        <ui:LabeledSlider Width="264" Margin="14 0 0 0"
+                                          Minimum="0" Maximum="100" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassOpticalClarity}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_Clarity}" />
+                    </controls:Setting>
+
+                    <controls:Setting Icon="{DynamicResource Layers}"
                                       Title="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}"
                                       Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacityHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="200" Step="1"
+                                          Minimum="0" Maximum="100" Step="1"
                                           ShowEditableValue="True" DisplayFormat="F0" Unit="%"
                                           Value="{Binding GlassFaceOpacity}" ValueCommitted="OnGlassCommitted"
                                           AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}" />

@@ -35,21 +35,22 @@ internal static class HyperGlassCheck
     private static void SettingsAndRecipe()
     {
         var def = new LiquidGlassSettings();
-        Check(def.Clarity == 72 && def.FaceOpacity == 100 && def.FaceGain == 100 && def.FaceFill == 100
+        Check(def.Clarity == 72 && def.FaceOpacity == 0 && def.FaceGain == 49 && def.FaceFill == 200
               && def.RimScale == 120 && def.HighlightScale == 30 && def.RingScale == 46
               && def.EdgeBias == 25 && def.ArcSpread == 50 && def.BackdropClarity == 50,
             "new glass defaults match the documented recipe (clarity 72, native tuned knobs)");
 
         var clamped = new LiquidGlassSettings(double.NaN, 500, -5, double.PositiveInfinity, 999, -1, 300,
             double.NaN, 999, 9999, -9999, true, 1, 999).Normalize();
-        Check(clamped.Clarity == 72 && clamped.FaceOpacity == 200 && clamped.FaceGain == 0
-              && clamped.FaceFill == 100 && clamped.RimScale == 200 && clamped.HighlightScale == 0
+        Check(clamped.Clarity == 72 && clamped.FaceOpacity == 100 && clamped.FaceGain == 0
+              && clamped.FaceFill == 200 && clamped.RimScale == 200 && clamped.HighlightScale == 0
               && clamped.RingScale == 200 && clamped.EdgeBias == 25 && clamped.ArcSpread == 200
               && clamped.WallpaperOffsetX == 200 && clamped.WallpaperOffsetY == -200
               && clamped.LiveSamplingInterval == 10 && clamped.BackdropClarity == 100,
             "invalid values are clamped/finite with documented fallbacks");
 
-        var mid = HyperGlassRecipe.Create(new LiquidGlassSettings(Clarity: 50), dark: false);
+        var demo = new LiquidGlassSettings(Clarity: 50, FaceOpacity: 100, FaceGain: 100, FaceFill: 100);
+        var mid = demo.Recipe(dark: false);
         Check(Math.Abs(mid.FillMaxWeight - 0.9f) < 1e-5f && mid.FillMinWeight == 0f
               && Math.Abs(mid.FillMixWeight - 0.5f) < 1e-5f
               && Math.Abs(mid.FaceSaturation - 1.2f) < 1e-5f
@@ -61,7 +62,7 @@ internal static class HyperGlassCheck
         Check(Math.Abs(clear.FillMaxWeight - 0.675f) < 1e-5f && clear.FillMixWeight == 0f && clear.FaceFillAlpha == 0f,
             "clarity 0 drops the fill mix and veil and scales the lighten weight to 0.75×");
 
-        var tinted = HyperGlassRecipe.Create(new LiquidGlassSettings(Clarity: 100), dark: false);
+        var tinted = (demo with { Clarity = 100 }).Recipe(dark: false);
         Check(Math.Abs(tinted.FillMixWeight - 1f) < 1e-5f && Math.Abs(tinted.FaceFillAlpha - 0.5f) < 1e-5f,
             "light clarity 100 pushes fill mix to 1 and the white veil to 0.5");
 
@@ -118,6 +119,28 @@ internal static class HyperGlassCheck
             maxBlurDelta = Math.Max(maxBlurDelta, d);
         }
         Check(maxBlurDelta > 0.03, $"higher LOD samples a genuinely smoothed mip level (max channel delta {maxBlurDelta:F3})");
+
+        using var impulse = MakeSolid(32, 32, SKColors.Black);
+        for (int y = 16; y < 18; y++)
+        for (int x = 16; x < 18; x++) impulse.SetPixel(x, y, SKColors.White);
+        var (kernel, levels) = LiquidGlassAtlas.Build(impulse);
+        using (kernel)
+        {
+            int Tap(int dx, int dy) => kernel.GetPixel((int)levels.Rects[1].Left + 8 + dx,
+                (int)levels.Rects[1].Top + 8 + dy).Red;
+            Check(Tap(0, 0) == 27 && Tap(1, 0) == 23 && Tap(0, -1) == 23 && Tap(-1, 1) == 20
+                  && Tap(0, 2) == 14 && Tap(-2, 0) == 14 && Tap(2, 1) == 0,
+                "13-tap mip impulse distinguishes the native kernel from plain bilinear downscaling");
+        }
+        foreach (var (w, h) in new[] { (1, 19), (23, 1), (37, 53), (129, 71) })
+        {
+            using var solid = MakeSolid(w, h, new SKColor(17, 127, 205));
+            var (pixels, chain) = LiquidGlassAtlas.Build(solid);
+            using (pixels)
+                Check(chain.Rects.Take(chain.LastLevel + 1).All(r =>
+                    pixels.GetPixel((int)r.Right - 1, (int)r.Bottom - 1) == solid.GetPixel(0, 0)),
+                    $"odd/narrow {w}x{h} chain preserves uniform colour up to the clamped border");
+        }
 
         // Small bitmaps must still produce a valid 1x1-terminated chain without reading out of bounds.
         using var tiny = new SKBitmap(new SKImageInfo(2, 1, SKColorType.Bgra8888, SKAlphaType.Opaque));
@@ -287,17 +310,29 @@ internal static class HyperGlassCheck
         Check(deeper.Red > deeper.Blue, "deeper pixels remain on the original side of the boundary");
         splitAtlas.Dispose();
 
-        // Clarity changes the fill blend in the interior.
-        using var gradBase = MakeGradient(w, h);
-        var (gradAtlas, gradLayout) = LiquidGlassAtlas.Build(gradBase);
-        var gradBd = MakeBackdrop(gradAtlas, gradLayout);
-        var clear = LiquidGlassParams.FromSettings(new LiquidGlassSettings(Clarity: 0), 1f, false);
-        var tinted = LiquidGlassParams.FromSettings(new LiquidGlassSettings(Clarity: 100), 1f, false);
-        using var c0 = LiquidGlassPass.RenderBitmap(gradBd, shape, clear, w, h);
-        using var c100 = LiquidGlassPass.RenderBitmap(gradBd, shape, tinted, w, h);
-        Check(Math.Abs(Lum(c100!.GetPixel(w / 2, h / 2)) - Lum(c0!.GetPixel(w / 2, h / 2))) > 12,
-            "clarity visibly changes the interior fill/tint layer");
-        gradAtlas.Dispose();
+        // A flat backdrop cannot acquire a milky tint with the native face disabled. On a
+        // high-contrast pattern the same slider must actually remove spatial detail.
+        using var stripes = MakeSolid(w, h, SKColors.Black);
+        for (int x = 0; x < w; x++)
+            if (x % 16 < 8)
+                for (int y = 0; y < h; y++) stripes.SetPixel(x, y, SKColors.White);
+        var (stripeAtlas, stripeLayout) = LiquidGlassAtlas.Build(stripes);
+        using var stripeOwner = stripeAtlas;
+        foreach (var dark in new[] { false, true })
+        {
+            double previous = double.MaxValue;
+            foreach (var clarity in new[] { 0, 50, 72, 100 })
+            {
+                var optics = LiquidGlassParams.FromSettings(new LiquidGlassSettings(Clarity: clarity), 1f, dark);
+                using var flat = LiquidGlassPass.RenderBitmap(backdrop, shape, optics, w, h);
+                using var pattern = LiquidGlassPass.RenderBitmap(MakeBackdrop(stripeAtlas, stripeLayout), shape, optics, w, h);
+                var contrast = Math.Abs(Lum(pattern!.GetPixel(84, 60)) - Lum(pattern.GetPixel(92, 60)));
+                Check(Math.Abs(Lum(flat!.GetPixel(90, 60)) - 205) < 2 && contrast < previous &&
+                      (clarity != 100 || contrast < 4),
+                    $"clarity {clarity}, dark={dark}: no haze on grey; stripe contrast {contrast:F1}");
+                previous = contrast;
+            }
+        }
         atlas.Dispose();
     }
 

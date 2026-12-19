@@ -22,9 +22,9 @@ namespace DeskCanvas.Core.Models.Settings;
 /// is the 0-100 clarity/tint axis and <see cref="BackdropClarity"/> which is the sampling resolution).
 /// </summary>
 /// <param name="Clarity">通透度 (0-100, default 72): 0 = clearest (less fill/tint), 100 = most tinted.</param>
-/// <param name="FaceOpacity">材质不透明度 (0-200%, default 100): how strongly the face grade replaces the backdrop.</param>
-/// <param name="FaceGain">面层亮度 (0-200%, default 100): scales the face brightness lift.</param>
-/// <param name="FaceFill">面层填充 (0-200%, default 100): scales the face's tinted fill veil only.</param>
+/// <param name="FaceOpacity">材质不透明度 (0-100%, default 0): how strongly the face grade replaces the backdrop.</param>
+/// <param name="FaceGain">面层亮度 (0-200%, default 49): scales the face brightness lift.</param>
+/// <param name="FaceFill">面层填充 (0-200%, default 200): scales the face's tinted fill veil only.</param>
 /// <param name="RimScale">镜面亮边 (0-200%, default 120): scales the white-hot highlight rim.</param>
 /// <param name="HighlightScale">高光强度 (0-200%, default 30): caps the top/bottom highlight mask at 1.7×.</param>
 /// <param name="RingScale">环形弥散 (0-200%, default 46): scales the offset ring shadow.</param>
@@ -37,9 +37,9 @@ namespace DeskCanvas.Core.Models.Settings;
 /// <param name="BackdropClarity">背景采样精度: backdrop sampling scale percentage (100 = native pixels).</param>
 public record LiquidGlassSettings(
     double Clarity = 72,
-    double FaceOpacity = 100,
-    double FaceGain = 100,
-    double FaceFill = 100,
+    double FaceOpacity = 0,
+    double FaceGain = 49,
+    double FaceFill = 200,
     double RimScale = 120,
     double HighlightScale = 30,
     double RingScale = 46,
@@ -113,11 +113,12 @@ public record LiquidGlassSettings(
     /// <summary>Default 通透度.</summary>
     public const double DefaultClarity = 72.0;
 
+    // v17 native property fallbacks, not the WebGL demo (which forces the face on).
     /// <summary>Default 面层亮度 (%).</summary>
-    public const double DefaultFaceGain = 100.0;
+    public const double DefaultFaceGain = 49.0;
 
     /// <summary>Default 面层填充 (%).</summary>
-    public const double DefaultFaceFill = 100.0;
+    public const double DefaultFaceFill = 200.0;
 
     /// <summary>Default 镜面亮边 (%).</summary>
     public const double DefaultRimScale = 120.0;
@@ -165,7 +166,7 @@ public record LiquidGlassSettings(
     public LiquidGlassSettings Normalize() => this with
     {
         Clarity = Clamp(Clarity, 0, 100, DefaultClarity),
-        FaceOpacity = Clamp(FaceOpacity, 0, 200, 100),
+        FaceOpacity = Clamp(FaceOpacity, 0, 100, 0),
         FaceGain = Clamp(FaceGain, 0, 200, DefaultFaceGain),
         FaceFill = Clamp(FaceFill, 0, 200, DefaultFaceFill),
         RimScale = Clamp(RimScale, 0, 200, DefaultRimScale),

@@ -159,6 +159,7 @@
                     <!-- 壁纸与光学快捷操作 -->
                     <WrapPanel Orientation="Horizontal">
                         <Button Content="{x:Static locales:Locale.Settings_Appearance_Glass_Align}" Click="OpenWallpaperAlign" Margin="0 0 8 4" />
+                        <Button Content="{x:Static locales:Locale.Settings_Appearance_Glass_ResetFace}" Click="ResetGlassFace" Margin="0 0 8 4" />
                         <Button Content="{x:Static locales:Locale.Settings_Appearance_Glass_Reset}" Click="ResetLiquidGlass" Margin="0 0 8 4" />
                         <Button Content="{x:Static locales:Locale.Settings_Appearance_Glass_Refresh}" Click="RefreshLiquidGlassWallpaper" Margin="0 0 0 4" />
                     </WrapPanel>
@@ -227,7 +228,7 @@
                         <controls:Setting Title="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}"
                                           Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacityHint}">
                             <controls:LabeledSlider Width="264" Margin="14 0 0 0"
-                                                    Minimum="0" Maximum="200" Step="1"
+                                                    Minimum="0" Maximum="100" Step="1"
                                                     ShowEditableValue="True" DisplayFormat="F0" Unit="%"
                                                     Value="{Binding GlassFaceOpacity}" ValueCommitted="CommitThemeSliders"
                                                     AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}" />
