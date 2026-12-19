@@ -104,9 +104,14 @@ public static class FolderIconService
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct BITMAPINFO
+    private unsafe struct BITMAPINFO
     {
         public BITMAPINFOHEADER bmiHeader;
+        // GetDIBits writes the colour table right after the header (2 RGBQUADs for 1bpp).
+        // Without that trailing storage the 1bpp call in ApplyAlphaFromMask wrote 8 bytes
+        // past this stack local, corrupting neighbouring locals (the mask pointer) and
+        // crashing later in Marshal.Copy with an AccessViolationException.
+        public fixed uint bmiColors[256];
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -1132,22 +1137,30 @@ public static class FolderIconService
             if (pixels[i] != 0) { hasAlpha = true; break; }
         }
         if (hasAlpha || hbmMask == IntPtr.Zero) return;
+        if (width <= 0 || height <= 0 || pixels.Length < (long)width * height * 4) return;
 
         if (GetObject(hbmMask, Marshal.SizeOf<BITMAP>(), out var maskBmp) == 0) return;
 
-        var maskStride = ((Math.Abs(maskBmp.bmWidth) + 31) / 32) * 4;
-        var maskBytes = new byte[maskStride * Math.Abs(maskBmp.bmHeight)];
+        var maskWidth = Math.Abs(maskBmp.bmWidth);
+        var maskHeight = Math.Abs(maskBmp.bmHeight);
+        if (maskWidth <= 0 || maskHeight <= 0 || maskWidth > 4096 || maskHeight > 4096) return;
+
+        var maskStride = ((maskWidth + 31) / 32) * 4;
+        var maskLength = (long)maskStride * maskHeight;
+        if (maskLength <= 0 || maskLength > 64L * 1024 * 1024) return;
+
+        var maskBytes = new byte[maskLength];
         var maskPtr = Marshal.AllocHGlobal(maskBytes.Length);
         try
         {
             var bmi = new BITMAPINFO();
             bmi.bmiHeader.biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>();
-            bmi.bmiHeader.biWidth = Math.Abs(maskBmp.bmWidth);
-            bmi.bmiHeader.biHeight = -Math.Abs(maskBmp.bmHeight);
+            bmi.bmiHeader.biWidth = maskWidth;
+            bmi.bmiHeader.biHeight = -maskHeight;
             bmi.bmiHeader.biPlanes = 1;
             bmi.bmiHeader.biBitCount = 1;
 
-            if (GetDIBits(hdc, hbmMask, 0, (uint)Math.Abs(maskBmp.bmHeight), maskPtr, ref bmi, 0) == 0) return;
+            if (GetDIBits(hdc, hbmMask, 0, (uint)maskHeight, maskPtr, ref bmi, 0) == 0) return;
             Marshal.Copy(maskPtr, maskBytes, 0, maskBytes.Length);
         }
         finally
@@ -1155,9 +1168,11 @@ public static class FolderIconService
             Marshal.FreeHGlobal(maskPtr);
         }
 
-        for (var y = 0; y < height; y++)
+        var copyWidth = Math.Min(width, maskWidth);
+        var copyHeight = Math.Min(height, maskHeight);
+        for (var y = 0; y < copyHeight; y++)
         {
-            for (var x = 0; x < width; x++)
+            for (var x = 0; x < copyWidth; x++)
             {
                 var bitIndex = y * maskStride + x / 8;
                 if (bitIndex >= maskBytes.Length) continue;
