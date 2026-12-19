@@ -332,8 +332,9 @@ public class AppearanceViewModel : ReactiveObject
         UpdateGlass(_ => new LiquidGlassSettings(), commitImmediately: true);
     }
 
-    // Older profiles stored the web demo's three face multipliers explicitly. Offer a
-    // narrow reset without altering capture cadence, resolution, calibration or other optics.
+    // Restore the module's original face recipe (opacity/brightness/fill 100%) for profiles
+    // that saved the experimental 0/49/200 fallbacks, without touching sampling, alignment or
+    // any other optics.
     public void ResetGlassFace()
     {
         var recipe = new LiquidGlassSettings();

@@ -215,16 +215,16 @@ internal static class Program
             Check(provider.SaveAttempts == saves + 1, $"{label}: duplicate completion stays silent");
         }
 
-        vm.GlassFaceOpacity = 100;
-        vm.GlassFaceGain = 100;
-        vm.GlassFaceFill = 100;
+        vm.GlassFaceOpacity = 0;
+        vm.GlassFaceGain = 49;
+        vm.GlassFaceFill = 200;
         vm.GlassBackdropClarity = 95;
         vm.CommitThemeSliders();
         var prior = Disk(path).Theme.EffectiveLiquidGlass;
         vm.ResetGlassFace();
         Pump();
-        Check(Disk(path).Theme.EffectiveLiquidGlass == (prior with { FaceOpacity = 0, FaceGain = 49, FaceFill = 200 }),
-            "native face reset preserves customized sampling, alignment and optical settings");
+        Check(Disk(path).Theme.EffectiveLiquidGlass == (prior with { FaceOpacity = 100, FaceGain = 100, FaceFill = 100 }),
+            "native face reset restores the 100% recipe and preserves customized sampling, alignment and optical settings");
 
         vm.GlassClarity = 45;
         vm.AccentColorHex = "#FFCC5522";

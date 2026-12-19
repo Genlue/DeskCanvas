@@ -1639,25 +1639,25 @@ Copy current data to default folder? Choosing "Switch without migrating" starts 
     <value>Clarity</value>
   </data>
   <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
-    <value>Move left for detail, right to mix in more blurred background. Face opacity controls tint.</value>
+    <value>Drag left to see more background clearly; drag right to strengthen the glass surface's tint and content contrast</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
     <value>Face opacity</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
-    <value>At 0% only the optics apply. Increase to blend in face brightness and fill.</value>
+    <value>Strength of the material face over the backdrop; lower lets more background through, 100 keeps the original recipe</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
     <value>Face brightness</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
-    <value>Brightness scale of the face grade; 100% is the original value</value>
+    <value>Scales the material face tone; 100% is the original value, lower reduces bright wash</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
     <value>Face fill</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
-    <value>Strength of the face's tinted fill veil only</value>
+    <value>Strength of the face's white fill; affects the fill layer only, not highlights or rim</value>
   </data>
   <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
     <value>Specular rim</value>

@@ -1738,25 +1738,25 @@
     <value>通透度</value>
   </data>
   <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
-    <value>向左看清背景，向右混入更多模糊背景；面层染色由下方不透明度控制</value>
+    <value>向左可看清更多背景，向右可增强玻璃表面的色调和内容对比度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
     <value>材质不透明度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
-    <value>0% 只保留折射和模糊等光学效果，调高后叠加面层亮度和填充</value>
+    <value>材质面层叠在背景上的强度。越低背景透出越多，100 保持原配方</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
     <value>面层亮度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
-    <value>面层色调的亮度缩放，100% 为原值</value>
+    <value>材质面层色调的缩放。100 为原值，调低可减少亮面发白</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
     <value>面层填充</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
-    <value>面层染色填充的强度，只影响填充层</value>
+    <value>面层白色填充的强度。只影响填充层，不影响高光与描边</value>
   </data>
   <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
     <value>镜面亮边</value>

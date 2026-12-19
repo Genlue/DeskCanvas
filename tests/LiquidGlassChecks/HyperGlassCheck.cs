@@ -35,15 +35,15 @@ internal static class HyperGlassCheck
     private static void SettingsAndRecipe()
     {
         var def = new LiquidGlassSettings();
-        Check(def.Clarity == 72 && def.FaceOpacity == 0 && def.FaceGain == 49 && def.FaceFill == 200
+        Check(def.Clarity == 72 && def.FaceOpacity == 100 && def.FaceGain == 100 && def.FaceFill == 100
               && def.RimScale == 120 && def.HighlightScale == 30 && def.RingScale == 46
               && def.EdgeBias == 25 && def.ArcSpread == 50 && def.BackdropClarity == 50,
-            "new glass defaults match the documented recipe (clarity 72, native tuned knobs)");
+            "new glass defaults match the documented recipe (clarity 72, face 100%, native tuned knobs)");
 
         var clamped = new LiquidGlassSettings(double.NaN, 500, -5, double.PositiveInfinity, 999, -1, 300,
             double.NaN, 999, 9999, -9999, true, 1, 999).Normalize();
         Check(clamped.Clarity == 72 && clamped.FaceOpacity == 100 && clamped.FaceGain == 0
-              && clamped.FaceFill == 200 && clamped.RimScale == 200 && clamped.HighlightScale == 0
+              && clamped.FaceFill == 100 && clamped.RimScale == 200 && clamped.HighlightScale == 0
               && clamped.RingScale == 200 && clamped.EdgeBias == 25 && clamped.ArcSpread == 200
               && clamped.WallpaperOffsetX == 200 && clamped.WallpaperOffsetY == -200
               && clamped.LiveSamplingInterval == 10 && clamped.BackdropClarity == 100,
@@ -327,9 +327,10 @@ internal static class HyperGlassCheck
                 using var flat = LiquidGlassPass.RenderBitmap(backdrop, shape, optics, w, h);
                 using var pattern = LiquidGlassPass.RenderBitmap(MakeBackdrop(stripeAtlas, stripeLayout), shape, optics, w, h);
                 var contrast = Math.Abs(Lum(pattern!.GetPixel(84, 60)) - Lum(pattern.GetPixel(92, 60)));
-                Check(Math.Abs(Lum(flat!.GetPixel(90, 60)) - 205) < 2 && contrast < previous &&
-                      (clarity != 100 || contrast < 4),
-                    $"clarity {clarity}, dark={dark}: no haze on grey; stripe contrast {contrast:F1}");
+                var flatPixel = flat!.GetPixel(90, 60);
+                Check(flatPixel.Red == flatPixel.Green && flatPixel.Green == flatPixel.Blue
+                      && contrast < previous && (clarity != 100 || contrast < 4),
+                    $"clarity {clarity}, dark={dark}: face stays neutral on grey; stripe contrast {contrast:F1}");
                 previous = contrast;
             }
         }
