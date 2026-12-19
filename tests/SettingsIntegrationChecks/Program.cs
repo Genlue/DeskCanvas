@@ -191,8 +191,8 @@ internal static class Program
         var vm = (AppearanceViewModel)page.DataContext!;
         var cases = new (string Label, Func<double> Preview, Func<AppSettings, double> Saved)[]
         {
-            (Locale.Settings_Appearance_Glass_Blur, () => vm.GlassBlur, s => s.Theme.EffectiveLiquidGlass.Blur),
-            (Locale.Settings_Appearance_Glass_HighlightAngle, () => vm.GlassHighlightAngle, s => s.Theme.EffectiveLiquidGlass.HighlightAngle),
+            (Locale.Settings_Appearance_Glass_Clarity, () => vm.GlassClarity, s => s.Theme.EffectiveLiquidGlass.Clarity),
+            (Locale.Settings_Appearance_Glass_EdgeBias, () => vm.GlassEdgeBias, s => s.Theme.EffectiveLiquidGlass.EdgeBias),
             (Locale.Settings_Appearance_TextShadow_Strength, () => vm.TextShadowStrength, s => s.Theme.TextShadowStrength)
         };
         foreach (var (label, preview, saved) in cases)
@@ -215,14 +215,14 @@ internal static class Program
             Check(provider.SaveAttempts == saves + 1, $"{label}: duplicate completion stays silent");
         }
 
-        vm.GlassBlur = 45;
+        vm.GlassClarity = 45;
         vm.AccentColorHex = "#FFCC5522";
         var beforeConflict = provider.SaveAttempts;
-        Check(vm.GlassBlur == 45 && !vm.CommitThemeSliders() && provider.SaveAttempts == beforeConflict
+        Check(vm.GlassClarity == 45 && !vm.CommitThemeSliders() && provider.SaveAttempts == beforeConflict
             && vm.SettingsError == Locale.Settings_Appearance_SaveConflict,
             "optics draft survives another control save and reports conflict on completion");
         vm.ReloadSettings();
-        Check(vm.GlassBlur == 40 && !vm.HasSettingsError, "explicit reload resets optics preview after conflict");
+        Check(vm.GlassClarity == 40 && !vm.HasSettingsError, "explicit reload resets optics preview after conflict");
     }
 
     /// <summary>

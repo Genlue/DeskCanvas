@@ -1038,7 +1038,7 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         }
     }
 
-    private double clarityDraft, blurDraft, refractionDraft, highlightDraft, vibrancyDraft, dispersionDraft;
+    private double clarityDraft, faceOpacityDraft, faceGainDraft, highlightScaleDraft, edgeBiasDraft, ringScaleDraft;
 
     public double GlassClarity
     {
@@ -1046,34 +1046,34 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         set => SetGlassDraft(ref clarityDraft, value);
     }
 
-    public double GlassBlur
+    public double GlassFaceOpacity
     {
-        get => blurDraft;
-        set => SetGlassDraft(ref blurDraft, value);
+        get => faceOpacityDraft;
+        set => SetGlassDraft(ref faceOpacityDraft, value);
     }
 
-    public double GlassRefraction
+    public double GlassFaceGain
     {
-        get => refractionDraft;
-        set => SetGlassDraft(ref refractionDraft, value);
+        get => faceGainDraft;
+        set => SetGlassDraft(ref faceGainDraft, value);
     }
 
-    public double GlassHighlight
+    public double GlassHighlightScale
     {
-        get => highlightDraft;
-        set => SetGlassDraft(ref highlightDraft, value);
+        get => highlightScaleDraft;
+        set => SetGlassDraft(ref highlightScaleDraft, value);
     }
 
-    public double GlassVibrancy
+    public double GlassEdgeBias
     {
-        get => vibrancyDraft;
-        set => SetGlassDraft(ref vibrancyDraft, value);
+        get => edgeBiasDraft;
+        set => SetGlassDraft(ref edgeBiasDraft, value);
     }
 
-    public double GlassDispersion
+    public double GlassRingScale
     {
-        get => dispersionDraft;
-        set => SetGlassDraft(ref dispersionDraft, value);
+        get => ringScaleDraft;
+        set => SetGlassDraft(ref ringScaleDraft, value);
     }
 
     private void SetGlassDraft(ref double field, double value)
@@ -1099,11 +1099,11 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         var next = (baseline with
         {
             BackdropClarity = clarityDraft,
-            Blur = blurDraft,
-            Refraction = refractionDraft,
-            Highlight = highlightDraft,
-            Vibrancy = vibrancyDraft,
-            Dispersion = dispersionDraft,
+            FaceOpacity = faceOpacityDraft,
+            FaceGain = faceGainDraft,
+            HighlightScale = highlightScaleDraft,
+            EdgeBias = edgeBiasDraft,
+            RingScale = ringScaleDraft,
         }).Normalize();
 
         // The sampling interval is a launcher setting (it belongs to this panel's pipeline), not
@@ -1144,11 +1144,11 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         // launcher defaults, so the sliders show what the card is really using.
         var glass = launcher.EffectiveLiquidGlass;
         clarityDraft = glass.BackdropClarity;
-        blurDraft = glass.Blur;
-        refractionDraft = glass.Refraction;
-        highlightDraft = glass.Highlight;
-        vibrancyDraft = glass.Vibrancy;
-        dispersionDraft = glass.Dispersion;
+        faceOpacityDraft = glass.FaceOpacity;
+        faceGainDraft = glass.FaceGain;
+        highlightScaleDraft = glass.HighlightScale;
+        edgeBiasDraft = glass.EdgeBias;
+        ringScaleDraft = glass.RingScale;
         glassIntervalDraft = launcher.GlassSampleInterval;
     }
 
@@ -2100,11 +2100,11 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         this.RaisePropertyChanged(nameof(ClipboardRetentionDays));
         this.RaisePropertyChanged(nameof(ClipboardRetentionUnit));
         this.RaisePropertyChanged(nameof(GlassClarity));
-        this.RaisePropertyChanged(nameof(GlassBlur));
-        this.RaisePropertyChanged(nameof(GlassRefraction));
-        this.RaisePropertyChanged(nameof(GlassHighlight));
-        this.RaisePropertyChanged(nameof(GlassVibrancy));
-        this.RaisePropertyChanged(nameof(GlassDispersion));
+        this.RaisePropertyChanged(nameof(GlassFaceOpacity));
+        this.RaisePropertyChanged(nameof(GlassFaceGain));
+        this.RaisePropertyChanged(nameof(GlassHighlightScale));
+        this.RaisePropertyChanged(nameof(GlassEdgeBias));
+        this.RaisePropertyChanged(nameof(GlassRingScale));
         RaiseAppearanceChanged();
         RaiseStatusChanged();
     }

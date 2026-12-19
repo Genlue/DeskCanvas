@@ -1632,4 +1632,52 @@ Copy current data to default folder? Choosing "Switch without migrating" starts 
   <data name="Spotlight_RecentLaunches_Header" xml:space="preserve"><value>Recently Opened</value></data>
   <data name="Spotlight_SearchHistory_Header" xml:space="preserve"><value>Recent Searches</value></data>
   <data name="Spotlight_Preview_Label_Searched" xml:space="preserve"><value>Searched</value></data>
+  <data name="Settings_Appearance_Glass_Clarity" xml:space="preserve">
+    <value>Clarity</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
+    <value>0% is clearest; 100% strengthens the fill and tint</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
+    <value>Face opacity</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
+    <value>Strength of the material face over the backdrop; 100% is the original recipe</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
+    <value>Face brightness</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
+    <value>Brightness scale of the face grade; 100% is the original value</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
+    <value>Face fill</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
+    <value>Strength of the face's tinted fill veil only</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
+    <value>Specular rim</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RimScaleHint" xml:space="preserve">
+    <value>Strength of the white-hot top/bottom highlight rim</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RingScale" xml:space="preserve">
+    <value>Ring diffusion</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RingScaleHint" xml:space="preserve">
+    <value>Strength of the downward-shifted ring shadow</value>
+  </data>
+  <data name="Settings_Appearance_Glass_EdgeBias" xml:space="preserve">
+    <value>Edge dark arcs</value>
+  </data>
+  <data name="Settings_Appearance_Glass_EdgeBiasHint" xml:space="preserve">
+    <value>Density of the black arcs on the left/right sides; 0% removes them</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ArcSpread" xml:space="preserve">
+    <value>Arc spread</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ArcSpreadHint" xml:space="preserve">
+    <value>Angular spread of the side dark arcs</value>
+  </data>
 </root>

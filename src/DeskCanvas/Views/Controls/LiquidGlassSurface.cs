@@ -838,8 +838,7 @@ public class LiquidGlassSurface : GlassSurfaceBase
     {
         if (!attached) return;
 
-        var sigma = (float)frame.Theme.EffectiveGlass.Blur * frame.EffectiveBackdropScale / 8f;
-        var margin = (int)MathF.Ceiling(Math.Max(sigma * 3f, 48f));
+        var margin = (int)MathF.Ceiling((float)LiquidGlassSettings.SamplingMarginDips * frame.EffectiveBackdropScale);
         var rect = CaptureRect.FromSize(
             (int)MathF.Round(frame.DesktopX),
             (int)MathF.Round(frame.DesktopY),
@@ -907,14 +906,6 @@ public class LiquidGlassSurface : GlassSurfaceBase
             DesktopWidth = 120 * renderScale, DesktopHeight = 90 * renderScale,
             ScreenWidth = 120 * renderScale, ScreenHeight = 90 * renderScale,
             BackdropScale = renderScale,
-            Theme = frame.Theme with
-            {
-                LiquidGlass = frame.Theme.EffectiveLiquidGlass with
-                {
-                    Blur = frame.Theme.EffectiveLiquidGlass.Blur * 0.35,
-                    Refraction = frame.Theme.EffectiveLiquidGlass.Refraction * 0.35
-                }
-            }
         };
     }
 
@@ -1057,7 +1048,7 @@ public class LiquidGlassSurface : GlassSurfaceBase
             // Memoized: an unchanged frame (same capture, same optics, same box, same shape) reuses
             // the shader built last time instead of rebuilding one and re-uploading the backdrop.
             var shader = owner.AcquireShader(ShaderKeyFor(source, parameters, shape),
-                () => LiquidGlassEffect.Create(source.Backdrop, parameters, shape));
+                () => LiquidGlassEffect.Create(source, parameters, shape));
             if (shader == null)
             {
                 GlassDiagnostics.Event("draw: runtime shader could not be built — drawing the plain backdrop");
@@ -1100,6 +1091,9 @@ public class LiquidGlassSurface : GlassSurfaceBase
             LiquidGlassRenderer.Frame frame, SKRect destination)
         {
             var bitmap = source.Backdrop;
+            var baseRect = source.LevelRects is { Length: > 0 } rects
+                ? rects[0]
+                : new SKRect(0, 0, source.BaseSize.Width, source.BaseSize.Height);
             var scale = source.Scale;
             var left = (frame.DesktopX - source.RegionX) * scale;
             var top = (frame.DesktopY - source.RegionY) * scale;
@@ -1107,13 +1101,13 @@ public class LiquidGlassSurface : GlassSurfaceBase
             var bottom = top + frame.Height * scale;
 
             var sourceRect = new SKRect(
-                Math.Clamp(left, 0, bitmap.Width),
-                Math.Clamp(top, 0, bitmap.Height),
-                Math.Clamp(right, 0, bitmap.Width),
-                Math.Clamp(bottom, 0, bitmap.Height));
+                baseRect.Left + Math.Clamp(left, 0, baseRect.Width),
+                baseRect.Top + Math.Clamp(top, 0, baseRect.Height),
+                baseRect.Left + Math.Clamp(right, 0, baseRect.Width),
+                baseRect.Top + Math.Clamp(bottom, 0, baseRect.Height));
             if (sourceRect.Width <= 0 || sourceRect.Height <= 0)
             {
-                canvas.DrawBitmap(bitmap, destination);
+                canvas.DrawBitmap(bitmap, baseRect, destination);
                 return;
             }
 

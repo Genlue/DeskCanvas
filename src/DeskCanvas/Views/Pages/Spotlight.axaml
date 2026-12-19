@@ -963,64 +963,65 @@
                                Foreground="{DynamicResource SecondaryTextBrush}" />
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Clarity_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Clarity_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_BackdropClarity}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_BackdropClarityHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
                                           Minimum="5" Maximum="100" Step="1"
                                           ShowEditableValue="True" DisplayFormat="F0" Unit="%"
                                           Value="{Binding GlassClarity}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Clarity_Title}" />
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_BackdropClarity}" />
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Blur_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Blur_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacityHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="100" Step="1"
-                                          ShowEditableValue="True" DisplayFormat="F0"
-                                          Value="{Binding GlassBlur}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Blur_Title}" />
+                                          Minimum="0" Maximum="200" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassFaceOpacity}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_FaceOpacity}" />
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Refraction_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Refraction_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_FaceGain}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_FaceGainHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="100" Step="1"
-                                          ShowEditableValue="True" DisplayFormat="F0"
-                                          Value="{Binding GlassRefraction}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Refraction_Title}" />
+                                          Minimum="0" Maximum="200" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassFaceGain}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_FaceGain}" />
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Highlight_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Highlight_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_Highlight}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_HighlightHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="100" Step="1"
-                                          ShowEditableValue="True" DisplayFormat="F0"
-                                          Value="{Binding GlassHighlight}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Highlight_Title}" />
+                                          Minimum="0" Maximum="200" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassHighlightScale}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_Highlight}" />
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Vibrancy_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Vibrancy_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_EdgeBias}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_EdgeBiasHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="100" Step="1"
-                                          ShowEditableValue="True" DisplayFormat="F0"
-                                          Value="{Binding GlassVibrancy}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Vibrancy_Title}" />
+                                          Minimum="0" Maximum="200" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassEdgeBias}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_EdgeBias}" />
                     </controls:Setting>
 
                     <controls:Setting Icon="{DynamicResource Layers}"
-                                      Title="{x:Static locales:Locale.Settings_Spotlight_Glass_Dispersion_Title}"
-                                      Subtitle="{x:Static locales:Locale.Settings_Spotlight_Glass_Dispersion_Subtitle}">
+                                      Title="{x:Static locales:Locale.Settings_Appearance_Glass_RingScale}"
+                                      Subtitle="{x:Static locales:Locale.Settings_Appearance_Glass_RingScaleHint}">
                         <ui:LabeledSlider Width="264" Margin="14 0 0 0"
-                                          Minimum="0" Maximum="100" Step="1"
-                                          ShowEditableValue="True" DisplayFormat="F0"
-                                          Value="{Binding GlassDispersion}" ValueCommitted="OnGlassCommitted"
-                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Spotlight_Glass_Dispersion_Title}" />
+                                          Minimum="0" Maximum="200" Step="1"
+                                          ShowEditableValue="True" DisplayFormat="F0" Unit="%"
+                                          Value="{Binding GlassRingScale}" ValueCommitted="OnGlassCommitted"
+                                          AutomationProperties.Name="{x:Static locales:Locale.Settings_Appearance_Glass_RingScale}" />
                     </controls:Setting>
+
                 </StackPanel>
             </controls:CollapsibleSection.SectionContent>
         </controls:CollapsibleSection>

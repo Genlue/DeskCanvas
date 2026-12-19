@@ -30,6 +30,7 @@
     <Compile Include="../../src/DeskCanvas/Services/GlassCapture/PatchBitmapPool.cs" Link="GlassCapture/PatchBitmapPool.cs" />
     <!-- 液态玻璃核心：背板 + 形状 + 参数 → 材质。CPU 孪生同时是形状几何的参考实现。 -->
     <Compile Include="../../src/DeskCanvas/Services/LiquidGlass/LiquidGlassBackdrop.cs" Link="LiquidGlass/LiquidGlassBackdrop.cs" />
+    <Compile Include="../../src/DeskCanvas/Services/LiquidGlass/LiquidGlassAtlas.cs" Link="LiquidGlass/LiquidGlassAtlas.cs" />
     <Compile Include="../../src/DeskCanvas/Services/LiquidGlass/LiquidGlassShape.cs" Link="LiquidGlass/LiquidGlassShape.cs" />
     <Compile Include="../../src/DeskCanvas/Services/LiquidGlass/LiquidGlassParams.cs" Link="LiquidGlass/LiquidGlassParams.cs" />
     <Compile Include="../../src/DeskCanvas/Services/LiquidGlass/LiquidGlassPass.cs" Link="LiquidGlass/LiquidGlassPass.cs" />

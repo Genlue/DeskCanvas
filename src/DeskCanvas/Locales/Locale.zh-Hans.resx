@@ -1731,4 +1731,52 @@
   <data name="Spotlight_RecentLaunches_Header" xml:space="preserve"><value>最近打开</value></data>
   <data name="Spotlight_SearchHistory_Header" xml:space="preserve"><value>最近搜索</value></data>
   <data name="Spotlight_Preview_Label_Searched" xml:space="preserve"><value>搜索时间</value></data>
+  <data name="Settings_Appearance_Glass_Clarity" xml:space="preserve">
+    <value>通透度</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
+    <value>0% 更清透，100% 增强填充与染色</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
+    <value>材质不透明度</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
+    <value>材质面层叠在背景上的强度，100% 为原配方</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
+    <value>面层亮度</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
+    <value>面层色调的亮度缩放，100% 为原值</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
+    <value>面层填充</value>
+  </data>
+  <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
+    <value>面层染色填充的强度，只影响填充层</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
+    <value>镜面亮边</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RimScaleHint" xml:space="preserve">
+    <value>上下高光白热描边的强度</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RingScale" xml:space="preserve">
+    <value>环形弥散</value>
+  </data>
+  <data name="Settings_Appearance_Glass_RingScaleHint" xml:space="preserve">
+    <value>下移轮廓产生的环形阴影强度</value>
+  </data>
+  <data name="Settings_Appearance_Glass_EdgeBias" xml:space="preserve">
+    <value>边缘暗弧</value>
+  </data>
+  <data name="Settings_Appearance_Glass_EdgeBiasHint" xml:space="preserve">
+    <value>左右两侧黑色弧线的浓度，0% 基本消除</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ArcSpread" xml:space="preserve">
+    <value>暗弧扩散</value>
+  </data>
+  <data name="Settings_Appearance_Glass_ArcSpreadHint" xml:space="preserve">
+    <value>暗弧沿边缘角度的扩散程度</value>
+  </data>
 </root>

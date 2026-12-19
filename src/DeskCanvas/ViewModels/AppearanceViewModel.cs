@@ -70,24 +70,15 @@ public class AppearanceViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(GlassOpticsTitle));
             this.RaisePropertyChanged(nameof(OpacityLevel));
             this.RaisePropertyChanged(nameof(Font));
-            this.RaisePropertyChanged(nameof(GlassBlur));
-            this.RaisePropertyChanged(nameof(GlassRefraction));
-            this.RaisePropertyChanged(nameof(GlassHighlight));
-            this.RaisePropertyChanged(nameof(GlassHighlightAngle));
-            this.RaisePropertyChanged(nameof(GlassHighlightHalfWidth));
-            this.RaisePropertyChanged(nameof(GlassHighlightFeather));
-            this.RaisePropertyChanged(nameof(GlassHighlightFalloff));
-            this.RaisePropertyChanged(nameof(GlassHighlightCornerGap));
-            this.RaisePropertyChanged(nameof(GlassHighlightBottom));
-            this.RaisePropertyChanged(nameof(GlassHighlightSheen));
-            this.RaisePropertyChanged(nameof(GlassHighlightSheenDepth));
-            this.RaisePropertyChanged(nameof(GlassHighlightDarkWidth));
-            this.RaisePropertyChanged(nameof(GlassHighlightDarkAlpha));
-            this.RaisePropertyChanged(nameof(GlassHighlightLightShift));
-            this.RaisePropertyChanged(nameof(GlassHighlightDarkShift));
-            this.RaisePropertyChanged(nameof(GlassCornerContinuity));
-            this.RaisePropertyChanged(nameof(GlassDispersion));
-            this.RaisePropertyChanged(nameof(GlassVibrancy));
+            this.RaisePropertyChanged(nameof(GlassClarity));
+            this.RaisePropertyChanged(nameof(GlassFaceOpacity));
+            this.RaisePropertyChanged(nameof(GlassFaceGain));
+            this.RaisePropertyChanged(nameof(GlassFaceFill));
+            this.RaisePropertyChanged(nameof(GlassRimScale));
+            this.RaisePropertyChanged(nameof(GlassHighlightScale));
+            this.RaisePropertyChanged(nameof(GlassRingScale));
+            this.RaisePropertyChanged(nameof(GlassEdgeBias));
+            this.RaisePropertyChanged(nameof(GlassArcSpread));
             this.RaisePropertyChanged(nameof(GlassBackdropClarity));
             this.RaisePropertyChanged(nameof(LiveSampling));
             this.RaisePropertyChanged(nameof(LiveSamplingInterval));
@@ -183,109 +174,56 @@ public class AppearanceViewModel : ReactiveObject
     }
     private bool opticsExpanded;
 
-    public double GlassBlur
+    public double GlassClarity
     {
-        get => SliderTheme.EffectiveLiquidGlass.Blur;
-        set => UpdateGlass(glass => glass with { Blur = value });
+        get => SliderTheme.EffectiveLiquidGlass.Clarity;
+        set => UpdateGlass(glass => glass with { Clarity = value });
     }
-    public double GlassRefraction
+    public double GlassFaceOpacity
     {
-        get => SliderTheme.EffectiveLiquidGlass.Refraction;
-        set => UpdateGlass(glass => glass with { Refraction = value });
+        get => SliderTheme.EffectiveLiquidGlass.FaceOpacity;
+        set => UpdateGlass(glass => glass with { FaceOpacity = value });
     }
-    public double GlassHighlight
+    public double GlassFaceGain
     {
-        get => SliderTheme.EffectiveLiquidGlass.Highlight;
-        set => UpdateGlass(glass => glass with { Highlight = value });
+        get => SliderTheme.EffectiveLiquidGlass.FaceGain;
+        set => UpdateGlass(glass => glass with { FaceGain = value });
     }
-    public double GlassHighlightAngle
+    public double GlassFaceFill
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightAngle;
-        set => UpdateGlass(glass => glass with { HighlightAngle = value });
+        get => SliderTheme.EffectiveLiquidGlass.FaceFill;
+        set => UpdateGlass(glass => glass with { FaceFill = value });
     }
-    public double GlassHighlightHalfWidth
+    public double GlassRimScale
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightHalfWidth;
-        set => UpdateGlass(glass => glass with { HighlightHalfWidth = value });
+        get => SliderTheme.EffectiveLiquidGlass.RimScale;
+        set => UpdateGlass(glass => glass with { RimScale = value });
     }
-    public double GlassHighlightFeather
+    public double GlassHighlightScale
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightFeather;
-        set => UpdateGlass(glass => glass with { HighlightFeather = value });
+        get => SliderTheme.EffectiveLiquidGlass.HighlightScale;
+        set => UpdateGlass(glass => glass with { HighlightScale = value });
     }
-    public double GlassHighlightFalloff
+    public double GlassRingScale
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightFalloffFactor;
-        set => UpdateGlass(glass => glass with { HighlightFalloffFactor = value });
+        get => SliderTheme.EffectiveLiquidGlass.RingScale;
+        set => UpdateGlass(glass => glass with { RingScale = value });
     }
-    public double GlassHighlightCornerGap
+    public double GlassEdgeBias
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightCornerGap;
-        set => UpdateGlass(glass => glass with { HighlightCornerGap = value });
+        get => SliderTheme.EffectiveLiquidGlass.EdgeBias;
+        set => UpdateGlass(glass => glass with { EdgeBias = value });
     }
-    public double GlassHighlightBottom
+    public double GlassArcSpread
     {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightBottom;
-        set => UpdateGlass(glass => glass with { HighlightBottom = value });
-    }
-    public double GlassHighlightSheen
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightSheen;
-        set => UpdateGlass(glass => glass with { HighlightSheen = value });
-    }
-    public double GlassHighlightSheenDepth
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightSheenDepth;
-        set => UpdateGlass(glass => glass with { HighlightSheenDepth = value });
-    }
-    public double GlassHighlightDarkWidth
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightDarkWidth;
-        set => UpdateGlass(glass => glass with { HighlightDarkWidth = value });
-    }
-    public double GlassHighlightDarkAlpha
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightDarkAlpha;
-        set => UpdateGlass(glass => glass with { HighlightDarkAlpha = value });
-    }
-    public double GlassHighlightLightShift
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightLightShift;
-        set => UpdateGlass(glass => glass with { HighlightLightShift = value });
-    }
-    public double GlassHighlightDarkShift
-    {
-        get => SliderTheme.EffectiveLiquidGlass.HighlightDarkShift;
-        set => UpdateGlass(glass => glass with { HighlightDarkShift = value });
-    }
-    public double GlassCornerContinuity
-    {
-        get => SliderTheme.EffectiveLiquidGlass.CornerContinuity;
-        set => UpdateGlass(glass => glass with { CornerContinuity = value });
-    }
-    public double GlassDispersion
-    {
-        get => SliderTheme.EffectiveLiquidGlass.Dispersion;
-        set => UpdateGlass(glass => glass with { Dispersion = value });
-    }
-    public double GlassVibrancy
-    {
-        get => SliderTheme.EffectiveLiquidGlass.Vibrancy;
-        set => UpdateGlass(glass => glass with { Vibrancy = value });
+        get => SliderTheme.EffectiveLiquidGlass.ArcSpread;
+        set => UpdateGlass(glass => glass with { ArcSpread = value });
     }
     public double GlassBackdropClarity
     {
         get => SliderTheme.EffectiveLiquidGlass.BackdropClarity;
         set => UpdateGlass(glass => glass with { BackdropClarity = value });
     }
-
-    /// <summary>Legacy compatibility aliases</summary>
-    public double GlassEdgeWidth { get => 0; set { } }
-    public double GlassLightAngle { get => GlassHighlightAngle; set => GlassHighlightAngle = value; }
-    public double GlassEdgeTint { get => 0; set { } }
-    public double GlassGlow { get => 0; set { } }
-    public double GlassSpectrum { get => 0; set { } }
-    public double GlassDyeSpread { get => 0; set { } }
 
     /// <summary>Sample the desktop continuously so animated wallpapers stay live behind the glass.</summary>
     public bool LiveSampling
@@ -334,14 +272,10 @@ public class AppearanceViewModel : ReactiveObject
 
     private void RaiseSliderProperties()
     {
-        foreach (var name in new[] { nameof(OpacityLevel), nameof(GlassBlur), nameof(GlassRefraction),
-            nameof(GlassHighlight), nameof(GlassHighlightAngle), nameof(GlassHighlightHalfWidth),
-            nameof(GlassHighlightFeather), nameof(GlassHighlightFalloff), nameof(GlassHighlightCornerGap),
-            nameof(GlassHighlightBottom), nameof(GlassHighlightSheen), nameof(GlassHighlightSheenDepth),
-            nameof(GlassHighlightDarkWidth), nameof(GlassHighlightDarkAlpha),
-            nameof(GlassHighlightLightShift), nameof(GlassHighlightDarkShift),
-            nameof(GlassCornerContinuity), nameof(GlassDispersion),
-            nameof(GlassVibrancy), nameof(GlassBackdropClarity),
+        foreach (var name in new[] { nameof(OpacityLevel), nameof(GlassClarity), nameof(GlassFaceOpacity),
+            nameof(GlassFaceGain), nameof(GlassFaceFill), nameof(GlassRimScale), nameof(GlassHighlightScale),
+            nameof(GlassRingScale), nameof(GlassEdgeBias), nameof(GlassArcSpread),
+            nameof(GlassBackdropClarity),
             nameof(TextShadowStrength), nameof(AccentShift) })
             this.RaisePropertyChanged(name);
     }

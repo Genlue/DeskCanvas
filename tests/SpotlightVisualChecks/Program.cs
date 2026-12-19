@@ -4182,14 +4182,14 @@ internal static class Program
         var widgetGlass = new Theme(
             DarkMode: false, AccentColor: null, OpacityLevel: 1.0, Monochrome: false, UseNativeFrame: false,
             FontFamily: "Segoe UI", Surface: SurfaceStyle.LiquidGlass,
-            LiquidGlass: new LiquidGlassSettings(Blur: 77, BackdropClarity: 33));
+            LiquidGlass: new LiquidGlassSettings(FaceOpacity: 77, BackdropClarity: 33));
         var ownGlass = new LauncherSettings(UseGlobalTheme: true).ResolveTheme(widgetGlass, isDark: false);
-        Check(Math.Abs(ownGlass.EffectiveLiquidGlass.Blur - widgetGlass.EffectiveLiquidGlass.Blur) > 0.001,
-            $"glass: an unset launcher record does not inherit the widget optics ({ownGlass.EffectiveLiquidGlass.Blur} of {widgetGlass.EffectiveLiquidGlass.Blur})");
+        Check(Math.Abs(ownGlass.EffectiveLiquidGlass.FaceOpacity - widgetGlass.EffectiveLiquidGlass.FaceOpacity) > 0.001,
+            $"glass: an unset launcher record does not inherit the widget optics ({ownGlass.EffectiveLiquidGlass.FaceOpacity} of {widgetGlass.EffectiveLiquidGlass.FaceOpacity})");
         var tunedGlass = new LauncherSettings(
-                UseGlobalTheme: true, LiquidGlass: new LiquidGlassSettings(Blur: 12))
+                UseGlobalTheme: true, LiquidGlass: new LiquidGlassSettings(FaceOpacity: 12))
             .ResolveTheme(widgetGlass, isDark: false);
-        Check(Math.Abs(tunedGlass.EffectiveLiquidGlass.Blur - 12) < 0.001,
+        Check(Math.Abs(tunedGlass.EffectiveLiquidGlass.FaceOpacity - 12) < 0.001,
             "glass: the launcher's own optics are what the card renders with");
     }
 
@@ -4542,9 +4542,9 @@ internal static class Program
 
         var glass = new LauncherSettings(
                 UseGlobalTheme: false,
-                LiquidGlass: new LiquidGlassSettings(Blur: 12, BackdropClarity: 55))
+                LiquidGlass: new LiquidGlassSettings(FaceOpacity: 12, BackdropClarity: 55))
             .ResolveTheme(global, false);
-        Check(Math.Abs(glass.EffectiveLiquidGlass.Blur - 12) < 0.001
+        Check(Math.Abs(glass.EffectiveLiquidGlass.FaceOpacity - 12) < 0.001
               && Math.Abs(glass.EffectiveLiquidGlass.BackdropClarity - 55) < 0.001,
             "theme: liquid-glass optics override applies");
 
