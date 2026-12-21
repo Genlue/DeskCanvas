@@ -257,6 +257,25 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
 
     public bool TryOpenNativeApp(string appId)
     {
+        if (string.Equals(appId, "windowscalc", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(appId, "calc", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("calc.exe") { UseShellExecute = true });
+                return true;
+            }
+            catch
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("ms-calculator:") { UseShellExecute = true });
+                    return true;
+                }
+                catch { return false; }
+            }
+        }
+
         if (!NativeAppCatalog.TryGet(appId, out var app))
             return false;
         var dedicatedExe = NativeAppCatalog.FindExecutable(app);
@@ -523,6 +542,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "widgets.getSchema" => await BuildWidgetSchemaAsync(@params?["instanceId"]?.GetValue<string>()).ConfigureAwait(false),
                 "widgets.updateSettings" => await UpdateWidgetSettingsAsync(@params).ConfigureAwait(false),
                 "widgets.openNativeSettings" => await OpenNativeWidgetSettingsAsync(@params?["instanceId"]?.GetValue<string>()).ConfigureAwait(false),
+                "widgets.action" => await ExecuteWidgetActionAsync(@params).ConfigureAwait(false),
                 "widgets.resize" => await ResizeWidgetAsync(@params).ConfigureAwait(false),
                 "widgets.remove" => await RemoveWidgetAsync(@params?["instanceId"]?.GetValue<string>()).ConfigureAwait(false),
                 "widgets.moveToScreen" => await MoveWidgetToScreenAsync(@params).ConfigureAwait(false),
@@ -545,6 +565,9 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "system.openFolder" => OpenSystemFolder(@params?["kind"]?.GetValue<string>()),
                 "system.pickFolder" => await PickFolderAsync(@params?["title"]?.GetValue<string>()),
                 "system.pickImage" => await PickImageFileAsync(@params?["title"]?.GetValue<string>()),
+                "system.pickFiles" => await PickFilesAsync(@params?["title"]?.GetValue<string>(), imagesOnly: false),
+                "system.pickImages" => await PickFilesAsync(@params?["title"]?.GetValue<string>(), imagesOnly: true),
+                "system.listImages" => ListImagesInFolder(@params?["folder"]?.GetValue<string>()),
                 "system.openUrl" => OpenSystemUrl(@params?["url"]?.GetValue<string>()),
                 "system.openNativeApp" => new JsonObject { ["ok"] = TryOpenNativeApp(@params?["app"]?.GetValue<string>() ?? string.Empty) },
                 "system.runningProcesses" => GetRunningProcesses(),

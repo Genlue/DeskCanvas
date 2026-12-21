@@ -28,6 +28,7 @@ internal sealed class BigFolderExpandOverlay : Window
 
     private static BigFolderExpandOverlay? activeInstance;
 
+    private readonly BigFolderView? sourceView;
     private readonly Rect originRect;
     private readonly Rect targetRect;
     private readonly double startRadius;
@@ -38,6 +39,15 @@ internal sealed class BigFolderExpandOverlay : Window
     private readonly DockPanel contentDock;
     private readonly DispatcherTimer animTimer;
     private readonly Stopwatch animWatch = new();
+
+    // Content (re-built in place when the model changes while the overlay is open)
+    private BigFolderModel contentModel;
+    private IReadOnlyList<string> contentPaths;
+    private bool isDarkTheme;
+    private readonly Grid headerGrid;
+    private readonly TextBlock titleBlock;
+    private readonly TextBlock countLabel;
+    private readonly WrapPanel itemsWrap;
 
     private bool isClosing;
     private bool animForward = true;
@@ -51,7 +61,8 @@ internal sealed class BigFolderExpandOverlay : Window
         BigFolderModel model,
         IReadOnlyList<string> paths,
         bool isDark,
-        VisualMode visualMode)
+        VisualMode visualMode,
+        BigFolderView? sourceView = null)
     {
         if (activeInstance != null)
         {
@@ -74,11 +85,35 @@ internal sealed class BigFolderExpandOverlay : Window
             model,
             paths,
             isDark,
-            visualMode);
+            sourceView);
 
         activeInstance = overlay;
         overlay.Show();
         overlay.Activate();
+    }
+
+    /// <summary>True when the expanded overlay opened from <paramref name="source"/> is currently open.</summary>
+    public static bool HasActiveFor(BigFolderView source) =>
+        activeInstance is { } inst && ReferenceEquals(inst.sourceView, source) && !inst.isClosing;
+
+    /// <summary>
+    /// Refreshes the content of the open overlay in place (new model / items while expanded) so
+    /// settings changed in the panel take effect without closing the sheet.
+    /// </summary>
+    public static void RefreshActiveFor(
+        BigFolderView source,
+        BigFolderModel model,
+        IReadOnlyList<string> paths,
+        bool isDark,
+        VisualMode visualMode)
+    {
+        var inst = activeInstance;
+        if (inst == null || !ReferenceEquals(inst.sourceView, source) || inst.isClosing) return;
+
+        inst.contentModel = model;
+        inst.contentPaths = paths;
+        inst.isDarkTheme = isDark;
+        inst.ConfigureContent();
     }
 
     /// <summary>
@@ -91,10 +126,11 @@ internal sealed class BigFolderExpandOverlay : Window
         double maxAllowedW = Math.Max(origin.Width, Math.Min(screenW - ScreenEdgeMarginDip * 2, screenW * 0.78));
         double maxAllowedH = Math.Max(origin.Height, Math.Min(screenH - ScreenEdgeMarginDip * 2, screenH * 0.78));
 
+        double pad = Math.Clamp(model.PopupPadding, 4, 32);
+        double spacing = Math.Clamp(model.PopupSpacing, 0, 24);
         double iconSize = Math.Clamp(model.ExpandedIconSize, 32, 68);
-        double cellW = iconSize + 36;
-        double cellH = iconSize + (model.ExpandedShowNames ? 42 : 18);
-        double pad = 18;
+        double baseCellW = iconSize + 36;
+        double cellH = iconSize + (model.ExpandedShowNames ? 52 : 18);
         double headerH = 44;
 
         int count = Math.Max(1, itemCount);
@@ -107,12 +143,29 @@ internal sealed class BigFolderExpandOverlay : Window
             _ => 6,
         };
 
-        int maxFitCols = Math.Max(2, (int)Math.Floor((maxAllowedW - pad * 2) / cellW));
-        int cols = Math.Clamp(idealCols, 2, maxFitCols);
-        int rows = (int)Math.Ceiling((double)count / cols);
+        int cols;
+        double cellW;
+        if (model.PopupColumns > 0)
+        {
+            // Fixed column count from the settings: honour it, shrinking the tiles slightly when
+            // the requested columns would not fit inside the allowed screen width.
+            cols = Math.Clamp(model.PopupColumns, 1, 10);
+            double availForCells = Math.Max(iconSize + 4, maxAllowedW - pad * 2 - 12 - cols * spacing);
+            cellW = Math.Clamp(Math.Floor(availForCells / cols), iconSize + 4, baseCellW);
+        }
+        else
+        {
+            int maxFitCols = Math.Max(1, (int)Math.Floor((maxAllowedW - pad * 2 - 12 + spacing) / (baseCellW + spacing)));
+            cols = Math.Clamp(idealCols, 1, maxFitCols);
+            cellW = baseCellW;
+        }
 
-        double desiredW = Math.Clamp(cols * cellW + pad * 2 + 12, Math.Max(origin.Width + 40, 290), maxAllowedW);
-        double desiredH = Math.Clamp(headerH + rows * cellH + pad * 2 + 10, Math.Max(origin.Height + 40, 230), maxAllowedH);
+        int rows = (int)Math.Ceiling(count / (double)cols);
+        double contentW = cols * (cellW + spacing) - spacing;
+        double contentH = rows * cellH + (rows - 1) * spacing;
+
+        double desiredW = Math.Clamp(contentW + pad * 2 + 12, Math.Max(origin.Width + 40, 290), maxAllowedW);
+        double desiredH = Math.Clamp(headerH + contentH + pad * 2 + 14, Math.Max(origin.Height + 40, 230), maxAllowedH);
 
         // Smart expansion anchor: prefer expanding toward whichever side has more room inside screen bounds
         double spaceRight = screenW - ScreenEdgeMarginDip - origin.Right;
@@ -153,12 +206,16 @@ internal sealed class BigFolderExpandOverlay : Window
         BigFolderModel model,
         IReadOnlyList<string> paths,
         bool isDark,
-        VisualMode visualMode)
+        BigFolderView? sourceView)
     {
         this.originRect = originRect;
         this.targetRect = targetRect;
         this.startRadius = Math.Clamp(startRadius, 16, 32);
         this.targetRadius = 26.0;
+        this.sourceView = sourceView;
+        contentModel = model;
+        contentPaths = paths;
+        isDarkTheme = isDark;
 
         WindowDecorations = WindowDecorations.None;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
@@ -181,8 +238,9 @@ internal sealed class BigFolderExpandOverlay : Window
         Color inkSecondary = isDark ? Color.Parse("#AEAEB2") : Color.Parse("#636366");
         Color hoverBg = isDark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
 
-        // Header
-        var titleBlock = new TextBlock
+        // Header (title / count / close are filled in by ConfigureContent so a live model change
+        // only has to update their text)
+        titleBlock = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(model.FolderName) ? "大文件夹" : model.FolderName,
             FontFamily = WidgetHelper.AppleFont,
@@ -193,20 +251,22 @@ internal sealed class BigFolderExpandOverlay : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
+        countLabel = new TextBlock
+        {
+            Text = $"{paths.Count} 项",
+            FontFamily = WidgetHelper.AppleFont,
+            FontSize = 11,
+            FontWeight = FontWeight.Medium,
+            Foreground = new SolidColorBrush(inkSecondary),
+        };
+
         var countPill = new Border
         {
             CornerRadius = new CornerRadius(999),
             Padding = new Thickness(8, 2),
             Background = new SolidColorBrush(isDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(16, 0, 0, 0)),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = $"{paths.Count} 项",
-                FontFamily = WidgetHelper.AppleFont,
-                FontSize = 11,
-                FontWeight = FontWeight.Medium,
-                Foreground = new SolidColorBrush(inkSecondary),
-            }
+            Child = countLabel,
         };
 
         var closeBtn = new Border
@@ -243,10 +303,10 @@ internal sealed class BigFolderExpandOverlay : Window
             Children = { titleBlock, countPill },
         };
 
-        var headerGrid = new Grid
+        headerGrid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(18, 14, 16, 10),
+            Margin = new Thickness(18, 12, 18, 8),
         };
         Grid.SetColumn(headerLeft, 0);
         Grid.SetColumn(closeBtn, 1);
@@ -254,88 +314,18 @@ internal sealed class BigFolderExpandOverlay : Window
         headerGrid.Children.Add(closeBtn);
         DockPanel.SetDock(headerGrid, Dock.Top);
 
-        // Items grid
-        double iconSize = Math.Clamp(model.ExpandedIconSize, 32, 68);
-        double cellW = iconSize + 36;
-        var wrap = new WrapPanel
+        // Items grid (tile sizes / spacing / padding are applied by ConfigureContent)
+        itemsWrap = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Thickness(14, 2, 14, 14),
+            HorizontalAlignment = HorizontalAlignment.Center,
         };
-
-        foreach (var path in paths)
-        {
-            var bmp = FolderIconService.GetIcon(path);
-            var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var name = model.ExpandedHideExtensions && !Directory.Exists(path)
-                ? Path.GetFileNameWithoutExtension(trimmed)
-                : Path.GetFileName(trimmed);
-            if (string.IsNullOrEmpty(name)) name = path;
-
-            var tileStack = new StackPanel
-            {
-                Spacing = 6,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            if (bmp != null)
-            {
-                var expImg = new Image
-                {
-                    Source = bmp,
-                    Width = iconSize,
-                    Height = iconSize,
-                    Stretch = Stretch.Uniform,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                };
-                RenderOptions.SetBitmapInterpolationMode(expImg, BitmapInterpolationMode.HighQuality);
-                tileStack.Children.Add(expImg);
-            }
-            if (model.ExpandedShowNames)
-            {
-                tileStack.Children.Add(new TextBlock
-                {
-                    Text = name,
-                    FontFamily = WidgetHelper.AppleFont,
-                    FontSize = 11.5,
-                    Foreground = new SolidColorBrush(inkPrimary),
-                    TextAlignment = TextAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxLines = 2,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = cellW - 8,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
-            }
-
-            var tile = new Border
-            {
-                Width = cellW,
-                Padding = new Thickness(4, 8),
-                CornerRadius = new CornerRadius(12),
-                Background = Brushes.Transparent,
-                Cursor = new Cursor(StandardCursorType.Hand),
-                Child = tileStack,
-            };
-            ToolTip.SetTip(tile, path);
-            tile.PointerEntered += (_, _) => tile.Background = new SolidColorBrush(hoverBg);
-            tile.PointerExited += (_, _) => tile.Background = Brushes.Transparent;
-            tile.PointerPressed += (_, e) =>
-            {
-                if (e.GetCurrentPoint(tile).Properties.IsLeftButtonPressed)
-                {
-                    e.Handled = true;
-                    try { Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); } catch { }
-                    BeginSmoothClose();
-                }
-            };
-            wrap.Children.Add(tile);
-        }
 
         var scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = wrap,
+            Content = itemsWrap,
         };
 
         contentDock = new DockPanel
@@ -379,6 +369,8 @@ internal sealed class BigFolderExpandOverlay : Window
 
         Content = rootCanvas;
 
+        ConfigureContent();
+
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -408,6 +400,155 @@ internal sealed class BigFolderExpandOverlay : Window
             animWatch.Restart();
             animTimer.Start();
         };
+    }
+
+    /// <summary>
+    /// Builds the header text and the tile grid from <see cref="contentModel"/> /
+    /// <see cref="contentPaths"/>: PopupPadding pads the sheet content, PopupSpacing separates the
+    /// tiles and PopupColumns (when &gt; 0) pins the column count; 0 keeps the adaptive count.
+    /// </summary>
+    private void ConfigureContent()
+    {
+        var model = contentModel;
+        var paths = contentPaths;
+
+        double pad = Math.Clamp(model.PopupPadding, 4, 32);
+        double spacing = Math.Clamp(model.PopupSpacing, 0, 24);
+        double iconSize = Math.Clamp(model.ExpandedIconSize, 32, 68);
+        double half = spacing / 2.0;
+
+        bool isDark = isDarkTheme;
+        Color inkPrimary = isDark ? Color.Parse("#F5F5F7") : Color.Parse("#1C1C1E");
+        Color hoverBg = isDark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0);
+
+        titleBlock.Text = string.IsNullOrWhiteSpace(model.FolderName) ? "大文件夹" : model.FolderName;
+        countLabel.Text = $"{paths.Count} 项";
+
+        double headerSide = Math.Max(pad, 12);
+        headerGrid.Margin = new Thickness(headerSide, 12, headerSide, 8);
+
+        // Tile metrics derive from the final card width so the tiles never overflow the card
+        // horizontally; a 12 DIP reserve keeps room for the vertical scrollbar when it shows up.
+        double sidePad = Math.Max(pad, half);
+        double innerW = Math.Max(iconSize + 24, targetRect.Width - 2 * sidePad - 12);
+        int cols;
+        if (model.PopupColumns > 0)
+        {
+            cols = Math.Clamp(model.PopupColumns, 1, 10);
+        }
+        else
+        {
+            double cellBase = iconSize + 36;
+            cols = Math.Clamp((int)Math.Floor((innerW + spacing) / (cellBase + spacing)), 1, 10);
+        }
+        double pitch = Math.Max(iconSize + 12, Math.Floor(innerW / cols));
+        double cellW = Math.Max(iconSize + 4, pitch - spacing);
+
+        itemsWrap.Children.Clear();
+        itemsWrap.Width = pitch * cols;
+        itemsWrap.Margin = new Thickness(0, 4, 0, Math.Max(0, pad - half));
+
+        foreach (var path in paths)
+        {
+            var name = ResolveItemName(model, path);
+
+            var tileStack = new StackPanel
+            {
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+
+            if (WebItemHelper.IsWebLink(path))
+            {
+                tileStack.Children.Add(WebItemHelper.CreateLinkIcon(path, iconSize));
+            }
+            else
+            {
+                var bmp = FolderIconService.GetIcon(path);
+                if (bmp != null)
+                {
+                    var expImg = new Image
+                    {
+                        Source = bmp,
+                        Width = iconSize,
+                        Height = iconSize,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    };
+                    RenderOptions.SetBitmapInterpolationMode(expImg, BitmapInterpolationMode.HighQuality);
+                    tileStack.Children.Add(expImg);
+                }
+            }
+
+            if (model.ExpandedShowNames)
+            {
+                tileStack.Children.Add(new TextBlock
+                {
+                    Text = name,
+                    FontFamily = WidgetHelper.AppleFont,
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(inkPrimary),
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = Math.Max(24, cellW - 8),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                });
+            }
+
+            var tile = new Border
+            {
+                Width = cellW,
+                Margin = new Thickness(half),
+                Padding = new Thickness(4, 8),
+                CornerRadius = new CornerRadius(12),
+                Background = Brushes.Transparent,
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Child = tileStack,
+            };
+            ToolTip.SetTip(tile, path);
+            tile.PointerEntered += (_, _) => tile.Background = new SolidColorBrush(hoverBg);
+            tile.PointerExited += (_, _) => tile.Background = Brushes.Transparent;
+            tile.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(tile).Properties.IsLeftButtonPressed)
+                {
+                    e.Handled = true;
+                    LaunchItem(path);
+                    BeginSmoothClose();
+                }
+            };
+            itemsWrap.Children.Add(tile);
+        }
+    }
+
+    /// <summary>
+    /// Tile label: custom name first, then — for web links — the site host, otherwise the file
+    /// name with the extension hidden when ExpandedHideExtensions is on.
+    /// </summary>
+    private static string ResolveItemName(BigFolderModel model, string path)
+    {
+        if (WebItemHelper.TryGetCustomName(model.CustomNames, path, out var custom))
+            return custom;
+
+        if (WebItemHelper.IsWebLink(path))
+            return WebItemHelper.GetDisplayHost(path) ?? path.Trim();
+
+        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = model.ExpandedHideExtensions && !Directory.Exists(path)
+            ? Path.GetFileNameWithoutExtension(trimmed)
+            : Path.GetFileName(trimmed);
+        return string.IsNullOrEmpty(name) ? path : name;
+    }
+
+    private static void LaunchItem(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void BeginSmoothClose()

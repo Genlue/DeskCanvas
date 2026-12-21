@@ -757,10 +757,279 @@ fn encode_option_value(raw: String, wire_int: bool) -> Value {
     Value::String(raw)
 }
 
+// ============================================================================
+// Widget Settings · Rich Field Editors (data helpers)
+// ============================================================================
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct WidgetPickFolderResp {
+    #[serde(default)]
+    picked: bool,
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct WidgetPickFilesResp {
+    #[serde(default)]
+    picked: bool,
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct WidgetListImagesResp {
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct WidgetRunningProc {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    title: String,
+}
+
+fn json_str_any(v: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|k| v.get(*k).and_then(|x| x.as_str()).map(|s| s.to_string()))
+}
+
+fn json_f64_any(v: &Value, keys: &[&str], default: f64) -> f64 {
+    keys.iter()
+        .find_map(|k| {
+            v.get(*k).and_then(|x| {
+                x.as_f64()
+                    .or_else(|| x.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+            })
+        })
+        .filter(|f| f.is_finite())
+        .unwrap_or(default)
+}
+
+fn json_i64_any(v: &Value, keys: &[&str], default: i64) -> i64 {
+    keys.iter()
+        .find_map(|k| {
+            v.get(*k).and_then(|x| {
+                x.as_i64()
+                    .or_else(|| x.as_f64().map(|f| f.round() as i64))
+                    .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+        })
+        .unwrap_or(default)
+}
+
+/// 文件夹项目“显示名称”留空时的占位文本：文件名 / 目录名 / 链接末段。
+fn folder_default_name(path: &str) -> String {
+    let trimmed = path.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        if let Some((_, rest)) = trimmed.split_once("://") {
+            let no_query = rest.split(['?', '#']).next().unwrap_or(rest);
+            let clean = no_query.trim_end_matches('/');
+            let seg = clean.rsplit('/').next().unwrap_or(clean);
+            if !seg.is_empty() {
+                return seg.to_string();
+            }
+        }
+        return trimmed.to_string();
+    }
+    let clean = trimmed.trim_end_matches(['\\', '/']);
+    clean
+        .rsplit(['\\', '/'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(clean)
+        .to_string()
+}
+
+/// 图片默认显示名：文件名去掉扩展名。
+fn photo_default_name(path: &str) -> String {
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    let file = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
+    match file.rfind('.') {
+        Some(idx) if idx > 0 => file[..idx].to_string(),
+        _ => file.to_string(),
+    }
+}
+
+fn normalize_rotate_deg(angle: f64) -> i64 {
+    let a = if angle.is_finite() { angle.rem_euclid(360.0) } else { 0.0 };
+    ((a / 90.0).round() as i64 * 90).rem_euclid(360)
+}
+
+#[derive(Clone, Debug)]
+struct FolderItemRow {
+    id: u64,
+    path: String,
+    custom_name: String,
+}
+
+fn parse_folder_item_rows(value: &Value) -> Vec<FolderItemRow> {
+    let names = value
+        .get("customNames")
+        .or_else(|| value.get("CustomNames"))
+        .and_then(|v| v.as_object());
+    let mut rows = Vec::new();
+    let mut next_id = 1u64;
+    if let Some(items) = value
+        .get("items")
+        .or_else(|| value.get("Items"))
+        .and_then(|v| v.as_array())
+    {
+        for item in items {
+            let Some(path) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if rows.iter().any(|r: &FolderItemRow| r.path.as_str() == path) {
+                continue;
+            }
+            let custom_name = names
+                .and_then(|m| m.get(path))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            rows.push(FolderItemRow {
+                id: next_id,
+                path: path.to_string(),
+                custom_name,
+            });
+            next_id += 1;
+        }
+    }
+    rows
+}
+
+#[derive(Clone, Debug)]
+struct PlayerRuleRow {
+    id: u64,
+    name: String,
+    pattern: String,
+    enabled: bool,
+    exe_path: String,
+}
+
+fn parse_player_rule_rows(value: &Value, key: &str) -> Vec<PlayerRuleRow> {
+    let mut rows = Vec::new();
+    let mut next_id = 1u64;
+    if let Some(arr) = value.get(key).and_then(|v| v.as_array()) {
+        for item in arr {
+            if !item.is_object() {
+                continue;
+            }
+            rows.push(PlayerRuleRow {
+                id: next_id,
+                name: json_str_any(item, &["Name", "name"]).unwrap_or_default(),
+                pattern: json_str_any(item, &["MatchPattern", "matchPattern"]).unwrap_or_default(),
+                enabled: item
+                    .get("IsEnabled")
+                    .or_else(|| item.get("isEnabled"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                exe_path: json_str_any(item, &["ExePath", "exePath"]).unwrap_or_default(),
+            });
+            next_id += 1;
+        }
+    }
+    rows
+}
+
+#[derive(Clone, Debug)]
+struct PhotoItemRow {
+    id: u64,
+    path: String,
+    name: String,
+    crop_x: f64,
+    crop_y: f64,
+    zoom: f64,
+    rotate: i64,
+}
+
+fn parse_photo_item_rows(value: &Value) -> Vec<PhotoItemRow> {
+    let mut rows = Vec::new();
+    let mut next_id = 1u64;
+    if let Some(items) = value
+        .get("items")
+        .or_else(|| value.get("Items"))
+        .and_then(|v| v.as_array())
+    {
+        for item in items {
+            let path = if let Some(s) = item.as_str() {
+                s.trim().to_string()
+            } else {
+                json_str_any(item, &["Path", "path"])
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
+            };
+            if path.is_empty()
+                || rows
+                    .iter()
+                    .any(|r: &PhotoItemRow| r.path.eq_ignore_ascii_case(&path))
+            {
+                continue;
+            }
+            let raw_name = json_str_any(item, &["Name", "name"]).unwrap_or_default();
+            let name = if raw_name.trim().is_empty() {
+                photo_default_name(&path)
+            } else {
+                raw_name.trim().to_string()
+            };
+            let crop_x = json_f64_any(item, &["CropX", "cropX"], 0.5).clamp(0.0, 1.0);
+            let crop_y = json_f64_any(item, &["CropY", "cropY"], 0.5).clamp(0.0, 1.0);
+            let zoom = json_f64_any(item, &["Zoom", "zoom"], 1.0).clamp(1.0, 3.0);
+            let rotate = normalize_rotate_deg(json_f64_any(
+                item,
+                &["RotateAngle", "rotateAngle"],
+                0.0,
+            ));
+            rows.push(PhotoItemRow {
+                id: next_id,
+                path,
+                name,
+                crop_x,
+                crop_y,
+                zoom,
+                rotate,
+            });
+            next_id += 1;
+        }
+    }
+    rows
+}
+
+#[derive(Clone, Debug)]
+struct DeviceOverrideRow {
+    id: u64,
+    name: String,
+    kind: String,
+}
+
+/// 复杂编辑器字段：整行纵向排布（标题 + 可选说明 + 占满卡片宽度的编辑区）。
+fn widget_stack_row(label: String, hint: String, inner: AnyView) -> AnyView {
+    view! {
+        <div class="c-row c-row--stack" style="align-items:stretch;gap:6px;padding:10px 14px;min-width:0;">
+            <div class="c-row__label dc-row-label" style="flex:0 0 auto;">
+                <span>{label}</span>
+            </div>
+            {(!hint.is_empty()).then(|| view! {
+                <div style="font-size:11.5px;line-height:1.45;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                    {hint}
+                </div>
+            })}
+            <div style="width:100%;min-width:0;display:flex;flex-direction:column;gap:8px;">
+                {inner}
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
 fn render_widget_field(
     f: WidgetSchemaField,
     save_field: Callback<(String, Value)>,
     save_fields: Callback<serde_json::Map<String, Value>>,
+    run_action: Callback<String>,
 ) -> AnyView {
     let key = f.key.clone();
     let label = f.label.clone();
@@ -770,7 +1039,7 @@ fn render_widget_field(
 
     let wrap_row = |wide: bool, inner: AnyView| -> AnyView {
         view! {
-            <SettingRow label=label tip=hint wide=wide>{inner}</SettingRow>
+            <SettingRow label=label.clone() tip=hint.clone() wide=wide>{inner}</SettingRow>
         }
         .into_any()
     };
@@ -1391,6 +1660,1331 @@ fn render_widget_field(
             .into_any();
             wrap_row(true, ctrl)
         }
+        "action" => {
+            let act_key = key.clone();
+            let action_hint = hint.clone();
+            let row_style = if action_hint.is_empty() {
+                "justify-content:flex-end;"
+            } else {
+                "justify-content:space-between;gap:10px;flex-wrap:wrap;"
+            };
+            view! {
+                <div class="c-row" style=row_style>
+                    {(!action_hint.is_empty()).then(|| view! {
+                        <span style="flex:1 1 160px;min-width:0;font-size:11.5px;line-height:1.45;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                            {action_hint.clone()}
+                        </span>
+                    })}
+                    <Button
+                        label=label.clone()
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| run_action.run(act_key.clone()))
+                    />
+                </div>
+            }
+            .into_any()
+        }
+        "multi-select" => {
+            let initial: Vec<String> = f
+                .value
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let selected = RwSignal::new(initial);
+            let opts: Vec<(String, String)> = f
+                .options
+                .into_iter()
+                .map(|o| (o.value, o.label))
+                .collect();
+            let order: Vec<String> = opts.iter().map(|(v, _)| v.clone()).collect();
+            let ctrl = view! {
+                {move || {
+                    let current = selected.get();
+                    let selected_now: Vec<String> = order
+                        .iter()
+                        .filter(|v| current.iter().any(|s| s == *v))
+                        .cloned()
+                        .collect();
+                    opts.iter()
+                        .map(|(val, lbl)| {
+                            let is_on = current.iter().any(|s| s == val);
+                            let variant = if is_on {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            };
+                            let v = val.clone();
+                            let k = key.clone();
+                            let order_before = selected_now.clone();
+                            let all_order = order.clone();
+                            view! {
+                                <Button
+                                    label=lbl.clone()
+                                    variant=variant
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        let mut set = order_before.clone();
+                                        if let Some(pos) = set.iter().position(|s| s == &v) {
+                                            set.remove(pos);
+                                        } else {
+                                            set.push(v.clone());
+                                        }
+                                        let ordered: Vec<String> = all_order
+                                            .iter()
+                                            .filter(|o| set.iter().any(|s| s == *o))
+                                            .cloned()
+                                            .collect();
+                                        selected.set(ordered.clone());
+                                        save_field.run((
+                                            k.clone(),
+                                            Value::Array(
+                                                ordered.into_iter().map(Value::String).collect(),
+                                            ),
+                                        ));
+                                    })
+                                />
+                            }
+                        })
+                        .collect_view()
+                }}
+            }
+            .into_any();
+            wrap_row(true, ctrl)
+        }
+        "folder-items" => {
+            let initial = parse_folder_item_rows(&f.value);
+            let next_id = RwSignal::new(initial.iter().map(|r| r.id).max().unwrap_or(0) + 1);
+            let rows = RwSignal::new(initial);
+            let link_open = RwSignal::new(false);
+            let link_url = RwSignal::new(String::new());
+
+            let on_pick_files = Callback::new(move |_: ()| {
+                spawn_local(async move {
+                    match ipc_call::<WidgetPickFilesResp>(
+                        "system.pickFiles",
+                        serde_json::json!({ "title": "选择文件" }),
+                    )
+                    .await
+                    {
+                        Ok(res) => {
+                            if res.picked {
+                                rows.update(|list| {
+                                    for p in res.paths {
+                                        let p = p.trim().to_string();
+                                        if p.is_empty()
+                                            || list.iter().any(|r| r.path.as_str() == p.as_str())
+                                        {
+                                            continue;
+                                        }
+                                        let id = next_id.get_untracked();
+                                        next_id.set(id + 1);
+                                        list.push(FolderItemRow {
+                                            id,
+                                            path: p,
+                                            custom_name: String::new(),
+                                        });
+                                    }
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            toast_with(format!("选择文件失败：{e}"), Tone::Danger, None);
+                        }
+                    }
+                });
+            });
+
+            let on_pick_folder = Callback::new(move |_: ()| {
+                spawn_local(async move {
+                    match ipc_call::<WidgetPickFolderResp>(
+                        "system.pickFolder",
+                        serde_json::json!({ "title": "选择文件夹" }),
+                    )
+                    .await
+                    {
+                        Ok(res) => {
+                            let p = res.path.trim().to_string();
+                            if res.picked && !p.is_empty() {
+                                rows.update(|list| {
+                                    if list.iter().any(|r| r.path.as_str() == p.as_str()) {
+                                        return;
+                                    }
+                                    let id = next_id.get_untracked();
+                                    next_id.set(id + 1);
+                                    list.push(FolderItemRow {
+                                        id,
+                                        path: p,
+                                        custom_name: String::new(),
+                                    });
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            toast_with(format!("选择文件夹失败：{e}"), Tone::Danger, None);
+                        }
+                    }
+                });
+            });
+
+            let on_confirm_link = Callback::new(move |_: ()| {
+                let raw = link_url.get_untracked();
+                let url = raw.trim().to_string();
+                let lower = url.to_ascii_lowercase();
+                let has_host = lower
+                    .strip_prefix("http://")
+                    .or_else(|| lower.strip_prefix("https://"))
+                    .map(|rest| !rest.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_host {
+                    toast_with(
+                        "请输入以 http:// 或 https:// 开头的有效链接".to_string(),
+                        Tone::Warning,
+                        None,
+                    );
+                    return;
+                }
+                let mut duplicate = false;
+                rows.update(|list| {
+                    if list.iter().any(|r| r.path.as_str() == url.as_str()) {
+                        duplicate = true;
+                        return;
+                    }
+                    let id = next_id.get_untracked();
+                    next_id.set(id + 1);
+                    list.push(FolderItemRow {
+                        id,
+                        path: url.clone(),
+                        custom_name: String::new(),
+                    });
+                });
+                if duplicate {
+                    toast_with("该链接已在列表中".to_string(), Tone::Warning, None);
+                }
+                link_url.set(String::new());
+                link_open.set(false);
+            });
+
+            let on_apply = Callback::new(move |_: ()| {
+                let list = rows.get_untracked();
+                let mut items: Vec<Value> = Vec::with_capacity(list.len());
+                let mut names = serde_json::Map::new();
+                for r in list {
+                    items.push(Value::String(r.path.clone()));
+                    let custom = r.custom_name.trim();
+                    if !custom.is_empty() {
+                        names.insert(r.path.clone(), Value::String(custom.to_string()));
+                    }
+                }
+                let mut map = serde_json::Map::new();
+                map.insert("Items".to_string(), Value::Array(items));
+                map.insert("CustomNames".to_string(), Value::Object(names));
+                save_fields.run(map);
+            });
+
+            let editor = view! {
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <Button
+                        label="添加文件"
+                        icon=IconName::FILE_TEXT
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_pick_files
+                    />
+                    <Button
+                        label="添加文件夹"
+                        icon=IconName::FOLDER_OPEN
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_pick_folder
+                    />
+                    <Button
+                        label="添加链接"
+                        icon=IconName::GLOBE
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| link_open.update(|v| *v = !*v))
+                    />
+                </div>
+                {move || {
+                    link_open.get().then(|| view! {
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
+                            <div style="flex:1 1 200px;min-width:0;">
+                                <Field
+                                    value=Signal::derive(move || link_url.get())
+                                    placeholder="https://example.com/page"
+                                    on_input=Callback::new(move |v| link_url.set(v))
+                                />
+                            </div>
+                            <Button
+                                label="确认"
+                                variant=ButtonVariant::Primary
+                                size=Size::Sm
+                                on_click=on_confirm_link
+                            />
+                            <Button
+                                label="取消"
+                                variant=ButtonVariant::Secondary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    link_open.set(false);
+                                    link_url.set(String::new());
+                                })
+                            />
+                        </div>
+                    })
+                }}
+                <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+                    <For
+                        each=move || rows.get()
+                        key=|row| row.id
+                        children=move |row| {
+                            let id = row.id;
+                            let path = row.path.clone();
+                            let default_name = folder_default_name(&path);
+                            let name_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.custom_name.clone())
+                                    .unwrap_or_default()
+                            });
+                            let index_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .position(|r| r.id == id)
+                                    .map(|i| i + 1)
+                                    .unwrap_or(0)
+                            });
+                            let on_rename = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.custom_name = v;
+                                    }
+                                });
+                            });
+                            let on_up = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos > 0 {
+                                            list.swap(pos - 1, pos);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_down = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos + 1 < list.len() {
+                                            list.swap(pos, pos + 1);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_remove = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        list.remove(pos);
+                                    }
+                                });
+                            });
+                            view! {
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;padding:5px 8px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));box-sizing:border-box;">
+                                    <span style="flex:0 0 auto;min-width:16px;text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                        {move || index_sig.get().to_string()}
+                                    </span>
+                                    <span
+                                        title=path.clone()
+                                        style="flex:1 1 40px;min-width:0;font-size:12px;color:var(--text-secondary,rgba(60,60,67,0.72));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+                                    >
+                                        {path.clone()}
+                                    </span>
+                                    <div style="flex:0 0 126px;min-width:0;">
+                                        <Field
+                                            value=name_sig
+                                            placeholder=default_name
+                                            on_input=on_rename
+                                        />
+                                    </div>
+                                    <div style="display:flex;align-items:center;gap:2px;flex:0 0 auto;">
+                                        <IconButton icon=IconName::CHEVRON_UP label="上移" size=Size::Sm on_click=on_up />
+                                        <IconButton icon=IconName::CHEVRON_DOWN label="下移" size=Size::Sm on_click=on_down />
+                                        <IconButton icon=IconName::TRASH label="删除" size=Size::Sm on_click=on_remove />
+                                    </div>
+                                </div>
+                            }
+                        }
+                    />
+                </div>
+                {move || {
+                    rows.get().is_empty().then(|| view! {
+                        <div style="font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:4px 2px;">
+                            "暂无固定项目，点击上方按钮添加文件、文件夹或网页链接"
+                        </div>
+                    })
+                }}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                        {move || format!("共 {} 项", rows.get().len())}
+                    </span>
+                    <Button
+                        label="应用修改"
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        on_click=on_apply
+                    />
+                </div>
+            }
+            .into_any();
+            widget_stack_row(label.clone(), hint.clone(), editor)
+        }
+        "player-rules" => {
+            let initial = parse_player_rule_rows(&f.value, "rules");
+            let defaults = RwSignal::new(parse_player_rule_rows(&f.value, "defaults"));
+            let next_id = RwSignal::new(initial.iter().map(|r| r.id).max().unwrap_or(0) + 1);
+            let rows = RwSignal::new(initial);
+            let procs_open = RwSignal::new(false);
+            let procs_loading = RwSignal::new(false);
+            let procs = RwSignal::new(Vec::<WidgetRunningProc>::new());
+            let procs_err = RwSignal::new(Option::<String>::None);
+
+            let on_add_rule = Callback::new(move |_: ()| {
+                rows.update(|list| {
+                    let id = next_id.get_untracked();
+                    next_id.set(id + 1);
+                    list.push(PlayerRuleRow {
+                        id,
+                        name: "新规则".to_string(),
+                        pattern: String::new(),
+                        enabled: true,
+                        exe_path: String::new(),
+                    });
+                });
+            });
+
+            let on_restore_defaults = Callback::new(move |_: ()| {
+                let defs = defaults.get_untracked();
+                let mut list = Vec::with_capacity(defs.len());
+                for d in defs {
+                    let id = next_id.get_untracked();
+                    next_id.set(id + 1);
+                    list.push(PlayerRuleRow {
+                        id,
+                        name: d.name,
+                        pattern: d.pattern,
+                        enabled: d.enabled,
+                        exe_path: d.exe_path,
+                    });
+                }
+                rows.set(list);
+            });
+
+            let on_toggle_procs = Callback::new(move |_: ()| {
+                if procs_open.get_untracked() {
+                    procs_open.set(false);
+                    return;
+                }
+                procs_open.set(true);
+                procs_loading.set(true);
+                procs_err.set(None);
+                spawn_local(async move {
+                    match ipc_call::<Vec<WidgetRunningProc>>(
+                        "system.runningProcesses",
+                        serde_json::json!({}),
+                    )
+                    .await
+                    {
+                        Ok(list) => {
+                            let mut seen = std::collections::HashSet::<String>::new();
+                            let mut out = Vec::new();
+                            for p in list {
+                                let name = p.name.trim().to_string();
+                                if name.is_empty() || !seen.insert(name.to_ascii_lowercase()) {
+                                    continue;
+                                }
+                                out.push(WidgetRunningProc {
+                                    name,
+                                    title: p.title.trim().to_string(),
+                                });
+                                if out.len() >= 30 {
+                                    break;
+                                }
+                            }
+                            procs.set(out);
+                            procs_loading.set(false);
+                        }
+                        Err(e) => {
+                            procs.set(Vec::new());
+                            procs_err.set(Some(e));
+                            procs_loading.set(false);
+                        }
+                    }
+                });
+            });
+
+            let on_apply = Callback::new(move |_: ()| {
+                let list = rows.get_untracked();
+                let arr: Vec<Value> = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        let exe = if r.exe_path.trim().is_empty() {
+                            Value::Null
+                        } else {
+                            Value::String(r.exe_path.trim().to_string())
+                        };
+                        serde_json::json!({
+                            "Name": r.name.trim(),
+                            "MatchPattern": r.pattern.trim(),
+                            "IsEnabled": r.enabled,
+                            "Priority": i as i64,
+                            "ExePath": exe,
+                        })
+                    })
+                    .collect();
+                save_field.run(("PlayerRules".to_string(), Value::Array(arr)));
+            });
+
+            let procs_panel = move || -> Option<AnyView> {
+                if !procs_open.get() {
+                    return None;
+                }
+                Some(
+                    view! {
+                        <div style="display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));min-width:0;">
+                            {move || {
+                                if procs_loading.get() {
+                                    return view! {
+                                        <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:2px 4px;">
+                                            "正在读取运行中的程序…"
+                                        </div>
+                                    }
+                                    .into_any();
+                                }
+                                if let Some(err) = procs_err.get() {
+                                    return view! {
+                                        <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:2px 4px;">
+                                            {format!("读取运行中程序失败：{err}")}
+                                        </div>
+                                    }
+                                    .into_any();
+                                }
+                                let list = procs.get();
+                                if list.is_empty() {
+                                    return view! {
+                                        <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:2px 4px;">
+                                            "未发现可添加的程序"
+                                        </div>
+                                    }
+                                    .into_any();
+                                }
+                                view! {
+                                    <div style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">
+                                        {list.into_iter().map(|proc| {
+                                            let raw_name = proc.name.clone();
+                                            let title = proc.title.clone();
+                                            let rule_name = if title.trim().is_empty() {
+                                                raw_name.trim().to_string()
+                                            } else {
+                                                title.trim().to_string()
+                                            };
+                                            let lower = raw_name.trim().to_ascii_lowercase();
+                                            let pattern = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
+                                            let label = if title.trim().is_empty() {
+                                                raw_name.clone()
+                                            } else {
+                                                format!("{} · {}", title.trim(), raw_name)
+                                            };
+                                            view! {
+                                                <Button
+                                                    label=label
+                                                    icon=IconName::APP_WINDOW
+                                                    variant=ButtonVariant::Plain
+                                                    size=Size::Sm
+                                                    on_click=Callback::new(move |_| {
+                                                        rows.update(|list| {
+                                                            let id = next_id.get_untracked();
+                                                            next_id.set(id + 1);
+                                                            list.push(PlayerRuleRow {
+                                                                id,
+                                                                name: rule_name.clone(),
+                                                                pattern: pattern.clone(),
+                                                                enabled: true,
+                                                                exe_path: String::new(),
+                                                            });
+                                                        });
+                                                    })
+                                                />
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                }
+                                .into_any()
+                            }}
+                        </div>
+                    }
+                    .into_any(),
+                )
+            };
+
+            let editor = view! {
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <Button
+                        label="添加规则"
+                        icon=IconName::PLUS
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_add_rule
+                    />
+                    <Button
+                        label="从运行中程序添加"
+                        icon=IconName::APP_WINDOW
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_toggle_procs
+                    />
+                    <Button
+                        label="恢复默认"
+                        icon=IconName::UNDO
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_restore_defaults
+                    />
+                </div>
+                {procs_panel}
+                <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
+                    <For
+                        each=move || rows.get()
+                        key=|r| r.id
+                        children=move |rule| {
+                            let id = rule.id;
+                            let name_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.name.clone())
+                                    .unwrap_or_default()
+                            });
+                            let pattern_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.pattern.clone())
+                                    .unwrap_or_default()
+                            });
+                            let exe_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.exe_path.clone())
+                                    .unwrap_or_default()
+                            });
+                            let enabled_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.enabled)
+                                    .unwrap_or(true)
+                            });
+                            let index_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .position(|r| r.id == id)
+                                    .map(|i| i + 1)
+                                    .unwrap_or(0)
+                            });
+                            let on_name = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.name = v;
+                                    }
+                                });
+                            });
+                            let on_pattern = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.pattern = v;
+                                    }
+                                });
+                            });
+                            let on_exe = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.exe_path = v;
+                                    }
+                                });
+                            });
+                            let on_enabled = Callback::new(move |v: bool| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.enabled = v;
+                                    }
+                                });
+                            });
+                            let on_up = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos > 0 {
+                                            list.swap(pos - 1, pos);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_down = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos + 1 < list.len() {
+                                            list.swap(pos, pos + 1);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_remove = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        list.remove(pos);
+                                    }
+                                });
+                            });
+                            view! {
+                                <div style="display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));box-sizing:border-box;min-width:0;">
+                                    <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                        <Switch
+                                            checked=enabled_sig
+                                            label="启用规则"
+                                            on_change=on_enabled
+                                        />
+                                        <span style="flex:0 0 auto;min-width:14px;text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                            {move || index_sig.get().to_string()}
+                                        </span>
+                                        <div style="flex:1 1 0;min-width:0;">
+                                            <Field
+                                                value=name_sig
+                                                placeholder="规则名称"
+                                                on_input=on_name
+                                            />
+                                        </div>
+                                        <div style="display:flex;align-items:center;gap:2px;flex:0 0 auto;">
+                                            <IconButton icon=IconName::CHEVRON_UP label="上移" size=Size::Sm on_click=on_up />
+                                            <IconButton icon=IconName::CHEVRON_DOWN label="下移" size=Size::Sm on_click=on_down />
+                                            <IconButton icon=IconName::TRASH label="删除" size=Size::Sm on_click=on_remove />
+                                        </div>
+                                    </div>
+                                    <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">
+                                        <div style="flex:1 1 160px;min-width:0;">
+                                            <Field
+                                                value=pattern_sig
+                                                placeholder="匹配进程名（支持 | 或正则，如 cloudmusic）"
+                                                on_input=on_pattern
+                                            />
+                                        </div>
+                                        <div style="flex:1 1 160px;min-width:0;">
+                                            <Field
+                                                value=exe_sig
+                                                placeholder="程序完整路径（可选）"
+                                                on_input=on_exe
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    />
+                </div>
+                {move || {
+                    rows.get().is_empty().then(|| view! {
+                        <div style="font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:4px 2px;">
+                            "暂无匹配规则，点击「添加规则」或「恢复默认」"
+                        </div>
+                    })
+                }}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                        {move || format!("共 {} 条规则 · 按顺序从高到低匹配", rows.get().len())}
+                    </span>
+                    <Button
+                        label="应用修改"
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        on_click=on_apply
+                    />
+                </div>
+            }
+            .into_any();
+            widget_stack_row(label.clone(), hint.clone(), editor)
+        }
+        "photo-library" => {
+            let initial = parse_photo_item_rows(&f.value);
+            let next_id = RwSignal::new(initial.iter().map(|r| r.id).max().unwrap_or(0) + 1);
+            let initial_current = if initial.is_empty() {
+                None
+            } else {
+                let idx = json_i64_any(&f.value, &["currentIndex", "CurrentIndex"], 0)
+                    .clamp(0, (initial.len() - 1) as i64) as usize;
+                Some(initial[idx].id)
+            };
+            let current_id = RwSignal::new(initial_current);
+            let items = RwSignal::new(initial);
+
+            let append_paths = Callback::new(move |paths: Vec<String>| {
+                let mut added = false;
+                items.update(|list| {
+                    for p in paths {
+                        let p = p.trim().to_string();
+                        if p.is_empty()
+                            || list
+                                .iter()
+                                .any(|r| r.path.eq_ignore_ascii_case(&p))
+                        {
+                            continue;
+                        }
+                        let id = next_id.get_untracked();
+                        next_id.set(id + 1);
+                        let name = photo_default_name(&p);
+                        list.push(PhotoItemRow {
+                            id,
+                            path: p,
+                            name,
+                            crop_x: 0.5,
+                            crop_y: 0.5,
+                            zoom: 1.0,
+                            rotate: 0,
+                        });
+                        added = true;
+                    }
+                });
+                if added && current_id.get_untracked().is_none() {
+                    let first = items.get_untracked().first().map(|r| r.id);
+                    if first.is_some() {
+                        current_id.set(first);
+                    }
+                }
+            });
+
+            let on_add_images = Callback::new(move |_: ()| {
+                spawn_local(async move {
+                    match ipc_call::<WidgetPickFilesResp>(
+                        "system.pickImages",
+                        serde_json::json!({ "title": "选择图片" }),
+                    )
+                    .await
+                    {
+                        Ok(res) => {
+                            if res.picked {
+                                append_paths.run(res.paths);
+                            }
+                        }
+                        Err(e) => {
+                            toast_with(format!("选择图片失败：{e}"), Tone::Danger, None);
+                        }
+                    }
+                });
+            });
+
+            let on_add_folder = Callback::new(move |_: ()| {
+                spawn_local(async move {
+                    match ipc_call::<WidgetPickFolderResp>(
+                        "system.pickFolder",
+                        serde_json::json!({ "title": "选择图片文件夹" }),
+                    )
+                    .await
+                    {
+                        Ok(res) => {
+                            let folder = res.path.trim().to_string();
+                            if !res.picked || folder.is_empty() {
+                                return;
+                            }
+                            match ipc_call::<WidgetListImagesResp>(
+                                "system.listImages",
+                                serde_json::json!({ "folder": folder }),
+                            )
+                            .await
+                            {
+                                Ok(list) => append_paths.run(list.paths),
+                                Err(e) => {
+                                    toast_with(
+                                        format!("读取文件夹图片失败：{e}"),
+                                        Tone::Danger,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            toast_with(format!("选择文件夹失败：{e}"), Tone::Danger, None);
+                        }
+                    }
+                });
+            });
+
+            let on_clear = Callback::new(move |_: ()| {
+                items.set(Vec::new());
+                current_id.set(None);
+            });
+
+            let on_apply = Callback::new(move |_: ()| {
+                let list = items.get_untracked();
+                let len = list.len();
+                let cur_idx: i64 = if len == 0 {
+                    0
+                } else {
+                    current_id
+                        .get_untracked()
+                        .and_then(|cid| list.iter().position(|r| r.id == cid))
+                        .unwrap_or(0)
+                        .min(len - 1) as i64
+                };
+                let arr: Vec<Value> = list
+                    .iter()
+                    .map(|r| {
+                        let name = if r.name.trim().is_empty() {
+                            photo_default_name(&r.path)
+                        } else {
+                            r.name.trim().to_string()
+                        };
+                        serde_json::json!({
+                            "Path": r.path.clone(),
+                            "Name": name,
+                            "CropX": r.crop_x.clamp(0.0, 1.0),
+                            "CropY": r.crop_y.clamp(0.0, 1.0),
+                            "Zoom": r.zoom.clamp(1.0, 3.0),
+                            "RotateAngle": r.rotate,
+                        })
+                    })
+                    .collect();
+                let mut map = serde_json::Map::new();
+                map.insert("Items".to_string(), Value::Array(arr));
+                map.insert("CurrentIndex".to_string(), serde_json::json!(cur_idx));
+                save_fields.run(map);
+            });
+
+            let rotate_options = vec![
+                SelectOption::new("0", "0°"),
+                SelectOption::new("90", "90°"),
+                SelectOption::new("180", "180°"),
+                SelectOption::new("270", "270°"),
+            ];
+
+            let editor = view! {
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <Button
+                        label="添加图片"
+                        icon=IconName::IMAGE
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_add_images
+                    />
+                    <Button
+                        label="添加文件夹"
+                        icon=IconName::FOLDER_OPEN
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_add_folder
+                    />
+                    <Button
+                        label="清空"
+                        icon=IconName::TRASH
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_clear
+                    />
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;min-width:0;">
+                    <For
+                        each=move || items.get()
+                        key=|r| r.id
+                        children=move |item| {
+                            let id = item.id;
+                            let path = item.path.clone();
+                            let raw_name = item.name.clone();
+                            let name_fallback = photo_default_name(&path);
+                            let name_text = if raw_name.trim().is_empty() { name_fallback } else { raw_name.trim().to_string() };
+                            let is_current = Signal::derive(move || current_id.get() == Some(id));
+                            let index_sig = Signal::derive(move || {
+                                items.get()
+                                    .iter()
+                                    .position(|r| r.id == id)
+                                    .map(|i| i + 1)
+                                    .unwrap_or(0)
+                            });
+                            let crop_x_sig = Signal::derive(move || {
+                                items.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.crop_x)
+                                    .unwrap_or(0.5)
+                            });
+                            let crop_y_sig = Signal::derive(move || {
+                                items.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.crop_y)
+                                    .unwrap_or(0.5)
+                            });
+                            let zoom_sig = Signal::derive(move || {
+                                items.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.zoom)
+                                    .unwrap_or(1.0)
+                            });
+                            let rotate_sig = Signal::derive(move || {
+                                items.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.rotate)
+                                    .unwrap_or(0)
+                                    .to_string()
+                            });
+                            let on_set_current = Callback::new(move |_: ()| current_id.set(Some(id)));
+                            let on_up = Callback::new(move |_: ()| {
+                                items.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos > 0 {
+                                            list.swap(pos - 1, pos);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_down = Callback::new(move |_: ()| {
+                                items.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        if pos + 1 < list.len() {
+                                            list.swap(pos, pos + 1);
+                                        }
+                                    }
+                                });
+                            });
+                            let on_remove = Callback::new(move |_: ()| {
+                                items.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        list.remove(pos);
+                                    }
+                                });
+                                if current_id.get_untracked() == Some(id) {
+                                    let next = items.get_untracked().first().map(|r| r.id);
+                                    current_id.set(next);
+                                }
+                            });
+                            let on_crop_x = Callback::new(move |v: f64| {
+                                items.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.crop_x = v;
+                                    }
+                                });
+                            });
+                            let on_crop_y = Callback::new(move |v: f64| {
+                                items.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.crop_y = v;
+                                    }
+                                });
+                            });
+                            let on_zoom = Callback::new(move |v: f64| {
+                                items.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.zoom = v;
+                                    }
+                                });
+                            });
+                            let on_rotate = Callback::new(move |v: String| {
+                                let deg = v.trim().parse::<i64>().unwrap_or(0);
+                                items.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.rotate = deg;
+                                    }
+                                });
+                            });
+                            let opts = rotate_options.clone();
+                            view! {
+                                <div style=move || format!(
+                                    "display:flex;flex-direction:column;gap:7px;min-width:0;padding:8px 10px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid {};box-sizing:border-box;",
+                                    if is_current.get() { "var(--accent, #007AFF)" } else { "var(--line-soft, rgba(128,128,138,0.14))" }
+                                )>
+                                    <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                        <span style="flex:0 0 auto;min-width:16px;text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                            {move || index_sig.get().to_string()}
+                                        </span>
+                                        <div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px;">
+                                            <span style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                                                {name_text}
+                                            </span>
+                                            <span
+                                                title=path.clone()
+                                                style="font-size:11px;color:var(--text-secondary,rgba(60,60,67,0.72));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+                                            >
+                                                {path.clone()}
+                                            </span>
+                                        </div>
+                                        {move || {
+                                            is_current.get().then(|| view! {
+                                                <Badge label="当前" variant=BadgeVariant::Accent />
+                                            })
+                                        }}
+                                        <Button
+                                            label="设为当前"
+                                            variant=ButtonVariant::Secondary
+                                            size=Size::Sm
+                                            disabled=Signal::derive(move || is_current.get())
+                                            on_click=on_set_current
+                                        />
+                                        <div style="display:flex;align-items:center;gap:2px;flex:0 0 auto;">
+                                            <IconButton icon=IconName::CHEVRON_UP label="上移" size=Size::Sm on_click=on_up />
+                                            <IconButton icon=IconName::CHEVRON_DOWN label="下移" size=Size::Sm on_click=on_down />
+                                            <IconButton icon=IconName::TRASH label="删除" size=Size::Sm on_click=on_remove />
+                                        </div>
+                                    </div>
+                                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 12px;min-width:0;">
+                                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                            <span style="font-size:11px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"裁剪 X"</span>
+                                            <ValueSlider
+                                                value=crop_x_sig
+                                                min=0.0
+                                                max=1.0
+                                                step=0.01
+                                                decimals=2usize
+                                                on_change=on_crop_x
+                                            />
+                                        </div>
+                                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                            <span style="font-size:11px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"裁剪 Y"</span>
+                                            <ValueSlider
+                                                value=crop_y_sig
+                                                min=0.0
+                                                max=1.0
+                                                step=0.01
+                                                decimals=2usize
+                                                on_change=on_crop_y
+                                            />
+                                        </div>
+                                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                            <span style="font-size:11px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"缩放"</span>
+                                            <ValueSlider
+                                                value=zoom_sig
+                                                min=1.0
+                                                max=3.0
+                                                step=0.05
+                                                decimals=2usize
+                                                on_change=on_zoom
+                                            />
+                                        </div>
+                                        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                                            <span style="font-size:11px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"旋转角度"</span>
+                                            <Select
+                                                options=opts
+                                                value=rotate_sig
+                                                width=112
+                                                on_change=on_rotate
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    />
+                </div>
+                {move || {
+                    items.get().is_empty().then(|| view! {
+                        <div style="font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:4px 2px;">
+                            "暂无图片，点击「添加图片」或「添加文件夹」"
+                        </div>
+                    })
+                }}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                        {move || {
+                            let len = items.get().len();
+                            if len == 0 {
+                                "共 0 张图片".to_string()
+                            } else {
+                                let idx = current_id
+                                    .get()
+                                    .and_then(|cid| {
+                                        items
+                                            .get_untracked()
+                                            .iter()
+                                            .position(|r| r.id == cid)
+                                    })
+                                    .unwrap_or(0)
+                                    .min(len - 1);
+                                format!("共 {len} 张图片 · 当前第 {} 张", idx + 1)
+                            }
+                        }}
+                    </span>
+                    <Button
+                        label="应用修改"
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        on_click=on_apply
+                    />
+                </div>
+            }
+            .into_any();
+            widget_stack_row(label.clone(), hint.clone(), editor)
+        }
+        "device-overrides" => {
+            let opts = f.options;
+            let default_kind = opts
+                .iter()
+                .map(|o| o.value.clone())
+                .find(|v| !v.is_empty())
+                .unwrap_or_else(|| "0".to_string());
+            let select_opts: Vec<SelectOption> = if opts.is_empty() {
+                vec![SelectOption::new("0", "其他")]
+            } else {
+                opts.iter()
+                    .map(|o| SelectOption::new(o.value.clone(), o.label.clone()))
+                    .collect()
+            };
+            let mut initial: Vec<DeviceOverrideRow> = Vec::new();
+            let mut next = 1u64;
+            if let Some(map) = f.value.as_object() {
+                for (name, kind_val) in map {
+                    let raw_kind = match kind_val {
+                        Value::Number(n) => n
+                            .as_i64()
+                            .map(|v| v.to_string())
+                            .or_else(|| n.as_f64().map(|v| (v.round() as i64).to_string()))
+                            .unwrap_or_default(),
+                        Value::String(s) => s.trim().to_string(),
+                        _ => String::new(),
+                    };
+                    let kind = if opts.iter().any(|o| o.value == raw_kind) {
+                        raw_kind
+                    } else {
+                        default_kind.clone()
+                    };
+                    initial.push(DeviceOverrideRow {
+                        id: next,
+                        name: name.clone(),
+                        kind,
+                    });
+                    next += 1;
+                }
+            }
+            let next_id = RwSignal::new(next);
+            let rows = RwSignal::new(initial);
+
+            let on_add = Callback::new(move |_: ()| {
+                rows.update(|list| {
+                    let id = next_id.get_untracked();
+                    next_id.set(id + 1);
+                    list.push(DeviceOverrideRow {
+                        id,
+                        name: String::new(),
+                        kind: default_kind.clone(),
+                    });
+                });
+            });
+
+            let on_apply = Callback::new(move |_: ()| {
+                let list = rows.get_untracked();
+                let mut map = serde_json::Map::new();
+                for r in list {
+                    let name = r.name.trim().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let kind_num = r.kind.trim().parse::<i64>().unwrap_or(0);
+                    map.insert(name, serde_json::json!(kind_num));
+                }
+                save_field.run(("DeviceTypeOverrides".to_string(), Value::Object(map)));
+            });
+
+            let editor = view! {
+                <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
+                    <For
+                        each=move || rows.get()
+                        key=|r| r.id
+                        children=move |row| {
+                            let id = row.id;
+                            let name_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.name.clone())
+                                    .unwrap_or_default()
+                            });
+                            let kind_sig = Signal::derive(move || {
+                                rows.get()
+                                    .iter()
+                                    .find(|r| r.id == id)
+                                    .map(|r| r.kind.clone())
+                                    .unwrap_or_default()
+                            });
+                            let on_name = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.name = v;
+                                    }
+                                });
+                            });
+                            let on_kind = Callback::new(move |v: String| {
+                                rows.update(|list| {
+                                    if let Some(r) = list.iter_mut().find(|r| r.id == id) {
+                                        r.kind = v;
+                                    }
+                                });
+                            });
+                            let on_remove = Callback::new(move |_: ()| {
+                                rows.update(|list| {
+                                    if let Some(pos) = list.iter().position(|r| r.id == id) {
+                                        list.remove(pos);
+                                    }
+                                });
+                            });
+                            let opts_for_row = select_opts.clone();
+                            view! {
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;padding:5px 8px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));box-sizing:border-box;">
+                                    <div style="flex:1 1 0;min-width:0;">
+                                        <Field
+                                            value=name_sig
+                                            placeholder="设备名称（例如 MX Master 3）"
+                                            on_input=on_name
+                                        />
+                                    </div>
+                                    <Select
+                                        options=opts_for_row
+                                        value=kind_sig
+                                        width=128
+                                        on_change=on_kind
+                                    />
+                                    <IconButton icon=IconName::TRASH label="删除" size=Size::Sm on_click=on_remove />
+                                </div>
+                            }
+                        }
+                    />
+                </div>
+                {move || {
+                    rows.get().is_empty().then(|| view! {
+                        <div style="font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));padding:4px 2px;">
+                            "暂无设备覆盖项；同名设备以列表中的类型为准"
+                        </div>
+                    })
+                }}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <Button
+                        label="添加设备"
+                        icon=IconName::PLUS
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=on_add
+                    />
+                    <Button
+                        label="应用修改"
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        on_click=on_apply
+                    />
+                </div>
+            }
+            .into_any();
+            widget_stack_row(label.clone(), hint.clone(), editor)
+        }
         _ => {
             let val_sig = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
             let ctrl = view! {
@@ -1483,6 +3077,43 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
         let mut map = serde_json::Map::new();
         map.insert(key, val);
         save_fields.run(map);
+    });
+
+    let id_for_action = instance_id.clone();
+    let run_action = Callback::new(move |action: String| {
+        let id = id_for_action.clone();
+        spawn_local(async move {
+            let schema_id = id.clone();
+            match ipc_call::<Value>(
+                "widgets.action",
+                serde_json::json!({ "instanceId": id, "action": action }),
+            )
+            .await
+            {
+                Ok(res) => {
+                    let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(true);
+                    if !ok {
+                        let detail = res
+                            .get("result")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("宿主进程未响应该操作");
+                        toast_with(format!("执行失败：{detail}"), Tone::Danger, None);
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("执行失败：{e}"), Tone::Danger, None);
+                }
+            }
+            if let Ok(res) = ipc_call::<WidgetSchemaResult>(
+                "widgets.getSchema",
+                serde_json::json!({ "instanceId": schema_id }),
+            )
+            .await
+            {
+                schema.set(res);
+            }
+        });
     });
 
     let id_for_native = instance_id.clone();
@@ -1597,7 +3228,7 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
                                         <Card>
                                             {sec.fields
                                                 .into_iter()
-                                                .map(|f| render_widget_field(f, save_field, save_fields))
+                                                .map(|f| render_widget_field(f, save_field, save_fields, run_action))
                                                 .collect_view()}
                                         </Card>
                                     }

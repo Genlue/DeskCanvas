@@ -95,6 +95,23 @@ public static class WallpaperHostDiscovery
     /// </summary>
     public static IntPtr Discover(CaptureRect interest, out CaptureRect hostBounds)
     {
+        // GetWindowRect is DPI-virtualised for a thread that is not per-monitor aware: on a
+        // multi-monitor desktop with mixed scaling a worker thread would receive scaled window
+        // rectangles, and both the host coverage test and the crop origin would be in the wrong
+        // coordinate space. Pin the context like the capture calls do.
+        var previous = NativeMethods.SetThreadDpiAwarenessContext(NativeMethods.DpiAwarenessPerMonitorV2);
+        try
+        {
+            return DiscoverPinned(interest, out hostBounds);
+        }
+        finally
+        {
+            NativeMethods.SetThreadDpiAwarenessContext(previous);
+        }
+    }
+
+    private static IntPtr DiscoverPinned(CaptureRect interest, out CaptureRect hostBounds)
+    {
         hostBounds = default;
 
         var iconsHost = FindIconsHost();
@@ -113,7 +130,7 @@ public static class WallpaperHostDiscovery
             var className = NativeMethods.ClassNameOf(window);
             candidates.Add(new WallpaperCandidate(
                 Window: window,
-                Bounds: new CaptureRect(rect.Left, rect.Top, rect.Right, rect.Bottom),
+                Bounds: CaptureSpace.FromAbsolute(rect.Left, rect.Top, rect.Right, rect.Bottom),
                 Visible: true,
                 WallpaperClass: IsWallpaperClass(className),
                 HostsDesktopIcons: HasDesktopIcons(window),
@@ -128,7 +145,7 @@ public static class WallpaperHostDiscovery
         {
             candidates.Add(new WallpaperCandidate(
                 Window: progman,
-                Bounds: new CaptureRect(progmanRect.Left, progmanRect.Top, progmanRect.Right, progmanRect.Bottom),
+                Bounds: CaptureSpace.FromAbsolute(progmanRect.Left, progmanRect.Top, progmanRect.Right, progmanRect.Bottom),
                 Visible: NativeMethods.IsWindowVisible(progman) && !NativeMethods.IsCloaked(progman),
                 WallpaperClass: true,
                 HostsDesktopIcons: iconsHost == progman || HasDesktopIcons(progman),

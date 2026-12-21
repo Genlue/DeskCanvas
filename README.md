@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.1 Release</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.2 Release</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">Report an Issue</a> ・
   <a href="BUILDING.md">Build Guide</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.1-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.2-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 What's New in DeskCanvas 5.0
 
-> **v5.0.1 hotfix**: 8-way concurrent named-pipe listeners + `ERROR_PIPE_BUSY` retry so native apps never fail with `os error 231`; fixed onboarding header overlapping the traffic lights; global city search in Clock & Weather; dynamic system fonts, timezones, drives, Notes groups & Reminders lists in settings; world clock syncs live with the Clock app; translator expanded to 18 languages; custom color pickers for Reminders, Calendar & Schedule.
+> **v5.0.2**: fixed multi-monitor liquid-glass sampling misalignment (desktop-local capture coordinates, mixed-DPI monitor geometry, and per-screen sampling origins/margins); fixed the v5.0.1 pipe-busy, onboarding-header and global city-search hotfixes; added CalDAV/iCloud calendar writes, 24-hour hourly weather, world-clock city picker, Markdown notes, multi-photo gallery with crop/rotation, Google & Baidu map tiles with IP geolocation, expanded Hitokoto, folder web links & hover zoom, dynamic battery device enumeration, clipboard history limits/actions, and many new clock, calendar, timetable, calculator, music, map and settings options.
 
 1. **Unified HyperAppleGlass Rendering Engine**
    - Native Skia runtime shader optics with 13-tap mip downsampling, cached atlas sub-shaders, static full-screen anchored sampling for instant drag positioning, and event-driven WGC live capture.
@@ -73,7 +73,7 @@ Output:
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.1-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.2-x64-Setup.exe`
 
 ---
 

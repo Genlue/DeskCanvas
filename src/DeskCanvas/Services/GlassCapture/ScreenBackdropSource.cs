@@ -141,14 +141,21 @@ internal static class ScreenBackdropSource
             return false;
 
         capture ??= new GlassCaptureService();
-        if (capture.SetRegion(local))
+
+        // The texture origin describes the crop's desktop-local position, so it must follow the
+        // monitor even when the local box happens to be identical. Switching between two screens of
+        // the same resolution/rescaling produced the same `local` rectangle, SetRegion returned
+        // false, and originX/originY stayed on the previous monitor — the glass then sampled the
+        // previous screen's patch, offset by one monitor's width (the multi-screen misalignment).
+        var monitorChanged = currentMonitor != monitor;
+        if (capture.SetRegion(local) || monitorChanged)
         {
             regionChanged = true;
             originX = effective.Left;
             originY = effective.Top;
         }
 
-        if (currentMonitor != monitor)
+        if (monitorChanged)
         {
             if (capture.HasSession) capture.Stop();
             currentMonitor = monitor;

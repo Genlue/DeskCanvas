@@ -138,7 +138,13 @@ public class ClipboardMonitorService
     public void UpdateSettings(ClipboardModel model)
     {
         currentModel = model;
-        TrimHistory(model.MaxHistoryCount);
+        // Apply the new history cap immediately: dropping entries also drops their cached image
+        // files, so persist the trimmed list and let every attached view repaint in the same beat.
+        if (TrimHistory(model.MaxHistoryCount))
+        {
+            SaveHistory();
+            HistoryChanged?.Invoke();
+        }
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
@@ -332,6 +338,32 @@ public class ClipboardMonitorService
         HistoryChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Deletes every cached clipboard image file and releases the thumbnails held by image
+    /// history entries. Non-image entries are kept untouched; image entries remain in the list
+    /// without their backing file (they render as a placeholder and can no longer be copied)
+    /// until the user clears the history completely.
+    /// </summary>
+    public void ClearImageCache()
+    {
+        var imageItems = History.Where(i => i.Type == ClipboardType.Image).ToList();
+        DisposeThumbnails(imageItems);
+
+        try
+        {
+            if (Directory.Exists(cacheDir))
+            {
+                foreach (var file in Directory.GetFiles(cacheDir))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
+        }
+        catch { }
+
+        HistoryChanged?.Invoke();
+    }
+
     public bool CopyToClipboard(ClipboardItem item)
     {
         bool success = false;
@@ -385,8 +417,9 @@ public class ClipboardMonitorService
         HistoryChanged?.Invoke();
     }
 
-    private void TrimHistory(int maxCount)
+    private bool TrimHistory(int maxCount)
     {
+        bool removedAny = false;
         while (History.Count > maxCount)
         {
             int dropIndex = -1;
@@ -402,12 +435,14 @@ public class ClipboardMonitorService
 
             var last = History[dropIndex];
             History.RemoveAt(dropIndex);
+            removedAny = true;
             DisposeThumbnails([last]);
             if (last.Type == ClipboardType.Image && !string.IsNullOrEmpty(last.ImagePath) && File.Exists(last.ImagePath))
             {
                 try { File.Delete(last.ImagePath); } catch { }
             }
         }
+        return removedAny;
     }
 
     private void LoadHistory()

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -17,7 +18,7 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class MapView : FixedWidgetBase<MapModel>
+public sealed class MapView : FixedWidgetBase<MapModel>, IWidgetActionHandler
 {
     public override string? LinkedNativeAppId => "maps";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
@@ -33,6 +34,14 @@ public sealed class MapView : FixedWidgetBase<MapModel>
     private double viewLat;
     private double viewLon;
     private int viewZoom;
+
+    // Runtime location overlay produced by IP geolocation (never written back to the saved model).
+    private double? runtimeLat;
+    private double? runtimeLon;
+    private string? runtimeName;
+    private string? runtimeSubtitle;
+    private Task<LocationResult>? locateTask;
+    private bool autoLocateDone;
 
     private Rect zoomInRect;
     private Rect zoomOutRect;
@@ -63,16 +72,143 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
     }
 
+    protected override void OnAttached()
+    {
+        TryAutoLocate();
+    }
+
     protected override void OnModelUpdated(MapModel previous, MapModel current, WidgetLayout layout)
     {
-        viewLat = current.Latitude;
-        viewLon = current.Longitude;
+        var centerChanged = Math.Abs(previous.Latitude - current.Latitude) > 1e-7
+            || Math.Abs(previous.Longitude - current.Longitude) > 1e-7;
+        var placeNameChanged = !string.Equals(previous.LocationName ?? "", current.LocationName ?? "", StringComparison.Ordinal)
+            || !string.Equals(previous.LocationSubtitle ?? "", current.LocationSubtitle ?? "", StringComparison.Ordinal);
+
+        if (centerChanged || placeNameChanged)
+        {
+            // The saved place changed (preset / search / settings panel): drop the runtime location overlay.
+            runtimeLat = null;
+            runtimeLon = null;
+            runtimeName = null;
+            runtimeSubtitle = null;
+            viewLat = current.Latitude;
+            viewLon = current.Longitude;
+        }
+        else if (runtimeLat == null && runtimeLon == null)
+        {
+            // Keep the existing recenter-on-settings-refresh behavior when no location overlay is active.
+            viewLat = current.Latitude;
+            viewLon = current.Longitude;
+        }
+
         viewZoom = Math.Clamp(current.Zoom, MapModel.MinZoom, MapModel.MaxZoom);
+
+        if (current.AutoLocate && !previous.AutoLocate)
+        {
+            autoLocateDone = false;
+            if (IsAttached) TryAutoLocate();
+        }
     }
 
     protected override void OnActiveStateChanged(bool isActive)
     {
         if (isActive) InvalidateVisual();
+    }
+
+    // ---------------- IP geolocation (runtime overlay + locateNow action) ----------------
+
+    private double EffectiveLat => runtimeLat ?? viewLat;
+    private double EffectiveLon => runtimeLon ?? viewLon;
+    private string EffectiveName => !string.IsNullOrWhiteSpace(runtimeName) ? runtimeName! : model.LocationName ?? string.Empty;
+    private string EffectiveSubtitle => runtimeSubtitle ?? model.LocationSubtitle ?? string.Empty;
+
+    private static string? FirstNonEmpty(string? first, string? second)
+    {
+        if (!string.IsNullOrWhiteSpace(first)) return first.Trim();
+        if (!string.IsNullOrWhiteSpace(second)) return second.Trim();
+        return null;
+    }
+
+    private void TryAutoLocate()
+    {
+        if (disposed || autoLocateDone || !model.AutoLocate) return;
+        autoLocateDone = true;
+        _ = LocateAsync();
+    }
+
+    private Task<LocationResult> LocateAsync()
+    {
+        if (locateTask is { IsCompleted: false } pending)
+            return pending;
+
+        var task = LocateCoreAsync();
+        locateTask = task;
+        return task;
+    }
+
+    /// <summary>
+    /// Resolves the coarse IP location off the UI thread and applies it as a runtime overlay
+    /// (center, name, subtitle). The saved <see cref="MapModel"/> is never modified.
+    /// </summary>
+    private async Task<LocationResult> LocateCoreAsync()
+    {
+        try
+        {
+            var result = await Task.Run(() => GeoLocationService.GetCurrentLocationAsync(lifetime.Token), lifetime.Token);
+            if (disposed) return result;
+
+            if (result.Success)
+            {
+                runtimeLat = result.Latitude;
+                runtimeLon = result.Longitude;
+                viewLat = result.Latitude;
+                viewLon = result.Longitude;
+                runtimeName = FirstNonEmpty(result.City, result.FormattedAddress);
+                runtimeSubtitle = FirstNonEmpty(result.FormattedAddress, null) ?? string.Empty;
+                InvalidateVisual();
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            return new LocationResult(false, 0, 0, null, null, "cancelled");
+        }
+        catch (Exception ex)
+        {
+            return new LocationResult(false, 0, 0, null, null, ex.Message);
+        }
+        finally
+        {
+            locateTask = null;
+        }
+    }
+
+    public async Task<string?> ExecuteWidgetActionAsync(string action, JsonObject? args)
+    {
+        if (!string.Equals(action, "locateNow", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (disposed)
+            return new JsonObject { ["ok"] = false, ["error"] = "disposed" }.ToJsonString();
+
+        var result = await LocateAsync();
+        if (disposed) return null;
+
+        return result.Success
+            ? new JsonObject
+            {
+                ["ok"] = true,
+                ["city"] = result.City ?? string.Empty,
+                ["address"] = result.FormattedAddress ?? string.Empty,
+                ["latitude"] = result.Latitude,
+                ["longitude"] = result.Longitude,
+            }.ToJsonString()
+            : new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = result.ErrorMessage ?? "定位失败",
+            }.ToJsonString();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -104,9 +240,11 @@ public sealed class MapView : FixedWidgetBase<MapModel>
             var effectiveProvider = WidgetHelper.ResolveVisualMode(this) == VisualMode.ClearDimmed
                 ? "AppleDark"
                 : MapTileService.NormalizeProvider(model.Provider);
+            var centerLat = EffectiveLat;
+            var centerLon = EffectiveLon;
             var (startLat, startLon) = MapTileService.UsesGcj02(effectiveProvider)
-                ? MapTileService.Wgs84ToGcj02(viewLat, viewLon)
-                : (viewLat, viewLon);
+                ? MapTileService.Wgs84ToGcj02(centerLat, centerLon)
+                : (centerLat, centerLon);
             (dragStartWorldX, dragStartWorldY) = MapTileService.LatLonToWorldPixels(startLat, startLon, viewZoom);
             e.Pointer.Capture(this);
             e.Handled = true;
@@ -133,6 +271,9 @@ public sealed class MapView : FixedWidgetBase<MapModel>
             (viewLat, viewLon) = MapTileService.UsesGcj02(effectiveProvider)
                 ? MapTileService.Gcj02ToWgs84(newLat, newLon)
                 : (newLat, newLon);
+            // The viewport no longer sits on the located point; keep only the (recentered) view position.
+            runtimeLat = null;
+            runtimeLon = null;
             InvalidateVisual();
         }
     }
@@ -180,10 +321,12 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         try
         {
             var useGcj = MapTileService.UsesGcj02(model.Provider);
-            var (extLat, extLon) = useGcj ? MapTileService.Wgs84ToGcj02(viewLat, viewLon) : (viewLat, viewLon);
+            var lat = EffectiveLat;
+            var lon = EffectiveLon;
+            var (extLat, extLon) = useGcj ? MapTileService.Wgs84ToGcj02(lat, lon) : (lat, lon);
             var latStr = extLat.ToString("F6", CultureInfo.InvariantCulture);
             var lonStr = extLon.ToString("F6", CultureInfo.InvariantCulture);
-            var name = Uri.EscapeDataString(string.IsNullOrWhiteSpace(model.LocationName) ? "位置" : model.LocationName);
+            var name = Uri.EscapeDataString(string.IsNullOrWhiteSpace(EffectiveName) ? "位置" : EffectiveName.Trim());
             var url = useGcj
                 ? $"https://uri.amap.com/marker?position={lonStr},{latStr}&name={name}"
                 : $"https://www.openstreetmap.org/?mlat={latStr}&mlon={lonStr}#map={viewZoom}/{latStr}/{lonStr}";
@@ -209,22 +352,27 @@ public sealed class MapView : FixedWidgetBase<MapModel>
 
         using var clip = context.PushClip(new RoundedRect(rect, radius));
 
+        var effectiveProvider = mode == VisualMode.ClearDimmed
+            ? "AppleDark"
+            : MapTileService.NormalizeProvider(model.Provider);
+        // Only the dark Carto basemap (and the dark theme) uses a dark backdrop; Amap / Google /
+        // Baidu / OpenStreetMap tiles are light basemaps.
+        var isDarkBasemap = effectiveProvider == "AppleDark";
+
         // Placeholder map grid background
         var mapBg = mode == VisualMode.ClearDimmed
             ? Color.FromArgb(40, 255, 255, 255)
-            : (isDark || model.Provider == "AppleDark") ? Color.Parse("#1C222B") : Color.Parse("#E9EEF2");
+            : (isDark || isDarkBasemap) ? Color.Parse("#1C222B") : Color.Parse("#E9EEF2");
         context.FillRectangle(new SolidColorBrush(mapBg), rect);
 
         // Draw map tiles
         if (!isSuspended)
         {
-            var effectiveProvider = mode == VisualMode.ClearDimmed
-                ? "AppleDark"
-                : MapTileService.NormalizeProvider(model.Provider);
-
+            var centerLat = EffectiveLat;
+            var centerLon = EffectiveLon;
             var (tileLat, tileLon) = MapTileService.UsesGcj02(effectiveProvider)
-                ? MapTileService.Wgs84ToGcj02(viewLat, viewLon)
-                : (viewLat, viewLon);
+                ? MapTileService.Wgs84ToGcj02(centerLat, centerLon)
+                : (centerLat, centerLon);
             var (centerWorldX, centerWorldY) = MapTileService.LatLonToWorldPixels(tileLat, tileLon, viewZoom);
             var topLeftWorldX = centerWorldX - width * 0.5;
             var topLeftWorldY = centerWorldY - height * 0.5;
@@ -238,7 +386,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
             {
                 for (var ty = startTileY; ty <= endTileY; ty++)
                 {
-                    var bmp = tileService.TryGetTile(effectiveProvider, viewZoom, tx, ty, lifetime.Token);
+                    var bmp = tileService.TryGetTile(effectiveProvider, viewZoom, tx, ty, lifetime.Token, model.BaiduApiKey);
                     if (bmp == null) continue;
 
                     var drawX = Math.Floor(tx * MapTileService.TileSize - topLeftWorldX);
@@ -273,7 +421,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         }
 
         // Bottom info pill
-        if (model.ShowInfoPill && !string.IsNullOrWhiteSpace(model.LocationName))
+        if (model.ShowInfoPill && !string.IsNullOrWhiteSpace(EffectiveName))
         {
             DrawInfoPill(context, rect, mode, isDark);
         }
@@ -354,7 +502,9 @@ public sealed class MapView : FixedWidgetBase<MapModel>
     private void DrawInfoPill(DrawingContext context, Rect rect, VisualMode mode, bool isDark)
     {
         var pad = 10.0;
-        var hasSub = !string.IsNullOrWhiteSpace(model.LocationSubtitle) && rect.Width >= 220;
+        var name = EffectiveName.Trim();
+        var subtitle = EffectiveSubtitle.Trim();
+        var hasSub = !string.IsNullOrWhiteSpace(subtitle) && rect.Width >= 220;
         var maxTextW = Math.Max(48, rect.Width - pad * 2 - (model.ShowScaleBar && rect.Width >= 220 ? 84 : 18));
 
         var pillBg = mode switch
@@ -377,7 +527,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         };
 
         var titleFt = new FormattedText(
-            model.LocationName.Trim(),
+            name,
             CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
             new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
@@ -393,7 +543,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         if (hasSub)
         {
             subFt = new FormattedText(
-                model.LocationSubtitle.Trim(),
+                subtitle,
                 CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
                 new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Normal),
@@ -425,7 +575,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
 
     private void DrawScaleBar(DrawingContext context, Rect rect, VisualMode mode, bool isDark)
     {
-        var mpp = MapTileService.MetersPerPixel(viewLat, viewZoom);
+        var mpp = MapTileService.MetersPerPixel(EffectiveLat, viewZoom);
         var targetMeters = mpp * 56.0;
         double[] steps = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
         var chosen = steps[0];

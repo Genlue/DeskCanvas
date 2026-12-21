@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Input;
 using Avalonia.Media;
 using DeskCanvas.Contracts;
+using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 using DeskWidgets.Services;
@@ -22,8 +24,126 @@ public sealed class WeatherForecastView : WeatherWidgetBase
 
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
+    private const int HourlyVisibleColumns = 6;
+    private double hourlyScrollOffset;
+    private bool hourlyDragging;
+    private double hourlyDragStartX;
+    private double hourlyDragStartOffset;
+
     public WeatherForecastView() : this(new WeatherModel(), null) { }
     public WeatherForecastView(WeatherModel model, IWidgetSession? session = null) : base(model, session) { }
+
+    protected override void OnModelUpdated(WeatherModel previous, WeatherModel current, WidgetLayout layout)
+    {
+        base.OnModelUpdated(previous, current, layout);
+        hourlyScrollOffset = 0;
+        hourlyDragging = false;
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        if (!TryGetMediumHourlyStrip(out var strip)) return;
+
+        var pos = e.GetPosition(this);
+        if (!strip.Contains(pos)) return;
+
+        var maxScroll = GetMaxHourlyScroll(strip.Width);
+        if (maxScroll <= 0.5) return;
+
+        // Wheel down scrolls the hourly strip to the right (later hours); wheel up scrolls back.
+        var step = strip.Width / HourlyVisibleColumns;
+        var delta = (-e.Delta.Y + e.Delta.X) * step;
+        e.Handled = true;
+        if (Math.Abs(delta) < 0.01) return;
+
+        var next = Math.Clamp(hourlyScrollOffset + delta, 0, maxScroll);
+        if (Math.Abs(next - hourlyScrollOffset) > 0.25)
+        {
+            hourlyScrollOffset = next;
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (!TryGetMediumHourlyStrip(out var strip)) return;
+
+        var pos = e.GetPosition(this);
+        if (!strip.Contains(pos)) return;
+        if (GetMaxHourlyScroll(strip.Width) <= 0.5) return;
+
+        hourlyDragging = true;
+        hourlyDragStartX = pos.X;
+        hourlyDragStartOffset = hourlyScrollOffset;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (!hourlyDragging) return;
+        if (!TryGetMediumHourlyStrip(out var strip))
+        {
+            hourlyDragging = false;
+            e.Pointer.Capture(null);
+            return;
+        }
+
+        var dx = e.GetPosition(this).X - hourlyDragStartX;
+        var next = Math.Clamp(hourlyDragStartOffset - dx, 0, GetMaxHourlyScroll(strip.Width));
+        if (Math.Abs(next - hourlyScrollOffset) > 0.25)
+        {
+            hourlyScrollOffset = next;
+            InvalidateVisual();
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (!hourlyDragging) return;
+        hourlyDragging = false;
+        e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        hourlyDragging = false;
+    }
+
+    private bool TryGetMediumHourlyStrip(out Rect strip)
+    {
+        strip = default;
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        if (w <= 2 || h <= 2) return false;
+        if (WidgetHelper.ResolveDiscreteSize(w, h) != DiscreteSize.Medium4x2) return false;
+        strip = GetMediumHourlyStripRect(w, h);
+        return true;
+    }
+
+    private static Rect GetMediumHourlyStripRect(double w, double h)
+    {
+        var padX = Math.Clamp(w * 0.048, 15, 22);
+        var padY = Math.Clamp(h * 0.08, 12, 18);
+        var hourlyTop = padY + 66;
+        var hourlyH = Math.Max(48, h - hourlyTop - padY);
+        return new Rect(padX, hourlyTop, Math.Max(0, w - padX * 2), hourlyH);
+    }
+
+    private double GetMaxHourlyScroll(double width)
+    {
+        var total = snapshot.Hourly.Count;
+        if (total <= HourlyVisibleColumns || width <= 1) return 0;
+        var colW = width / HourlyVisibleColumns;
+        return Math.Max(0, colW * total - width);
+    }
 
     public override void Render(DrawingContext context)
     {
@@ -139,9 +259,9 @@ public sealed class WeatherForecastView : WeatherWidgetBase
 
         DrawWideHeader(ctx, w, padX, padY, mode, primary, primaryBrush, secondaryBrush);
 
-        var hourlyTop = padY + 66;
-        var hourlyH = Math.Max(48, h - hourlyTop - padY);
-        DrawHourlyStrip(ctx, padX, hourlyTop, w - padX * 2, hourlyH, mode, primary, primaryBrush, secondaryBrush);
+        var stripRect = GetMediumHourlyStripRect(w, h);
+        hourlyScrollOffset = Math.Clamp(hourlyScrollOffset, 0, GetMaxHourlyScroll(stripRect.Width));
+        DrawHourlyStrip(ctx, stripRect.X, stripRect.Y, stripRect.Width, stripRect.Height, mode, primary, primaryBrush, secondaryBrush, scrollable: true, scrollOffset: hourlyScrollOffset);
     }
 
     private void RenderLargeOrXL(
@@ -262,25 +382,49 @@ public sealed class WeatherForecastView : WeatherWidgetBase
 
     private void DrawHourlyStrip(
         DrawingContext ctx, double left, double top, double width, double height,
-        VisualMode mode, Color primary, IBrush primaryBrush, IBrush secondaryBrush)
+        VisualMode mode, Color primary, IBrush primaryBrush, IBrush secondaryBrush,
+        bool scrollable = false, double scrollOffset = 0)
     {
-        var count = Math.Min(6, snapshot.Hourly.Count);
-        if (count == 0) return;
+        var total = snapshot.Hourly.Count;
+        if (total == 0) return;
 
-        var colW = width / count;
+        // Medium 4×2: show 6 columns per viewport and scroll horizontally across the full day.
+        if (scrollable && total > HourlyVisibleColumns)
+        {
+            var colW = width / HourlyVisibleColumns;
+            var maxScroll = Math.Max(0, colW * total - width);
+            var offset = Math.Clamp(scrollOffset, 0, maxScroll);
+            using var stripClip = ctx.PushClip(new Rect(left, top - 2, width, height + 4));
+            for (var i = 0; i < total; i++)
+            {
+                var cx = left - offset + colW * i + colW * 0.5;
+                if (cx < left - colW * 0.5 || cx > left + width + colW * 0.5) continue;
+                DrawHourlyColumn(ctx, snapshot.Hourly[i], cx, top, height, mode, primary, primaryBrush, secondaryBrush);
+            }
+            return;
+        }
+
+        // Small / large / extra-large (and any short snapshot): keep the static 6-column strip.
+        var count = Math.Min(HourlyVisibleColumns, total);
+        var staticColW = width / count;
         for (var i = 0; i < count; i++)
         {
-            var pt = snapshot.Hourly[i];
-            var cx = left + colW * i + colW * 0.5;
-
-            var timeFt = MakeText(pt.Label, 11.5, FontWeight.Medium, secondaryBrush);
-            DrawShadowedText(ctx, timeFt, new Point(cx - timeFt.Width * 0.5, top), mode);
-
-            DrawWeatherGlyph(ctx, pt.Glyph, new Point(cx, top + height * 0.48), 18, mode, primary);
-
-            var tFt = MakeText($"{pt.Temp}°", 13.0, FontWeight.SemiBold, primaryBrush);
-            DrawShadowedText(ctx, tFt, new Point(cx - tFt.Width * 0.5, top + height - tFt.Height), mode);
+            var cx = left + staticColW * i + staticColW * 0.5;
+            DrawHourlyColumn(ctx, snapshot.Hourly[i], cx, top, height, mode, primary, primaryBrush, secondaryBrush);
         }
+    }
+
+    private static void DrawHourlyColumn(
+        DrawingContext ctx, HourlyPoint pt, double cx, double top, double height,
+        VisualMode mode, Color primary, IBrush primaryBrush, IBrush secondaryBrush)
+    {
+        var timeFt = MakeText(pt.Label, 11.5, FontWeight.Medium, secondaryBrush);
+        DrawShadowedText(ctx, timeFt, new Point(cx - timeFt.Width * 0.5, top), mode);
+
+        DrawWeatherGlyph(ctx, pt.Glyph, new Point(cx, top + height * 0.48), 18, mode, primary);
+
+        var tFt = MakeText($"{pt.Temp}°", 13.0, FontWeight.SemiBold, primaryBrush);
+        DrawShadowedText(ctx, tFt, new Point(cx - tFt.Width * 0.5, top + height - tFt.Height), mode);
     }
 
     internal static IBrush BuildSkyBrush(WeatherGlyphKind glyph, bool isNight)

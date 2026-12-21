@@ -21,7 +21,7 @@ namespace DeskWidgets.Views;
 
 /// <summary>
 /// macOS 27 Golden Gate Big Folder widget supporting arbitrary m × n grid spans.
-/// Displays crisp app/file icons in an adaptive grid; clicking the bottom-right 2×2 overflow tile
+/// Displays crisp app/file/weblink icons in an adaptive grid; clicking the bottom-right 2×2 overflow tile
 /// (or empty background) triggers a ≥60Hz in-place smooth expansion animation (<see cref="BigFolderExpandOverlay"/>)
 /// that smartly expands within the screen grid boundaries right over other widgets.
 /// </summary>
@@ -97,7 +97,22 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
     }
 
     protected override void OnModelUpdated(BigFolderModel previous, BigFolderModel current, WidgetLayout layout)
-        => Dispatcher.UIThread.Post(RebuildGrid);
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsDisposed) return;
+            RebuildGrid();
+            RefreshOverlayIfOpen();
+        });
+    }
+
+    private void RefreshOverlayIfOpen()
+    {
+        if (!BigFolderExpandOverlay.HasActiveFor(this)) return;
+        bool isDark = WidgetHelper.IsDarkMode(this);
+        var visualMode = WidgetHelper.ResolveVisualMode(this);
+        BigFolderExpandOverlay.RefreshActiveFor(this, model, GetValidPaths(), isDark, visualMode);
+    }
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
@@ -150,7 +165,9 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
 
     private List<string> GetValidPaths() =>
         (model.Items ?? [])
-            .Where(p => !string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Where(p => WebItemHelper.IsWebLink(p) || File.Exists(p) || Directory.Exists(p))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -230,23 +247,44 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
         }
     }
 
+    /// <summary>Display name of an item: custom name first, then (for links) the site host, else the file name.</summary>
+    private string ResolveItemName(string path)
+    {
+        if (WebItemHelper.TryGetCustomName(model.CustomNames, path, out var custom))
+            return custom;
+        if (WebItemHelper.IsWebLink(path))
+            return WebItemHelper.GetDisplayHost(path) ?? path.Trim();
+        var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return string.IsNullOrEmpty(name) ? path : name;
+    }
+
+    /// <summary>Icon control for a grid cell: cached file icon, or a link icon for web links.</summary>
+    private Control BuildIconContent(string path, double size)
+    {
+        if (WebItemHelper.IsWebLink(path))
+        {
+            return WebItemHelper.CreateLinkIcon(path, size, () => { if (!IsDisposed) RebuildGrid(); });
+        }
+
+        var bmp = FolderIconService.GetIcon(path);
+        if (bmp == null)
+            return new Border { Width = size, Height = size, Background = Brushes.Transparent };
+
+        var img = new Image
+        {
+            Source = bmp,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
+        return img;
+    }
+
     private Border BuildIconCell(string path, double cellSize, double imgSize, double halfGap, Color hoverBg)
     {
-        var bmp = FolderIconService.GetIcon(path);
-        Image? iconImg = null;
-        if (bmp != null)
-        {
-            iconImg = new Image
-            {
-                Source = bmp,
-                Width = imgSize,
-                Height = imgSize,
-                Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            RenderOptions.SetBitmapInterpolationMode(iconImg, BitmapInterpolationMode.HighQuality);
-        }
         var cell = new Border
         {
             Width = cellSize,
@@ -255,22 +293,73 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
             CornerRadius = new CornerRadius(Math.Clamp(cellSize * 0.22, 6, 14)),
             Background = Brushes.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
-            Child = iconImg,
+            Child = BuildIconContent(path, imgSize),
         };
-        var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        ToolTip.SetTip(cell, string.IsNullOrEmpty(name) ? path : name);
+        ToolTip.SetTip(cell, ResolveItemName(path));
 
-        cell.PointerEntered += (_, _) => cell.Background = new SolidColorBrush(hoverBg);
-        cell.PointerExited += (_, _) => cell.Background = Brushes.Transparent;
+        AttachHoverZoom(cell, cellSize, hoverBg, Colors.Transparent);
+
         cell.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed)
             {
                 e.Handled = true;
-                try { Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); } catch { }
+                Launch(path);
             }
         };
         return cell;
+    }
+
+    /// <summary>
+    /// Hover highlight + spring scale for a collapsed grid cell. The zoom is a render transform
+    /// about the tile centre; it is capped by the room between the icon grid and the widget
+    /// window edge (the hard boundary) and is never folded into the resting tile size.
+    /// </summary>
+    private void AttachHoverZoom(Border cell, double itemSize, Color hoverBg, Color restingBg)
+    {
+        HoverZoomAnimator.CreateTransform(cell);
+        double requested = HoverZoomMath.ScaleOf(model.HoverZoom);
+
+        cell.PointerEntered += (_, _) =>
+        {
+            cell.Background = new SolidColorBrush(hoverBg);
+            if (requested > 1.001)
+            {
+                cell.ZIndex = 10;
+                HoverZoomAnimator.AnimateScale(cell, ResolveHoverScale(itemSize, requested));
+            }
+        };
+        cell.PointerExited += (_, _) =>
+        {
+            cell.Background = restingBg.A == 0 ? Brushes.Transparent : new SolidColorBrush(restingBg);
+            if (requested > 1.001)
+            {
+                cell.ZIndex = 0;
+                HoverZoomAnimator.AnimateScale(cell, 1.0);
+            }
+        };
+    }
+
+    private double ResolveHoverScale(double itemSize, double requestedScale)
+    {
+        try
+        {
+            double room = CardOverflowRoom.Around(iconGrid);
+            return HoverZoomMath.ScaleWithin(itemSize, requestedScale, room);
+        }
+        catch
+        {
+            return requestedScale;
+        }
+    }
+
+    private static void Launch(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch { }
     }
 
     private Border BuildOverflowExpandCell(
@@ -284,19 +373,10 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
         {
             if (i < overflowPaths.Count)
             {
-                var bmp = FolderIconService.GetIcon(overflowPaths[i]);
-                var miniImg = new Image
-                {
-                    Source = bmp,
-                    Width = miniIconSize,
-                    Height = miniIconSize,
-                    Margin = new Thickness(1),
-                    Stretch = Stretch.Uniform,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                RenderOptions.SetBitmapInterpolationMode(miniImg, BitmapInterpolationMode.HighQuality);
-                miniGrid.Children.Add(miniImg);
+                var mini = WebItemHelper.IsWebLink(overflowPaths[i])
+                    ? WebItemHelper.CreateLinkIcon(overflowPaths[i], miniIconSize)
+                    : BuildMiniFileIcon(overflowPaths[i], miniIconSize);
+                miniGrid.Children.Add(mini);
             }
             else
             {
@@ -317,8 +397,8 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
         };
         ToolTip.SetTip(cell, $"展开全部 {allPaths.Count} 项");
 
-        cell.PointerEntered += (_, _) => cell.Background = new SolidColorBrush(hoverBg);
-        cell.PointerExited += (_, _) => cell.Background = new SolidColorBrush(bg);
+        AttachHoverZoom(cell, cellSize, hoverBg, bg);
+
         cell.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed)
@@ -328,6 +408,26 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
             }
         };
         return cell;
+    }
+
+    private static Control BuildMiniFileIcon(string path, double size)
+    {
+        var bmp = FolderIconService.GetIcon(path);
+        if (bmp == null)
+            return new Border { Width = size, Height = size, Background = Brushes.Transparent };
+
+        var miniImg = new Image
+        {
+            Source = bmp,
+            Width = size,
+            Height = size,
+            Margin = new Thickness(1),
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        RenderOptions.SetBitmapInterpolationMode(miniImg, BitmapInterpolationMode.HighQuality);
+        return miniImg;
     }
 
     private void TriggerInPlaceExpand(List<string> allPaths)
@@ -358,7 +458,8 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
             model,
             allPaths,
             isDark,
-            visualMode);
+            visualMode,
+            this);
     }
 
     private void OnOleDragActive(bool active) => dropOverlay.IsVisible = active;
@@ -404,6 +505,7 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
         {
             SaveModel();
             RebuildGrid();
+            RefreshOverlayIfOpen();
         }
     }
 

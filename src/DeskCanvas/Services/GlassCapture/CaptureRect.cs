@@ -1,8 +1,11 @@
 namespace DeskCanvas.Services.GlassCapture;
 
 /// <summary>
-/// An integer rectangle in <b>virtual-desktop physical pixels</b> (left/top inclusive,
-/// right/bottom exclusive) — the one coordinate space every glass capture talks in.
+/// An integer rectangle in <b>desktop-local physical pixels</b> (left/top inclusive,
+/// right/bottom exclusive) — the one coordinate space every glass capture and glass frame talks
+/// in. (0,0) is the top-left corner of the whole virtual desktop; the Win32 virtual-screen origin
+/// is subtracted by <see cref="CaptureSpace"/> so a monitor arranged left of or above the primary
+/// display cannot shift sampled regions.
 /// <para>
 /// Deliberately not <c>Avalonia.PixelRect</c>: the capture layer is called from worker threads and
 /// from the interop paths, and keeping it on a plain struct means the discovery/selection logic can

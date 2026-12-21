@@ -61,6 +61,7 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
 
     protected override void OnModelUpdated(CalendarModel previous, CalendarModel current, WidgetLayout layout)
     {
+        InvalidateVisual();
         _ = ReloadEventsAsync();
     }
 
@@ -167,7 +168,7 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
         bool full, Color ink, Color sec, Color sep, Color red)
     {
         var pad = Math.Clamp(w * 0.088, 14, 20);
-        var stampBottom = DrawDateStamp(ctx, pad, pad, now, ink, sec, sep, red);
+        var stampBottom = DrawDateStamp(ctx, pad, pad, now, ink, sec, sep, red, model.ShowLunar);
         var todayEvents = GetEventsForDay(now.Date);
 
         if (todayEvents.Count == 0)
@@ -191,7 +192,7 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
         var rightX = padX + colW + gutter;
 
         // Left column: date stamp + today's events
-        var stampBottom = DrawDateStamp(ctx, padX, padY, now, ink, sec, sep, red);
+        var stampBottom = DrawDateStamp(ctx, padX, padY, now, ink, sec, sep, red, model.ShowLunar);
         var todayEvents = GetEventsForDay(now.Date);
         if (todayEvents.Count == 0)
         {
@@ -231,7 +232,7 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
         var colW = (w - padX * 2 - gutter) * 0.5;
         var rightX = padX + colW + gutter;
 
-        var stampBottom = DrawDateStamp(ctx, padX, padY, now, ink, sec, sep, red);
+        var stampBottom = DrawDateStamp(ctx, padX, padY, now, ink, sec, sep, red, model.ShowLunar);
         var tmrHdr = MakeText("明天", 12.0, FontWeight.SemiBold, new SolidColorBrush(sec));
         ctx.DrawText(tmrHdr, new Point(rightX + 36, padY + 4));
 
@@ -304,7 +305,7 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
         }
     }
 
-    private static double DrawDateStamp(DrawingContext ctx, double x, double y, DateTime now, Color ink, Color sec, Color sep, Color red)
+    private static double DrawDateStamp(DrawingContext ctx, double x, double y, DateTime now, Color ink, Color sec, Color sep, Color red, bool showLunar)
     {
         var dayFt = MakeText(now.Day.ToString(CultureInfo.InvariantCulture), 29.0, FontWeight.Regular, new SolidColorBrush(ink));
         ctx.DrawText(dayFt, new Point(x, y - 3));
@@ -316,9 +317,18 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
         ctx.DrawLine(new Pen(new SolidColorBrush(sep), 1.0), new Point(curX, sepTop), new Point(curX, sepBot));
         curX += 8;
 
-        var lunarDay = ChineseLunarHelper.FormatLunarDayOnly(now);
-        var lunarW = DrawStackedPair(ctx, curX, sepTop, sepBot - sepTop, lunarDay, 10.5, FontWeight.Regular, new SolidColorBrush(sec));
-        curX += lunarW + 8;
+        // Lunar date (month + day on the Chinese lunisolar calendar) shown only when
+        // "显示农历与节气" is enabled; solar terms themselves come from calendar events.
+        if (showLunar)
+        {
+            var lunarDate = ChineseLunarHelper.FormatLunarMonthDay(now);
+            if (!string.IsNullOrEmpty(lunarDate))
+            {
+                var lunarFt = MakeText(lunarDate, 11.0, FontWeight.Medium, new SolidColorBrush(sec));
+                ctx.DrawText(lunarFt, new Point(curX, sepTop + (sepBot - sepTop - lunarFt.Height) * 0.5));
+                curX += lunarFt.Width + 8;
+            }
+        }
 
         var wk = ChineseLunarHelper.FormatShortWeekday(now);
         DrawStackedPair(ctx, curX, sepTop, sepBot - sepTop, wk, 10.5, FontWeight.SemiBold, new SolidColorBrush(red));

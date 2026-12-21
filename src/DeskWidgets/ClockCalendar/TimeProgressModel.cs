@@ -15,6 +15,7 @@ public enum DayGranularity
     Minutes15 = 1, // 96 dots
     Minutes30 = 2, // 48 dots
     Hour1 = 3,     // 24 dots
+    Minutes5 = 4,  // 288 dots (24x12)
 }
 
 public enum DotShape
@@ -22,6 +23,7 @@ public enum DotShape
     Circle = 0,
     Square = 1,
     RoundedSquare = 2,
+    Squircle = 3,
 }
 
 public enum TimeProgressColorTheme
@@ -50,7 +52,9 @@ public sealed record TimeProgressModel(
     string? CurrentColorHex = "#FF375F",
     bool UseCustomRemainingColor = false,
     string? RemainingColorHex = "#48484A",
-    bool ApplyColorInGlass = false)
+    bool ApplyColorInGlass = false,
+    bool FollowAccentColor = false,
+    int RemainingOpacityPercent = 100)
 {
     public TimeProgressModel() : this(TimeProgressMode.Year) { }
 }

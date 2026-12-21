@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.1 安装包</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.2 安装包</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">问题反馈</a> ・
   <a href="BUILDING.md">构建说明</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.1-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.2-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 DeskCanvas 5.0 全面革新
 
-> **v5.0.1 修复**：8 路并发命名管道监听 + `ERROR_PIPE_BUSY` 自动重试，修复原生应用 `os error 231`；修复引导页顶部与红绿灯重叠；时钟/天气支持全球城市搜索；设置中的系统字体、时区、磁盘分区、备忘录分组、提醒列表全部改为动态枚举；世界时钟实时同步时钟应用；翻译扩展至 18 种语言；提醒事项/日历/课程表补齐自定义取色器。
+> **v5.0.2**：修复多屏布局下液态玻璃采样错位（统一桌面局部捕获坐标、混合 DPI 显示器几何与逐屏采样原点/边距）；包含 v5.0.1 的管道占用、引导页标题遮挡与全球城市搜索热修；新增日历 CalDAV/iCloud 写入、24 小时逐时天气、世界时钟选城、备忘录 Markdown、相册多图裁剪/旋转、Google/百度底图与 IP 定位、一言扩展、文件夹网页链接与悬停放大、电池动态设备枚举、剪贴板历史上限与清理动作，以及时钟、日历、课表、计算器、音乐、地图与设置等大量新选项。
 
 1. **统一 HyperAppleGlass 液态玻璃引擎**
    - Skia 运行时着色器 + 13-tap mip 降采样，atlas 子着色器缓存消除整屏纹理重传，静态桌面整屏锚定采样 + 拖拽同帧定位，并接入事件驱动 WGC 实时捕获。
@@ -73,7 +73,7 @@ pwsh -File ./build.ps1 -Setup -NoPause
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.1-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.2-x64-Setup.exe`
 
 ---
 

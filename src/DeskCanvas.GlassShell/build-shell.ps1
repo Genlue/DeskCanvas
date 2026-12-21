@@ -31,9 +31,7 @@ try {
     }
 
     Write-Host "[1/4] Syncing widget preview PNGs into GlassShell frontendDist..." -ForegroundColor Cyan
-    if (Test-Path $PreviewDest) {
-        Get-ChildItem -Path $PreviewDest -Filter "*.png" -ErrorAction SilentlyContinue | Remove-Item -Force
-    } else {
+    if (-not (Test-Path $PreviewDest)) {
         New-Item -ItemType Directory -Path $PreviewDest -Force | Out-Null
     }
     if (Test-Path $MacPreviewSrc) {

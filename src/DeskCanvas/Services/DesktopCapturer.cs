@@ -341,12 +341,9 @@ public static class DesktopCapturer
             if (!LooksLikeWallpaper(screen)) flat = true;
             else screen.SetImmutable();
 
-            // The diagnostic source always reads from the virtual-screen origin, so that is where the
-            // returned bitmap starts — not where the interest rectangle happens to be.
-            region = CaptureRect.FromSize(
-                NativeMethods.GetSystemMetrics(NativeMethods.SmXVirtualScreen),
-                NativeMethods.GetSystemMetrics(NativeMethods.SmYVirtualScreen),
-                interest.Width, interest.Height);
+            // The diagnostic source reads the virtual desktop from its top-left corner, which is
+            // (0,0) in the glass layer's desktop-local coordinate space.
+            region = CaptureRect.FromSize(0, 0, interest.Width, interest.Height);
             return screen;
         }
 
@@ -618,6 +615,21 @@ public static class DesktopCapturer
     {
         if (localRegion.IsEmpty) return null;
 
+        // GetWindowRect/GetSystemMetrics are virtualised for a non-per-monitor-aware worker thread;
+        // on a mixed-DPI multi-screen desktop that yields scaled window sizes and wrong blits.
+        var previousDpi = SetThreadDpiAwarenessContext(DpiAwarenessPerMonitorV2);
+        try
+        {
+            return CaptureWindowRegionPinned(hwnd, localRegion);
+        }
+        finally
+        {
+            SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
+
+    private static SKBitmap? CaptureWindowRegionPinned(IntPtr hwnd, CaptureRect localRegion)
+    {
         var desktopWidth = GetSystemMetrics(SmCXVirtualScreen);
         var desktopHeight = GetSystemMetrics(SmCYVirtualScreen);
         if (desktopWidth <= 0 || desktopHeight <= 0) return null;
@@ -735,10 +747,15 @@ public static class DesktopCapturer
                 return null;
             }
 
+            // The region arrives in desktop-local pixels; BitBlt against the screen DC takes
+            // absolute virtual-screen coordinates (offset when a monitor sits left of/above the
+            // primary display).
+            var absolute = CaptureSpace.ToAbsolute(region);
             var previous = SelectObject(memDc, bitmap);
             try
             {
-                if (!BitBlt(memDc, 0, 0, region.Width, region.Height, screenDc, region.Left, region.Top, SrcCopy))
+                if (!BitBlt(memDc, 0, 0, region.Width, region.Height, screenDc,
+                        absolute.Left, absolute.Top, SrcCopy))
                 {
                     TraceCapture("blt:region:copy", $"screen region capture: BitBlt failed (err {Marshal.GetLastWin32Error()})");
                     return null;
@@ -812,7 +829,9 @@ public static class DesktopCapturer
                     return null;
 
                 var skBitmap = ReadBitmap(memDc, bitmap, width, height);
-                return skBitmap != null ? (skBitmap, left, top) : null;
+                // Return the origin in desktop-local pixels: callers store it as the snapshot's
+                // RegionX/Y, which the glass shader subtracts from desktop-local frame positions.
+                return skBitmap != null ? (skBitmap, left - vx, top - vy) : null;
             }
             finally
             {
@@ -835,6 +854,19 @@ public static class DesktopCapturer
     }
 
     private static SKBitmap? TryScreenCapture(int width, int height, SKBitmap? reuse, IntPtr excludeWindow = default)
+    {
+        var previousDpi = SetThreadDpiAwarenessContext(DpiAwarenessPerMonitorV2);
+        try
+        {
+            return TryScreenCapturePinned(width, height, reuse, excludeWindow);
+        }
+        finally
+        {
+            SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
+
+    private static SKBitmap? TryScreenCapturePinned(int width, int height, SKBitmap? reuse, IntPtr excludeWindow = default)
     {
         EnsureCaptureVisibilityExclusion(excludeWindow);
 

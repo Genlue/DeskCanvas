@@ -1,9 +1,10 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Interfaces;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
@@ -12,7 +13,7 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
+public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>, IWidgetActionHandler
 {
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
@@ -26,6 +27,10 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
     private bool disposed => IsDisposed;
     private IReadOnlyList<BatteryDevice> devices;
     private int refreshInFlight;
+    private int refreshQueued;
+
+    private static bool IsZh =>
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
 
     public BatteriesView() : this(new BatteriesModel()) { }
 
@@ -40,17 +45,37 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
     protected override void OnModelUpdated(BatteriesModel previous, BatteriesModel current, WidgetLayout layout)
         => RefreshDevices();
 
+    /// <summary>
+    /// Settings-panel action hook: the "刷新设备列表" button calls this with action=refreshDevices.
+    /// </summary>
+    public Task<string?> ExecuteWidgetActionAsync(string action, JsonObject? args)
+    {
+        if (string.Equals(action, "refreshDevices", StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshDevices();
+            return Task.FromResult<string?>("ok");
+        }
+
+        return Task.FromResult<string?>(null);
+    }
+
     private void RefreshDevices()
     {
         if (disposed) return;
-        if (Interlocked.CompareExchange(ref refreshInFlight, 1, 0) != 0) return;
+        if (Interlocked.CompareExchange(ref refreshInFlight, 1, 0) != 0)
+        {
+            // A scan is already running; queue one more pass so manual refreshes are never lost.
+            Interlocked.Exchange(ref refreshQueued, 1);
+            return;
+        }
 
         var includePeripherals = model.ShowPeripherals;
+        var overrides = model.DeviceTypeOverrides;
         _ = Task.Run(async () =>
         {
             try
             {
-                var next = await PowerService.QueryDevicesAsync(includePeripherals).ConfigureAwait(false);
+                var next = await PowerService.QueryDevicesAsync(includePeripherals, overrides).ConfigureAwait(false);
                 if (disposed) return;
                 Dispatcher.UIThread.Post(() =>
                 {
@@ -66,9 +91,57 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
             finally
             {
                 Interlocked.Exchange(ref refreshInFlight, 0);
+                if (!disposed && Interlocked.Exchange(ref refreshQueued, 0) != 0)
+                    Dispatcher.UIThread.Post(RefreshDevices);
             }
         });
     }
+
+    // ==================== Remaining time / charging copy ====================
+
+    /// <summary>
+    /// "充电中" while charging, or the estimated remaining time for the host laptop battery.
+    /// Returns null when ShowRemainingTime is off or no estimate is available.
+    /// </summary>
+    private string? RemainingCaption(BatteryDevice dev)
+    {
+        if (!model.ShowRemainingTime) return null;
+
+        if (dev.IsCharging)
+            return IsZh ? "充电中" : "Charging";
+
+        if (dev.Kind != DeviceKind.Laptop || dev.RemainingMinutes <= 0)
+            return null;
+
+        var hours = dev.RemainingMinutes / 60;
+        var mins = dev.RemainingMinutes % 60;
+        if (IsZh)
+            return hours > 0 ? $"剩余 {hours}小时{mins}分" : $"剩余 {mins}分";
+        return hours > 0 ? $"{hours}h {mins}m left" : $"{mins}m left";
+    }
+
+    private static FormattedText MakeCaption(string text, double fontSize, Color color, double maxWidth, int maxLines = 1, FontWeight weight = FontWeight.Medium, TextAlignment alignment = TextAlignment.Left)
+    {
+        var ft = new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, weight),
+            fontSize,
+            new SolidColorBrush(color))
+        {
+            TextAlignment = alignment,
+            Trimming = TextTrimming.CharacterEllipsis,
+        };
+        if (maxWidth > 0)
+        {
+            ft.MaxTextWidth = maxWidth;
+            ft.MaxLineCount = maxLines;
+        }
+        return ft;
+    }
+
+    // ==================== Rendering ====================
 
     public override void Render(DrawingContext context)
     {
@@ -120,14 +193,17 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
             var sw = Math.Clamp(ringR * 0.18, 5.0, 8.0);
             ctx.DrawEllipse(null, new Pen(new SolidColorBrush(trackColor), sw), ringC, ringR, ringR);
             DrawDeviceGlyph(ctx, DeviceKind.Laptop, ringC, ringR * 0.92, new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.55)));
-            var emptyFt = new FormattedText(
-                "--",
-                CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular),
-                Math.Clamp(Math.Min(w, h) * 0.255, 32, 46),
-                new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.65)));
-            ctx.DrawText(emptyFt, new Point(pad - 1, h - pad - emptyFt.Height + 3));
+            if (model.ShowPercentage)
+            {
+                var emptyFt = new FormattedText(
+                    "--",
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular),
+                    Math.Clamp(Math.Min(w, h) * 0.255, 32, 46),
+                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.65)));
+                ctx.DrawText(emptyFt, new Point(pad - 1, h - pad - emptyFt.Height + 3));
+            }
             return;
         }
         var dev = devices[0];
@@ -139,18 +215,54 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
 
         DrawBatteryRing(ctx, ringCenter, ringRadius, strokeW, dev, mode, fgColor, trackColor);
 
-        // Bottom-left giant percentage "66%" with soft glass drop shadow
-        var pctSize = Math.Clamp(Math.Min(w, h) * 0.255, 32, 46);
-        var pctText = $"{dev.Percent}%";
-        var pctTypeface = new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular);
-        var pctFt = new FormattedText(pctText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, pctTypeface, pctSize, new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.94)));
-        var pctPt = new Point(pad - 1, h - pad - pctFt.Height + 3);
-        if (mode == VisualMode.FullColor)
+        // Single-device hero ring: a larger charging coin pinned to the top of the ring.
+        if (dev.IsCharging)
         {
-            var sh = new FormattedText(pctText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, pctTypeface, pctSize, new SolidColorBrush(Color.FromArgb(0x38, 0, 0, 0)));
-            ctx.DrawText(sh, new Point(pctPt.X, pctPt.Y + 1.2));
+            DrawChargingBadge(
+                ctx,
+                RingBadgeCenter(ringCenter, ringRadius),
+                Math.Clamp(ringRadius * 0.54, 16.0, 24.0),
+                mode,
+                fgColor);
         }
-        ctx.DrawText(pctFt, pctPt);
+
+        var caption = RemainingCaption(dev);
+
+        if (model.ShowPercentage)
+        {
+            // Bottom-left giant percentage "66%" with soft glass drop shadow
+            var pctSize = Math.Clamp(Math.Min(w, h) * 0.255, 32, 46);
+            var pctText = $"{dev.Percent}%";
+            var pctTypeface = new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular);
+            var pctFt = new FormattedText(pctText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, pctTypeface, pctSize, new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.94)));
+            var pctPt = new Point(pad - 1, h - pad - pctFt.Height + 3);
+            if (mode == VisualMode.FullColor)
+            {
+                var sh = new FormattedText(pctText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, pctTypeface, pctSize, new SolidColorBrush(Color.FromArgb(0x38, 0, 0, 0)));
+                ctx.DrawText(sh, new Point(pctPt.X, pctPt.Y + 1.2));
+            }
+            ctx.DrawText(pctFt, pctPt);
+
+            if (!string.IsNullOrEmpty(caption))
+            {
+                // Compact caption beside the ring, bottom-aligned with the percentage baseline.
+                var capSize = Math.Clamp(Math.Min(w, h) * 0.068, 9.5, 12.0);
+                var textLeft = pad + ringRadius * 2 + Math.Clamp(w * 0.04, 6, 10);
+                var textW = Math.Max(20, w - pad - textLeft);
+                var capFt = MakeCaption(caption, capSize, WidgetHelper.WithAlpha(fgColor, 0.82), textW, maxLines: 2);
+                var minCapY = pad + ringRadius * 2 + 2;
+                var maxCapY = h - pad - capFt.Height;
+                var capY = Math.Min(maxCapY, Math.Max(minCapY, maxCapY - 2));
+                ctx.DrawText(capFt, new Point(textLeft, capY));
+            }
+        }
+        else if (!string.IsNullOrEmpty(caption))
+        {
+            // Percentage hidden: let the remaining-time caption own the bottom-left hero slot.
+            var capSize = Math.Clamp(Math.Min(w, h) * 0.115, 13.0, 17.0);
+            var capFt = MakeCaption(caption, capSize, WidgetHelper.WithAlpha(fgColor, 0.90), Math.Max(40, w - pad * 2), maxLines: 2, weight: FontWeight.Medium);
+            ctx.DrawText(capFt, new Point(pad, h - pad - capFt.Height + 2));
+        }
     }
 
     private void RenderSmallGrid2x2(
@@ -170,7 +282,18 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
             var cx = pad + col * cellW + cellW * 0.5;
             var cy = pad + row * cellH + cellH * 0.5;
             var dev = i < devices.Count ? devices[i] : null;
-            DrawBatteryRing(ctx, new Point(cx, cy), ringRadius, strokeW, dev, mode, fgColor, trackColor);
+            var ringCenter = new Point(cx, cy);
+            DrawBatteryRing(ctx, ringCenter, ringRadius, strokeW, dev, mode, fgColor, trackColor);
+            // Multi-device 2×2 mini rings: compact coin scaled to the ring radius, kept inside its cell.
+            if (dev is { IsCharging: true })
+            {
+                DrawChargingBadge(
+                    ctx,
+                    RingBadgeCenter(ringCenter, ringRadius),
+                    Math.Clamp(ringRadius * 0.48, 11.0, 17.0),
+                    mode,
+                    fgColor);
+            }
         }
     }
 
@@ -191,9 +314,22 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
         {
             var cx = padX + colW * i + colW * 0.5;
             var dev = i < devices.Count ? devices[i] : null;
-            DrawBatteryRing(ctx, new Point(cx, ringY), ringRadius, strokeW, dev, mode, fgColor, trackColor);
+            var ringCenter = new Point(cx, ringY);
+            DrawBatteryRing(ctx, ringCenter, ringRadius, strokeW, dev, mode, fgColor, trackColor);
+            // Multi-device row: compact coin at the top of each ring, clear of the percent text below.
+            if (dev is { IsCharging: true })
+            {
+                DrawChargingBadge(
+                    ctx,
+                    RingBadgeCenter(ringCenter, ringRadius),
+                    Math.Clamp(ringRadius * 0.48, 11.0, 17.0),
+                    mode,
+                    fgColor);
+            }
+            if (dev == null) continue;
 
-            if (dev != null)
+            var textY = ringY + ringRadius + 10;
+            if (model.ShowPercentage)
             {
                 var ft = new FormattedText(
                     $"{dev.Percent}%",
@@ -202,7 +338,22 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
                     pctTypeface,
                     pctFontSize,
                     new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.94)));
-                ctx.DrawText(ft, new Point(cx - ft.Width * 0.5, ringY + ringRadius + 10));
+                ctx.DrawText(ft, new Point(cx - ft.Width * 0.5, textY));
+                textY += ft.Height + 1;
+            }
+
+            var caption = RemainingCaption(dev);
+            if (!string.IsNullOrEmpty(caption) && textY + 10 <= h - 2)
+            {
+                var capSize = model.ShowPercentage
+                    ? Math.Clamp(h * 0.058, 9.0, 10.5)
+                    : Math.Clamp(h * 0.075, 11.0, 13.5);
+                var availW = Math.Max(30, colW - 10);
+                var capFt = MakeCaption(
+                    caption, capSize, WidgetHelper.WithAlpha(fgColor, 0.76), availW,
+                    maxLines: 1, weight: FontWeight.Normal, alignment: TextAlignment.Center);
+                var capY = Math.Min(textY, h - capFt.Height - 1);
+                ctx.DrawText(capFt, new Point(cx - availW * 0.5, capY));
             }
         }
     }
@@ -233,23 +384,19 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
             if (i >= devices.Count) continue;
             var dev = devices[i];
 
-            // Left device icon
-            DrawDeviceGlyph(ctx, dev.Kind, new Point(padX + 12, cy), 18, fgBrush);
-
-            // Device name
-            var nameFt = new FormattedText(
-                dev.Name,
-                CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight,
-                nameTypeface,
-                14.0,
-                fgBrush)
+            // Left device icon + charging coin pinned to its lower-right corner (always shown
+            // while charging, even when ShowRemainingTime hides the caption below the name).
+            var iconCenter = new Point(padX + 12, cy);
+            DrawDeviceGlyph(ctx, dev.Kind, iconCenter, 18, fgBrush);
+            if (dev.IsCharging)
             {
-                MaxTextWidth = Math.Max(60, w - padX * 2 - 120),
-                MaxTextHeight = 22.0,
-                Trimming = TextTrimming.CharacterEllipsis,
-            };
-            ctx.DrawText(nameFt, new Point(padX + 34, cy - nameFt.Height * 0.5));
+                DrawChargingBadge(
+                    ctx,
+                    new Point(iconCenter.X + 8.0, iconCenter.Y + 8.0),
+                    11.0,
+                    mode,
+                    fgColor);
+            }
 
             // Right horizontal capsule battery icon
             var batW = 24.0;
@@ -258,15 +405,54 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
             var batY = cy - batH * 0.5;
             DrawCapsuleBattery(ctx, new Rect(batX, batY, batW, batH), dev, mode, fgColor);
 
-            // Percentage text to the left of capsule battery
-            var pctFt = new FormattedText(
-                $"{dev.Percent}%",
-                CultureInfo.InvariantCulture,
+            // Percentage text to the left of capsule battery (hidden when ShowPercentage is off)
+            var pctSpace = 0.0;
+            if (model.ShowPercentage)
+            {
+                var pctFt = new FormattedText(
+                    $"{dev.Percent}%",
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    pctTypeface,
+                    13.5,
+                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.86)));
+                ctx.DrawText(pctFt, new Point(batX - 10 - pctFt.Width, cy - pctFt.Height * 0.5));
+                pctSpace = pctFt.Width + 10;
+            }
+
+            var nameX = padX + 34;
+            var textMaxW = Math.Max(40, batX - pctSpace - 8 - nameX);
+
+            var caption = RemainingCaption(dev);
+            var nameMaxH = caption != null ? rowH * 0.5 : 22.0;
+            var nameFt = new FormattedText(
+                dev.Name,
+                CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
-                pctTypeface,
-                13.5,
-                new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.86)));
-            ctx.DrawText(pctFt, new Point(batX - 10 - pctFt.Width, cy - pctFt.Height * 0.5));
+                nameTypeface,
+                14.0,
+                fgBrush)
+            {
+                MaxTextWidth = textMaxW,
+                MaxTextHeight = Math.Max(18, nameMaxH),
+                Trimming = TextTrimming.CharacterEllipsis,
+            };
+
+            if (caption == null)
+            {
+                ctx.DrawText(nameFt, new Point(nameX, cy - nameFt.Height * 0.5));
+                continue;
+            }
+
+            var capSize = 10.5;
+            var capFt = MakeCaption(caption, capSize, WidgetHelper.WithAlpha(fgColor, 0.66), textMaxW, maxLines: 1, weight: FontWeight.Normal);
+
+            var nameH = nameFt.Height;
+            var gap = 1.0;
+            var capH = capFt.Height;
+            var blockTop = cy - (nameH + gap + capH) * 0.5;
+            ctx.DrawText(nameFt, new Point(nameX, blockTop));
+            ctx.DrawText(capFt, new Point(nameX, blockTop + nameH + gap));
         }
     }
 
@@ -279,7 +465,7 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
 
         if (dev == null) return;
 
-        var ringColor = ResolveChargeColor(dev.Percent, mode, fgColor);
+        var ringColor = ResolveChargeColor(dev.Percent, dev.IsCharging, mode, fgColor);
         var pct = Math.Clamp(dev.Percent, 0, 100);
         if (pct >= 100)
         {
@@ -306,6 +492,79 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
         DrawDeviceGlyph(ctx, dev.Kind, center, radius * 0.92, new SolidColorBrush(fgColor));
     }
 
+    private static readonly Color ChargingGreen = Color.Parse("#30D158");
+
+    // Upright lightning-bolt silhouette normalised to height = 1 and centred on the origin.
+    // It is 180°-rotationally symmetric (top tip ↔ bottom tip, shoulders ↔ shoulders), so the
+    // bolt reads as vertical; every caller scales X and Y by the same factor.
+    private static readonly (double X, double Y)[] BoltShape =
+    [
+        ( 0.093, -0.500), // top tip
+        (-0.280,  0.111), // upper-left shoulder
+        (-0.062,  0.111), // upper-left inner notch
+        (-0.093,  0.500), // bottom tip
+        ( 0.280, -0.111), // lower-right shoulder
+        ( 0.062, -0.111), // lower-right inner notch
+    ];
+
+    /// <summary>
+    /// Top center (12 o'clock) of a progress ring — the anchor shared by the single-device hero
+    /// badge and the compact multi-device ring badges.
+    /// </summary>
+    private static Point RingBadgeCenter(Point ringCenter, double ringRadius)
+    {
+        return new Point(ringCenter.X, ringCenter.Y - ringRadius);
+    }
+
+    /// <summary>
+    /// Draws the charging coin: a filled circular badge with an upright bolt cut into its centre.
+    /// The coin gives the bolt its own backdrop so it never fuses with a same-colored ring arc,
+    /// and its thin contour keeps the disc separated from the ring underneath.
+    /// </summary>
+    private static void DrawChargingBadge(DrawingContext ctx, Point center, double diameter, VisualMode mode, Color fgColor)
+    {
+        if (diameter <= 0) return;
+
+        var radius = diameter * 0.5;
+        var discColor = mode == VisualMode.FullColor ? ChargingGreen : fgColor;
+        var luminance = (0.299 * discColor.R + 0.587 * discColor.G + 0.114 * discColor.B) / 255.0;
+        var lightDisc = luminance > 0.62;
+        var boltColor = lightDisc ? Color.FromArgb(0xFF, 0x1C, 0x1C, 0x1E) : Colors.White;
+        var edgeColor = mode == VisualMode.FullColor || lightDisc
+            ? Color.FromArgb(0x59, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF);
+        var edgePen = new Pen(new SolidColorBrush(edgeColor), Math.Clamp(diameter * 0.07, 1.0, 1.5));
+
+        ctx.DrawEllipse(new SolidColorBrush(discColor), edgePen, center, radius, radius);
+        DrawChargingBolt(ctx, center, diameter * 0.62, new SolidColorBrush(boltColor));
+    }
+
+    /// <summary>
+    /// Draws an upright lightning bolt centred on <paramref name="center"/> with the requested
+    /// total height. Width follows the silhouette's fixed aspect ratio (uniform scale only — no
+    /// anisotropic stretch, skew or rotation), and corners are rounded with a round-joined stroke
+    /// of the same brush so the final visual height still equals <paramref name="height"/>.
+    /// </summary>
+    private static void DrawChargingBolt(DrawingContext ctx, Point center, double height, IBrush brush)
+    {
+        if (height <= 0) return;
+
+        var cornerStroke = Math.Clamp(height * 0.13, 0.9, 2.0);
+        var scale = Math.Max(0.5, height - cornerStroke);
+
+        var geo = new StreamGeometry();
+        using (var gc = geo.Open())
+        {
+            gc.BeginFigure(new Point(center.X + BoltShape[0].X * scale, center.Y + BoltShape[0].Y * scale), true);
+            for (var i = 1; i < BoltShape.Length; i++)
+                gc.LineTo(new Point(center.X + BoltShape[i].X * scale, center.Y + BoltShape[i].Y * scale));
+            gc.EndFigure(true);
+        }
+
+        var cornerPen = new Pen(brush, cornerStroke, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        ctx.DrawGeometry(brush, cornerPen, geo);
+    }
+
     private static void DrawCapsuleBattery(DrawingContext ctx, Rect rect, BatteryDevice dev, VisualMode mode, Color fgColor)
     {
         var outlinePen = new Pen(new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.50)), 1.2);
@@ -320,7 +579,7 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
         var innerW = Math.Max(0, (rect.Width - pad * 2) * (Math.Clamp(dev.Percent, 0, 100) / 100.0));
         if (innerW > 0.5)
         {
-            var fillColor = ResolveChargeColor(dev.Percent, mode, fgColor);
+            var fillColor = ResolveChargeColor(dev.Percent, dev.IsCharging, mode, fgColor);
             ctx.DrawRectangle(
                 new SolidColorBrush(fillColor),
                 null,
@@ -328,10 +587,13 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
         }
     }
 
-    private static Color ResolveChargeColor(int percent, VisualMode mode, Color monoFg)
+    private static Color ResolveChargeColor(int percent, bool isCharging, VisualMode mode, Color monoFg)
     {
         if (mode != VisualMode.FullColor)
             return monoFg;
+
+        if (isCharging)
+            return Color.Parse("#30D158"); // charging is always healthy green, even below 20%
 
         if (percent <= 20) return Color.Parse("#FF453A");
         if (percent <= 30) return Color.Parse("#FFD60A");
@@ -393,6 +655,29 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
                 var br = Math.Max(1.0, size * 0.048);
                 ctx.DrawEllipse(brush, null, new Point(c.X + bw * 0.22 - br * 1.4, dcy + br * 0.9), br, br);
                 ctx.DrawEllipse(brush, null, new Point(c.X + bw * 0.22 + br * 1.4, dcy - br * 0.9), br, br);
+                break;
+            }
+            case DeviceKind.Phone:
+            {
+                // Smartphone outline with speaker slot + home indicator.
+                var pw = size * 0.44;
+                var ph = size * 0.74;
+                ctx.DrawRectangle(null, pen, new RoundedRect(new Rect(c.X - pw * 0.5, c.Y - ph * 0.5, pw, ph), pw * 0.24));
+                var linePen = new Pen(brush, Math.Max(1.1, stroke * 0.85), lineCap: PenLineCap.Round);
+                ctx.DrawLine(linePen, new Point(c.X - pw * 0.13, c.Y - ph * 0.36), new Point(c.X + pw * 0.13, c.Y - ph * 0.36));
+                ctx.DrawLine(linePen, new Point(c.X - pw * 0.16, c.Y + ph * 0.37), new Point(c.X + pw * 0.16, c.Y + ph * 0.37));
+                break;
+            }
+            case DeviceKind.Other:
+            {
+                // Generic accessory: rounded tile with a status dot and baseline mark.
+                var ow = size * 0.62;
+                var oh = size * 0.62;
+                ctx.DrawRectangle(null, pen, new RoundedRect(new Rect(c.X - ow * 0.5, c.Y - oh * 0.5, ow, oh), ow * 0.26));
+                var dotR = Math.Max(1.2, size * 0.075);
+                ctx.DrawEllipse(brush, null, new Point(c.X, c.Y - oh * 0.10), dotR, dotR);
+                var linePen = new Pen(brush, Math.Max(1.1, stroke * 0.85), lineCap: PenLineCap.Round);
+                ctx.DrawLine(linePen, new Point(c.X - ow * 0.18, c.Y + oh * 0.20), new Point(c.X + ow * 0.18, c.Y + oh * 0.20));
                 break;
             }
             default:

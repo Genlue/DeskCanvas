@@ -1,6 +1,7 @@
-using System.Globalization;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
@@ -17,11 +18,29 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
     private NotesModel model => Model;
 
     private NoteEntry? pinnedNote;
+    private string pinnedMarkdown = string.Empty;
+    private int markdownRevision;
+
+    // Markdown body hosted as a clipped, hit-test-transparent child below the yellow header.
+    private readonly Border markdownHost;
+    private string? markdownRenderKey;
 
     public NoteSingleView() : this(new NotesModel(), null) { }
 
     public NoteSingleView(NotesModel model, IWidgetSession? session = null) : base(model, session)
     {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        markdownHost = new Border
+        {
+            IsHitTestVisible = false,
+            ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            IsVisible = false,
+        };
+        Content = markdownHost;
+
         RegisterTimer(TimeSpan.FromSeconds(30), ReloadPinned);
         PointerPressed += OnPointerPressedHandler;
     }
@@ -32,33 +51,47 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
 
     private void ReloadPinned()
     {
+        NoteEntry? entry = null;
+        var markdown = string.Empty;
+
         if (!string.IsNullOrWhiteSpace(model.PinnedNoteFile) && File.Exists(model.PinnedNoteFile))
         {
             try
             {
                 var fi = new FileInfo(model.PinnedNoteFile);
-                var lines = File.ReadLines(fi.FullName)
-                    .Select(l => l.Trim().TrimStart('#').Trim())
-                    .Where(l => !string.IsNullOrWhiteSpace(l))
-                    .Take(5)
-                    .ToList();
-                pinnedNote = new NoteEntry(
-                    fi.FullName,
-                    lines.Count > 0 ? lines[0] : Path.GetFileNameWithoutExtension(fi.Name),
-                    lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : string.Empty,
-                    fi.LastWriteTime);
+                markdown = File.ReadAllText(fi.FullName);
+                var (title, preview) = MarkdownRenderer.ExtractTitleAndPreview(markdown);
+                if (string.IsNullOrWhiteSpace(title))
+                    title = Path.GetFileNameWithoutExtension(fi.Name);
+                entry = new NoteEntry(fi.FullName, title, preview, fi.LastWriteTime);
             }
             catch
             {
-                var all = NotesLoader.LoadNotes(model.FolderPath, 1);
-                pinnedNote = all.Count > 0 ? all[0] : null;
+                entry = null;
             }
         }
-        else
+
+        if (entry == null)
         {
             var all = NotesLoader.LoadNotes(model.FolderPath, 1);
-            pinnedNote = all.Count > 0 ? all[0] : null;
+            entry = all.Count > 0 ? all[0] : null;
+            if (entry != null)
+            {
+                try
+                {
+                    markdown = File.ReadAllText(entry.FilePath);
+                }
+                catch
+                {
+                    markdown = string.Empty;
+                }
+            }
         }
+
+        pinnedNote = entry;
+        pinnedMarkdown = markdown ?? string.Empty;
+        markdownRevision++;
+        markdownRenderKey = null;
         InvalidateVisual();
     }
 
@@ -126,6 +159,7 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
 
         if (pinnedNote == null)
         {
+            HideMarkdownHost();
             var barBrush = new SolidColorBrush(mode == VisualMode.FullColor
                 ? (isDark ? Color.Parse("#38383A") : Color.Parse("#E9E9EC"))
                 : WidgetHelper.WithAlpha(monoFg, 0.16));
@@ -136,14 +170,19 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
             return;
         }
 
-        var inkBrush = new SolidColorBrush(mode == VisualMode.FullColor ? WidgetHelper.FullColorPrimaryInk(isDark) : monoFg);
-        var mutedBrush = new SolidColorBrush(mode == VisualMode.FullColor
-            ? WidgetHelper.FullColorSecondaryInk(isDark)
-            : WidgetHelper.WithAlpha(monoFg, 0.70));
+        // 4. Markdown body (default rendering path)
+        if (!string.IsNullOrWhiteSpace(pinnedMarkdown))
+        {
+            UpdateMarkdownHost(w, h, mode, isDark, monoFg, padX, bodyTop);
+            return;
+        }
 
+        // Empty note: keep the lightweight title placeholder instead of an empty markdown panel.
+        HideMarkdownHost();
+        var inkBrush = new SolidColorBrush(mode == VisualMode.FullColor ? WidgetHelper.FullColorPrimaryInk(isDark) : monoFg);
         var titleFt = new FormattedText(
             pinnedNote.Title,
-            CultureInfo.CurrentUICulture,
+            System.Globalization.CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
             new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Bold),
             14.0,
@@ -154,23 +193,64 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
             Trimming = TextTrimming.CharacterEllipsis,
         };
         context.DrawText(titleFt, new Point(padX, bodyTop));
+    }
 
-        if (!string.IsNullOrWhiteSpace(pinnedNote.Preview))
+    private void HideMarkdownHost()
+    {
+        if (markdownHost.IsVisible)
+            markdownHost.IsVisible = false;
+    }
+
+    private void UpdateMarkdownHost(
+        double w, double h, VisualMode mode, bool isDark, Color monoFg, double padX, double bodyTop)
+    {
+        var bottomPad = Math.Clamp(h * 0.045, 8, 12);
+        var margin = new Thickness(padX, bodyTop, padX, bottomPad);
+        if (markdownHost.Margin != margin)
+            markdownHost.Margin = margin;
+        if (!markdownHost.IsVisible)
+            markdownHost.IsVisible = true;
+
+        var fontSize = Math.Clamp(w * 0.058, 10.5, 12.5);
+        var key = $"{markdownRevision}|{mode}|{isDark}|{fontSize:F1}";
+        if (markdownRenderKey == key)
+            return;
+        markdownRenderKey = key;
+
+        var options = ResolveMarkdownOptions(mode, isDark, monoFg, fontSize);
+        markdownHost.Child = MarkdownRenderer.Render(pinnedMarkdown, options);
+    }
+
+    private static MarkdownRenderOptions ResolveMarkdownOptions(
+        VisualMode mode, bool isDark, Color monoFg, double fontSize)
+    {
+        if (mode == VisualMode.FullColor)
         {
-            var bodyFt = new FormattedText(
-                pinnedNote.Preview,
-                CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight,
-                new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular),
-                12.0,
-                mutedBrush)
-            {
-                MaxTextWidth = Math.Max(40, w - padX * 2),
-                MaxTextHeight = Math.Max(20, h - (bodyTop + titleFt.Height + 6) - padX),
-                Trimming = TextTrimming.CharacterEllipsis,
-            };
-            context.DrawText(bodyFt, new Point(padX, bodyTop + titleFt.Height + 6));
+            var body = WidgetHelper.FullColorPrimaryInk(isDark);
+            var secondary = WidgetHelper.FullColorSecondaryInk(isDark);
+            var accent = WidgetHelper.FullColorAccentBlue(isDark);
+            return new MarkdownRenderOptions(
+                Body: body,
+                Secondary: secondary,
+                Heading: body,
+                Link: accent,
+                Accent: accent,
+                CodeBackground: isDark ? Color.Parse("#2C2C2E") : Color.Parse("#F2F2F7"),
+                IsDark: isDark,
+                FontSize: fontSize,
+                Font: WidgetHelper.AppleFont);
         }
+
+        return new MarkdownRenderOptions(
+            Body: monoFg,
+            Secondary: WidgetHelper.WithAlpha(monoFg, 0.70),
+            Heading: monoFg,
+            Link: monoFg,
+            Accent: monoFg,
+            CodeBackground: WidgetHelper.WithAlpha(monoFg, 0.12),
+            IsDark: isDark,
+            FontSize: fontSize,
+            Font: WidgetHelper.AppleFont);
     }
 
 }

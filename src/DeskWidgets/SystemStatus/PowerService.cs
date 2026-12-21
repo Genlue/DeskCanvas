@@ -1,55 +1,99 @@
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Windows.Devices.Bluetooth;
-using Windows.Devices.Bluetooth.GenericAttributeProfile;
-using Windows.Devices.Enumeration;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace DeskWidgets.Services;
 
+[JsonConverter(typeof(DeviceKindJsonConverter))]
 public enum DeviceKind
 {
-    Laptop,
-    Headphones,
-    Mouse,
-    Keyboard,
-    Controller,
+    Laptop = 0,
+    Headphones = 1,
+    Mouse = 2,
+    Keyboard = 3,
+    Controller = 4,
+    Phone = 5,
+    Other = 6,
+}
+
+/// <summary>
+/// Tolerant enum converter for DeviceTypeOverrides: accepts both numeric values (0–6) and
+/// numeric/name strings so the settings payload shape never breaks model deserialization.
+/// </summary>
+public sealed class DeviceKindJsonConverter : JsonConverter<DeviceKind>
+{
+    public override DeviceKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.Number:
+                return reader.TryGetInt32(out var number) && Enum.IsDefined(typeof(DeviceKind), number)
+                    ? (DeviceKind)number
+                    : DeviceKind.Other;
+
+            case JsonTokenType.String:
+            {
+                var text = reader.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(text))
+                {
+                    if (int.TryParse(text, out var parsedNumber) && Enum.IsDefined(typeof(DeviceKind), parsedNumber))
+                        return (DeviceKind)parsedNumber;
+                    if (Enum.TryParse<DeviceKind>(text, ignoreCase: true, out var named) && Enum.IsDefined(named))
+                        return named;
+                }
+                return DeviceKind.Other;
+            }
+
+            case JsonTokenType.Null:
+                return DeviceKind.Other;
+
+            default:
+                throw new JsonException($"Unexpected token {reader.TokenType} when reading DeviceKind.");
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, DeviceKind value, JsonSerializerOptions options)
+        => writer.WriteNumberValue((int)value);
 }
 
 public sealed record BatteryDevice(
     string Name,
     int Percent,
     bool IsCharging,
-    DeviceKind Kind);
+    DeviceKind Kind,
+    int RemainingMinutes = -1);
 
-internal static class PowerService
+public sealed record PeripheralInfo(
+    string Name,
+    DeviceKind Kind,
+    int Percentage,
+    string InstanceId = "",
+    bool IsConnected = true);
+
+/// <summary>
+/// Battery discovery service. Ported from the v4.14.0 SetupAPI implementation (full-class
+/// present-device enumeration reading DEVPKEY_Device_BatteryPercentage, with a registry
+/// fallback) because that path actually finds connected Bluetooth peripherals, unlike the
+/// WinRT AEP / BLE GATT hybrid it replaces. Never throws out of the query entry points.
+/// </summary>
+public static class PowerService
 {
     [StructLayout(LayoutKind.Sequential)]
-    private struct SystemPowerStatus
+    public struct SYSTEM_POWER_STATUS
     {
-        public byte ACLineStatus;
-        public byte BatteryFlag;
-        public byte BatteryLifePercent;
+        public byte ACLineStatus;         // 0: Offline, 1: Online, 255: Unknown
+        public byte BatteryFlag;          // 1: High, 2: Low, 4: Critical, 8: Charging, 128: No system battery, 255: Unknown
+        public byte BatteryLifePercent;   // 0-100, 255: Unknown
         public byte SystemStatusFlag;
-        public int BatteryLifeTime;
+        public int BatteryLifeTime;       // Seconds remaining, -1 if unknown
         public int BatteryFullLifeTime;
     }
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSystemPowerStatus(out SystemPowerStatus lpSystemPowerStatus);
-
-    private const uint DIGCF_PRESENT = 0x00000002;
-    private const uint DIGCF_ALLCLASSES = 0x00000004;
-
-    private const string PropBluetoothBattery = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
-    private const string PropAepIsConnected = "System.Devices.Aep.IsConnected";
-    private const string PropAepCategory = "System.Devices.Aep.Category";
-
-    // Classic Bluetooth & Bluetooth LE Association Endpoint (AEP) protocol IDs
-    private const string AepBluetoothSelector =
-        "(System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" " +
-        "OR System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\") " +
-        "AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True";
+    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SP_DEVINFO_DATA
@@ -65,39 +109,34 @@ internal static class PowerService
     {
         public Guid fmtid;
         public uint pid;
+
+        public DEVPROPKEY(Guid fmtid, uint pid)
+        {
+            this.fmtid = fmtid;
+            this.pid = pid;
+        }
     }
 
-    private static readonly DEVPROPKEY DEVPKEY_Bluetooth_Battery = new()
-    {
-        fmtid = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),
-        pid = 2,
-    };
+    private const uint DIGCF_PRESENT = 0x00000002;
+    private const uint DIGCF_ALLCLASSES = 0x00000004;
+    private const int MaxDevices = 4;
 
-    private static readonly DEVPROPKEY DEVPKEY_Device_IsConnected = new()
-    {
-        fmtid = new Guid("83DA6326-97A6-4088-9453-A1923F573B29"),
-        pid = 15,
-    };
+    private static readonly DEVPROPKEY PKEY_Device_BatteryPercentage =
+        new(new Guid("104ea319-6ee2-4701-bd47-8ddbf425bbe5"), 2);
+    private static readonly DEVPROPKEY PKEY_Device_FriendlyName =
+        new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14);
+    private static readonly DEVPROPKEY PKEY_NAME =
+        new(new Guid("b725f130-47ef-101a-a5f1-02608c9eebac"), 10);
+    private static readonly DEVPROPKEY PKEY_Device_DeviceDesc =
+        new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 2);
+    private static readonly DEVPROPKEY PKEY_Device_InstanceId =
+        new(new Guid("78c34fc8-104a-4aca-9ea4-524d52996e57"), 256);
+    private static readonly DEVPROPKEY PKEY_Device_ProblemCode =
+        new(new Guid("4340a6c5-93fa-4706-972c-7b648008a5a7"), 3);
+    private static readonly DEVPROPKEY PKEY_DeviceContainer_Category =
+        new(new Guid("78c34fc8-104a-4aca-9ea4-524d52996e57"), 91);
 
-    private static readonly DEVPROPKEY DEVPKEY_NAME = new()
-    {
-        fmtid = new Guid("B725F130-47EF-101A-A5F1-02608C9EEBAC"),
-        pid = 10,
-    };
-
-    private static readonly DEVPROPKEY DEVPKEY_Device_FriendlyName = new()
-    {
-        fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
-        pid = 14,
-    };
-
-    private static readonly DEVPROPKEY DEVPKEY_Device_BusReportedDeviceDesc = new()
-    {
-        fmtid = new Guid("540B947E-8B40-45BC-A8A2-6A0B894CBDA2"),
-        pid = 4,
-    };
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr SetupDiGetClassDevsW(
         IntPtr ClassGuid,
         string? Enumerator,
@@ -111,7 +150,7 @@ internal static class PowerService
         uint MemberIndex,
         ref SP_DEVINFO_DATA DeviceInfoData);
 
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetupDiGetDevicePropertyW(
         IntPtr DeviceInfoSet,
@@ -127,18 +166,30 @@ internal static class PowerService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
 
+    // ==================== Public query contract ====================
+
+    /// <summary>Host battery only — cheap and safe to call from a constructor.</summary>
     public static IReadOnlyList<BatteryDevice> QueryLocalOnly()
     {
         var list = new List<BatteryDevice>(1);
-        AddLocalMachineBattery(list);
+        try
+        {
+            AddLocalMachineBattery(list);
+        }
+        catch
+        {
+            // Never let a P/Invoke failure take the widget down.
+        }
         return list;
     }
 
-    public static IReadOnlyList<BatteryDevice> QueryDevices(bool includePeripherals = true)
+    public static IReadOnlyList<BatteryDevice> QueryDevices(
+        bool includePeripherals = true,
+        IReadOnlyDictionary<string, DeviceKind>? overrides = null)
     {
         try
         {
-            return QueryDevicesAsync(includePeripherals).GetAwaiter().GetResult();
+            return QueryDevicesAsync(includePeripherals, overrides).GetAwaiter().GetResult();
         }
         catch
         {
@@ -146,41 +197,47 @@ internal static class PowerService
         }
     }
 
-    public static async Task<IReadOnlyList<BatteryDevice>> QueryDevicesAsync(bool includePeripherals = true)
+    public static async Task<IReadOnlyList<BatteryDevice>> QueryDevicesAsync(
+        bool includePeripherals = true,
+        IReadOnlyDictionary<string, DeviceKind>? overrides = null)
     {
-        var list = new List<BatteryDevice>(4);
-        AddLocalMachineBattery(list);
+        var list = new List<BatteryDevice>(MaxDevices);
+        try
+        {
+            AddLocalMachineBattery(list);
+        }
+        catch
+        {
+            // Keep going with peripherals.
+        }
 
         if (!includePeripherals || !OperatingSystem.IsWindows())
             return list;
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Source 1: WinRT AEP (exact same source Windows 11 Settings uses for Classic HFP + BLE battery)
         try
         {
-            await QueryWinRtAepBatteriesAsync(list, seen).ConfigureAwait(false);
-        }
-        catch { }
+            // SetupAPI enumeration walks the whole device tree; keep it off the UI thread.
+            var overrideSnapshot = overrides is null
+                ? null
+                : new Dictionary<string, DeviceKind>(overrides, StringComparer.OrdinalIgnoreCase);
+            var peripherals = await Task.Run(() => GetConnectedPeripherals(overrideSnapshot)).ConfigureAwait(false);
 
-        // Source 2: SetupAPI PnP across BTHENUM, BTHLE, BTHLEDEVICE, HID
-        if (list.Count < 4)
-        {
-            try
-            {
-                QuerySetupApiBluetoothBatteries(list, seen);
-            }
-            catch { }
-        }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in list)
+                seen.Add(d.Name);
 
-        // Source 3: WinRT BLE GATT Battery Service (0x180F / 0x2A19) for BLE devices that don't populate DEVPKEY
-        if (list.Count < 4)
-        {
-            try
+            foreach (var p in peripherals)
             {
-                await QueryBleGattBatteriesAsync(list, seen).ConfigureAwait(false);
+                if (list.Count >= MaxDevices) break;
+                if (p.Percentage is < 0 or > 100) continue;
+                if (string.IsNullOrWhiteSpace(p.Name)) continue;
+                if (!seen.Add(p.Name)) continue;
+                list.Add(new BatteryDevice(p.Name, p.Percentage, false, p.Kind, -1));
             }
-            catch { }
+        }
+        catch
+        {
+            // Keep the local battery snapshot.
         }
 
         return list;
@@ -188,220 +245,336 @@ internal static class PowerService
 
     private static void AddLocalMachineBattery(List<BatteryDevice> list)
     {
-        if (OperatingSystem.IsWindows() && GetSystemPowerStatus(out var sps))
-        {
-            var hasBattery = (sps.BatteryFlag & 128) == 0 && sps.BatteryLifePercent <= 100;
-            if (!hasBattery)
-                return;
+        if (!OperatingSystem.IsWindows() || !GetSystemPowerStatus(out var status))
+            return;
 
-            var charging = sps.ACLineStatus == 1 || (sps.BatteryFlag & 8) != 0;
-            var hostName = Environment.MachineName;
-            list.Add(new BatteryDevice(
-                string.IsNullOrWhiteSpace(hostName) ? "此电脑" : hostName,
-                sps.BatteryLifePercent,
-                charging,
-                DeviceKind.Laptop));
-        }
+        var noBattery = (status.BatteryFlag & 128) != 0;
+        var unknownPercent = status.BatteryLifePercent == 255;
+        if (noBattery || unknownPercent)
+            return;
+
+        var percent = Math.Clamp((int)status.BatteryLifePercent, 0, 100);
+        var isCharging = (status.BatteryFlag & 8) != 0
+            || (status.ACLineStatus == 1 && percent < 100);
+        var remainingMinutes = status.BatteryLifeTime > 0 ? status.BatteryLifeTime / 60 : -1;
+        var hostName = Environment.MachineName;
+
+        list.Add(new BatteryDevice(
+            string.IsNullOrWhiteSpace(hostName) ? "此电脑" : hostName,
+            percent,
+            isCharging,
+            DeviceKind.Laptop,
+            remainingMinutes));
     }
 
-    private static async Task QueryWinRtAepBatteriesAsync(List<BatteryDevice> list, HashSet<string> seen)
+    // ==================== Peripheral discovery (SetupAPI) ====================
+
+    /// <summary>
+    /// Enumerates all present device nodes and keeps those that expose a valid
+    /// DEVPKEY_Device_BatteryPercentage (Bluetooth/BLE/HID peripherals, etc.).
+    /// </summary>
+    public static List<PeripheralInfo> GetConnectedPeripherals(IReadOnlyDictionary<string, DeviceKind>? overrides = null)
     {
-        var props = new[] { PropBluetoothBattery, PropAepIsConnected, PropAepCategory };
-        var devices = await DeviceInformation.FindAllAsync(
-            AepBluetoothSelector,
-            props,
-            DeviceInformationKind.AssociationEndpoint).AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        var list = new List<PeripheralInfo>();
+        if (!OperatingSystem.IsWindows()) return list;
 
-        foreach (var dev in devices)
+        try
         {
-            if (list.Count >= 4) break;
-            if (!dev.Properties.TryGetValue(PropBluetoothBattery, out var rawBat) || rawBat is null)
-                continue;
-
-            int pct;
-            try
+            var hDevInfo = SetupDiGetClassDevsW(IntPtr.Zero, null, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+            if (hDevInfo != IntPtr.Zero && hDevInfo != new IntPtr(-1))
             {
-                pct = Convert.ToInt32(rawBat);
-            }
-            catch
-            {
-                continue;
-            }
-
-            if (pct < 0 || pct > 100) continue;
-
-            var name = CleanBluetoothName(string.IsNullOrWhiteSpace(dev.Name) ? "蓝牙配件" : dev.Name);
-            if (!seen.Add(name)) continue;
-
-            var categoryHint = dev.Properties.TryGetValue(PropAepCategory, out var catObj) && catObj is string[] cats
-                ? string.Join(" ", cats)
-                : null;
-            list.Add(new BatteryDevice(name, pct, false, ClassifyDevice(name, categoryHint)));
-        }
-    }
-
-    private static void QuerySetupApiBluetoothBatteries(List<BatteryDevice> list, HashSet<string> seen)
-    {
-        string[] enumerators = ["BTHENUM", "BTHLE", "BTHLEDEVICE", "HID"];
-        var batteryBuf = new byte[4];
-        var connBuf = new byte[4];
-        var nameBuf = new byte[512];
-
-        foreach (var enumerator in enumerators)
-        {
-            if (list.Count >= 4) break;
-
-            var hDevInfo = SetupDiGetClassDevsW(IntPtr.Zero, enumerator, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
-            if (hDevInfo == IntPtr.Zero || hDevInfo == new IntPtr(-1))
-                continue;
-
-            try
-            {
-                var devInfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
-
-                for (uint i = 0; SetupDiEnumDeviceInfo(hDevInfo, i, ref devInfo); i++)
-                {
-                    if (list.Count >= 4) break;
-
-                    var batKey = DEVPKEY_Bluetooth_Battery;
-                    if (!SetupDiGetDevicePropertyW(hDevInfo, ref devInfo, ref batKey, out _, batteryBuf, (uint)batteryBuf.Length, out var batReq, 0)
-                        || batReq == 0)
-                    {
-                        continue;
-                    }
-
-                    // If DEVPKEY_Device_IsConnected is present and explicitly false (0), skip disconnected device.
-                    var connKey = DEVPKEY_Device_IsConnected;
-                    if (SetupDiGetDevicePropertyW(hDevInfo, ref devInfo, ref connKey, out _, connBuf, (uint)connBuf.Length, out var connReq, 0)
-                        && connReq > 0 && connBuf[0] == 0)
-                    {
-                        continue;
-                    }
-
-                    var pct = (int)batteryBuf[0];
-                    if (pct < 0 || pct > 100) continue;
-
-                    var devName = ReadBestDeviceName(hDevInfo, ref devInfo, nameBuf);
-                    if (!seen.Add(devName)) continue;
-
-                    list.Add(new BatteryDevice(devName, pct, false, ClassifyDevice(devName)));
-                }
-            }
-            finally
-            {
-                SetupDiDestroyDeviceInfoList(hDevInfo);
-            }
-        }
-    }
-
-    private static async Task QueryBleGattBatteriesAsync(List<BatteryDevice> list, HashSet<string> seen)
-    {
-        var selector = BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected);
-        var bleInfos = await DeviceInformation.FindAllAsync(selector)
-            .AsTask().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-
-        foreach (var info in bleInfos)
-        {
-            if (list.Count >= 4) break;
-
-            var name = CleanBluetoothName(string.IsNullOrWhiteSpace(info.Name) ? "蓝牙配件" : info.Name);
-            if (seen.Contains(name)) continue;
-
-            try
-            {
-                using var ble = await BluetoothLEDevice.FromIdAsync(info.Id)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                if (ble is null) continue;
-
-                var svcResult = await ble.GetGattServicesForUuidAsync(GattServiceUuids.Battery, BluetoothCacheMode.Cached)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                if (svcResult.Status != GattCommunicationStatus.Success || svcResult.Services.Count == 0)
-                    continue;
-
                 try
                 {
-                    var service = svcResult.Services[0];
-                    var charResult = await service.GetCharacteristicsForUuidAsync(GattCharacteristicUuids.BatteryLevel, BluetoothCacheMode.Cached)
-                        .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                    if (charResult.Status != GattCommunicationStatus.Success || charResult.Characteristics.Count == 0)
-                        continue;
+                    var devData = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+                    uint index = 0;
+                    var found = new Dictionary<string, PeripheralInfo>(StringComparer.OrdinalIgnoreCase);
 
-                    var readResult = await charResult.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Cached)
-                        .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                    if (readResult.Status != GattCommunicationStatus.Success || readResult.Value is null || readResult.Value.Length == 0)
-                        continue;
+                    while (SetupDiEnumDeviceInfo(hDevInfo, index++, ref devData))
+                    {
+                        try
+                        {
+                            if (!TryGetProperty(hDevInfo, ref devData, PKEY_Device_BatteryPercentage, out var propType, out var buffer)
+                                || buffer is null || buffer.Length == 0)
+                            {
+                                continue;
+                            }
 
-                    var pct = (int)readResult.Value.ToArray()[0];
-                    if (pct < 0 || pct > 100) continue;
+                            int battery;
+                            if (propType is 17 or 3) // DEVPROP_TYPE_BYTE / SBYTE
+                                battery = buffer[0];
+                            else if (propType == 7 && buffer.Length >= 4) // DEVPROP_TYPE_UINT32
+                                battery = BitConverter.ToInt32(buffer, 0);
+                            else
+                                battery = buffer[0];
 
-                    if (seen.Add(name))
-                        list.Add(new BatteryDevice(name, pct, false, ClassifyDevice(name)));
+                            if (battery is < 0 or > 100) continue;
+
+                            var problemCode = GetUInt32Property(hDevInfo, ref devData, PKEY_Device_ProblemCode);
+                            if (problemCode != 0) continue;
+
+                            var rawName = GetStringProperty(hDevInfo, ref devData, PKEY_Device_FriendlyName)
+                                ?? GetStringProperty(hDevInfo, ref devData, PKEY_NAME)
+                                ?? GetStringProperty(hDevInfo, ref devData, PKEY_Device_DeviceDesc)
+                                ?? "Unknown Device";
+
+                            var cleanName = CleanDeviceName(rawName);
+                            if (string.IsNullOrWhiteSpace(cleanName)) continue;
+
+                            // Skip Windows pseudo entries that only expose a generic battery class.
+                            if (cleanName.Equals("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                                || cleanName.Equals("Battery Service", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            var instanceId = GetStringProperty(hDevInfo, ref devData, PKEY_Device_InstanceId) ?? string.Empty;
+                            var category = GetStringProperty(hDevInfo, ref devData, PKEY_DeviceContainer_Category);
+                            var kind = ResolveDeviceKind(cleanName, rawName, category, overrides);
+
+                            // Multiple protocol nodes (A2DP / HFP / Avrcp) collapse into one entry;
+                            // keep the highest reported battery percentage.
+                            if (!found.TryGetValue(cleanName, out var existing) || battery > existing.Percentage)
+                                found[cleanName] = new PeripheralInfo(cleanName, kind, battery, instanceId, true);
+                        }
+                        catch
+                        {
+                            // Skip malformed device nodes.
+                        }
+                    }
+
+                    list.AddRange(found.Values);
+                    list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
                 }
                 finally
                 {
-                    foreach (var svc in svcResult.Services)
+                    SetupDiDestroyDeviceInfoList(hDevInfo);
+                }
+            }
+
+            // Fallback for devices that only expose battery keys in the registry.
+            if (list.Count == 0)
+                list.AddRange(GetPeripheralsFromRegistry(overrides));
+        }
+        catch
+        {
+            // Never throw out of discovery.
+        }
+
+        return list;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static List<PeripheralInfo> GetPeripheralsFromRegistry(IReadOnlyDictionary<string, DeviceKind>? overrides)
+    {
+        var list = new List<PeripheralInfo>();
+        string[] rootPaths =
+        [
+            @"SYSTEM\CurrentControlSet\Enum\BTHLEDevice",
+            @"SYSTEM\CurrentControlSet\Enum\BTHLE",
+            @"SYSTEM\CurrentControlSet\Enum\BTHENUM",
+            @"SYSTEM\CurrentControlSet\Enum\HID",
+        ];
+
+        foreach (var rootPath in rootPaths)
+        {
+            try
+            {
+                using var root = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(rootPath);
+                if (root == null) continue;
+
+                foreach (var subKeyName in root.GetSubKeyNames())
+                {
+                    using var subKey = root.OpenSubKey(subKeyName);
+                    if (subKey == null) continue;
+
+                    foreach (var instanceName in subKey.GetSubKeyNames())
                     {
-                        try { svc.Dispose(); } catch { }
+                        using var instanceKey = subKey.OpenSubKey(instanceName);
+                        if (instanceKey == null) continue;
+
+                        using var devParams = instanceKey.OpenSubKey("Device Parameters");
+                        if (devParams == null) continue;
+
+                        var batteryObj = devParams.GetValue("BatteryPercentage") ?? devParams.GetValue("BatteryLifePercent");
+                        if (batteryObj is not (int or byte or short or long)) continue;
+
+                        int percent;
+                        try { percent = Convert.ToInt32(batteryObj); }
+                        catch { continue; }
+                        if (percent is < 0 or > 100) continue;
+
+                        var rawName = instanceKey.GetValue("FriendlyName") as string
+                            ?? instanceKey.GetValue("DeviceDesc") as string
+                            ?? subKeyName;
+
+                        var clean = CleanDeviceName(rawName);
+                        if (string.IsNullOrWhiteSpace(clean)) continue;
+                        var kind = ResolveDeviceKind(clean, rawName, null, overrides);
+                        list.Add(new PeripheralInfo(clean, kind, percent, $"{rootPath}\\{subKeyName}\\{instanceName}"));
                     }
                 }
             }
             catch
             {
-                // Ignore inaccessible GATT devices.
+                // Skip unreadable registry roots.
             }
         }
+
+        return list;
     }
 
-    private static string ReadBestDeviceName(IntPtr hDevInfo, ref SP_DEVINFO_DATA devInfo, byte[] nameBuf)
+    // ==================== Name cleaning & classification ====================
+
+    private static readonly Regex SuffixRegex = new(
+        @"\s+(Hands-Free(\s+AG|\s+HF)?|Avrcp(\s+Transport|\s+传输)?|A2DP\s+SNK|Stereo|Battery\s+Service|Audio)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Strips Windows protocol suffixes (Hands-Free, Avrcp, Stereo, etc.) and registry resource tags.
+    /// </summary>
+    public static string CleanDeviceName(string? name)
     {
-        DEVPROPKEY[] keys = [DEVPKEY_Device_FriendlyName, DEVPKEY_NAME, DEVPKEY_Device_BusReportedDeviceDesc];
-        foreach (var k in keys)
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+
+        var cleaned = name.Trim();
+        if (cleaned.StartsWith('@'))
         {
-            var key = k;
-            if (SetupDiGetDevicePropertyW(hDevInfo, ref devInfo, ref key, out _, nameBuf, (uint)nameBuf.Length, out var req, 0)
-                && req >= 2)
-            {
-                var parsed = System.Text.Encoding.Unicode.GetString(nameBuf, 0, (int)Math.Min(req, nameBuf.Length)).TrimEnd('\0');
-                var cleaned = CleanBluetoothName(parsed);
-                if (!string.IsNullOrWhiteSpace(cleaned)
-                    && !cleaned.Equals("Bluetooth", StringComparison.OrdinalIgnoreCase)
-                    && !cleaned.Equals("Battery Service", StringComparison.OrdinalIgnoreCase))
-                {
-                    return cleaned;
-                }
-            }
+            var semi = cleaned.IndexOf(';');
+            if (semi >= 0 && semi < cleaned.Length - 1)
+                cleaned = cleaned[(semi + 1)..].Trim();
         }
-        return "蓝牙配件";
-    }
 
-    private static string CleanBluetoothName(string raw)
-    {
-        string[] suffixes =
-        [
-            " Hands-Free AG Audio",
-            " Hands-Free",
-            " Stereo",
-            " Avrcp Transport",
-            " Battery Service",
-            " Audio",
-        ];
-        foreach (var s in suffixes)
+        // Strip trailing protocol/service suffixes repeatedly (e.g. "Foo Stereo Audio").
+        for (var i = 0; i < 4; i++)
         {
-            var idx = raw.IndexOf(s, StringComparison.OrdinalIgnoreCase);
-            if (idx > 0) raw = raw[..idx];
+            var next = SuffixRegex.Replace(cleaned, string.Empty).Trim();
+            if (next.Length == 0 || next == cleaned) break;
+            cleaned = next;
         }
-        return raw.Trim();
+
+        return string.IsNullOrEmpty(cleaned) ? name.Trim() : cleaned;
     }
 
-    private static DeviceKind ClassifyDevice(string name, string? aepCategory = null)
+    public static DeviceKind ResolveDeviceKind(
+        string cleanName,
+        string rawName,
+        string? category = null,
+        IReadOnlyDictionary<string, DeviceKind>? overrides = null)
     {
-        var combined = $"{name} {aepCategory}".ToLowerInvariant();
-        if (combined.Contains("mouse") || combined.Contains("鼠标") || combined.Contains("mx master") || combined.Contains("g pro") || combined.Contains("trackpad"))
-            return DeviceKind.Mouse;
-        if (combined.Contains("keyboard") || combined.Contains("键盘") || combined.Contains("keychron") || combined.Contains("hhkb"))
-            return DeviceKind.Keyboard;
-        if (combined.Contains("xbox") || combined.Contains("dualsense") || combined.Contains("dualshock") || combined.Contains("controller") || combined.Contains("gamepad") || combined.Contains("手柄"))
+        if (overrides != null)
+        {
+            if (overrides.TryGetValue(cleanName, out var k1)) return k1;
+            if (overrides.TryGetValue(rawName, out var k2)) return k2;
+            var trimmed = cleanName.Trim();
+            if (trimmed.Length > 0 && overrides.TryGetValue(trimmed, out var k3)) return k3;
+        }
+
+        return InferDeviceKind(cleanName, category);
+    }
+
+    public static DeviceKind InferDeviceKind(string name, string? category = null)
+    {
+        if (!string.IsNullOrEmpty(category)
+            && (category.Contains("Gamepad", StringComparison.OrdinalIgnoreCase)
+                || category.Contains("Controller", StringComparison.OrdinalIgnoreCase)))
+        {
             return DeviceKind.Controller;
-        return DeviceKind.Headphones;
+        }
+
+        var lower = name.ToLowerInvariant();
+
+        // Controllers / gamepads
+        if (lower.Contains("controller") || lower.Contains("gamepad") || lower.Contains("xbox") ||
+            lower.Contains("dualsense") || lower.Contains("dualshock") || lower.Contains("joy-con") ||
+            lower.Contains("joycon") || lower.Contains("flydigi") || lower.Contains("betop") ||
+            lower.Contains("8bitdo") || lower.Contains("gamesir") || lower.Contains("switch") ||
+            lower.Contains("手柄") || lower.Contains("摇杆") || lower.Contains("八位堂"))
+        {
+            return DeviceKind.Controller;
+        }
+
+        // Headphones / earphones (checked before "phone" — "headphone" contains "phone")
+        if (lower.Contains("headset") || lower.Contains("headphone") || lower.Contains("earphone") ||
+            lower.Contains("earbud") || lower.Contains("airpod") || lower.Contains("buds") ||
+            lower.Contains("soundcore") || lower.Contains("qcy") || lower.Contains("edifier") ||
+            lower.Contains("audio") || lower.Contains("hands-free") || lower.Contains("耳机") ||
+            lower.Contains("耳麦") || lower.Contains("漫步者"))
+        {
+            return DeviceKind.Headphones;
+        }
+
+        // Mice
+        if (lower.Contains("mouse") || lower.Contains("鼠标") || lower.Contains("trackball") ||
+            lower.Contains("trackpad") || lower.Contains("touchpad") || lower.Contains("mx master") ||
+            lower.Contains("sc580") || lower.Contains("g304") || lower.Contains("g502"))
+        {
+            return DeviceKind.Mouse;
+        }
+
+        // Keyboards
+        if (lower.Contains("keyboard") || lower.Contains("键盘") || lower.Contains("kbd") ||
+            lower.Contains("keychron") || lower.Contains("nuphy") || lower.Contains("filco") ||
+            lower.Contains("ikbc") || lower.Contains("hhkb"))
+        {
+            return DeviceKind.Keyboard;
+        }
+
+        // Phones
+        if (lower.Contains("iphone") || lower.Contains("phone") || lower.Contains("手机") ||
+            lower.Contains("redmi") || lower.Contains("xiaomi") || lower.Contains("huawei") ||
+            lower.Contains("honor") || lower.Contains("galaxy") || lower.Contains("oneplus") ||
+            lower.Contains("oppo") || lower.Contains("vivo") || lower.Contains("pixel") ||
+            lower.Contains("小米") || lower.Contains("华为") || lower.Contains("荣耀"))
+        {
+            return DeviceKind.Phone;
+        }
+
+        return DeviceKind.Other;
+    }
+
+    // ==================== SetupAPI property helpers ====================
+
+    private static bool TryGetProperty(
+        IntPtr hDevInfo, ref SP_DEVINFO_DATA devData, DEVPROPKEY key, out uint propertyType, out byte[]? buffer)
+    {
+        propertyType = 0;
+        buffer = null;
+
+        var localKey = key;
+        if (!SetupDiGetDevicePropertyW(hDevInfo, ref devData, ref localKey, out _, null, 0, out var requiredSize, 0)
+            && requiredSize == 0)
+        {
+            return false;
+        }
+
+        if (requiredSize == 0 || requiredSize > 64 * 1024)
+            return false;
+
+        var buf = new byte[requiredSize];
+        if (!SetupDiGetDevicePropertyW(hDevInfo, ref devData, ref localKey, out propertyType, buf, requiredSize, out _, 0))
+            return false;
+
+        buffer = buf;
+        return true;
+    }
+
+    private static string? GetStringProperty(IntPtr hDevInfo, ref SP_DEVINFO_DATA devData, DEVPROPKEY key)
+    {
+        if (!TryGetProperty(hDevInfo, ref devData, key, out var type, out var buffer) || buffer is null)
+            return null;
+
+        if (type != 18) // DEVPROP_TYPE_STRING
+            return null;
+
+        var value = Encoding.Unicode.GetString(buffer).TrimEnd('\0');
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private static uint GetUInt32Property(IntPtr hDevInfo, ref SP_DEVINFO_DATA devData, DEVPROPKEY key)
+    {
+        if (!TryGetProperty(hDevInfo, ref devData, key, out var type, out var buffer) || buffer is null)
+            return 0;
+
+        return type == 7 && buffer.Length >= 4 ? BitConverter.ToUInt32(buffer, 0) : 0;
     }
 }

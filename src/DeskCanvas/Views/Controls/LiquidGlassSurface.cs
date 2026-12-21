@@ -972,11 +972,12 @@ public class LiquidGlassSurface : GlassSurfaceBase
         var renderScale = (float)(scaling * quality);
         var width = Math.Max(1, (int)Math.Ceiling(Bounds.Width * renderScale));
         var height = Math.Max(1, (int)Math.Ceiling(Bounds.Height * renderScale));
-        var screens = window?.Screens.All;
-        var primaryScaling = screens?.FirstOrDefault(s => s.IsPrimary)?.Scaling
-                             ?? screens?.FirstOrDefault()?.Scaling
-                             ?? scaling;
-        var backdropScale = (float)(primaryScaling * quality);
+        // Sampling margins and wallpaper placement offsets are DIP values that must be expressed
+        // in the glass's own desktop pixels. That factor is the window's RenderScaling (the
+        // monitor it currently sits on), not the primary monitor's scaling: on a mixed-DPI
+        // multi-monitor desktop the old primary value halved/doubled the blur margin and shifted
+        // wallpaper offsets on every screen whose scale differed from the primary.
+        var backdropScale = renderScale;
         // Shared desktop geometry (extent + sampling origin), the one source of truth the clock's
         // glyph renderer also uses — see GlassSamplingOrigin. The sampling origin walks layout
         // offsets by default (IgnoresAncestorTransform), so an ancestor's mid-zoom matrix or a

@@ -127,6 +127,187 @@ public sealed partial class GlassUiBridgeService
         return new JsonObject { ["opened"] = opened };
     }
 
+    private static readonly (string Id, string Name, double Lat, double Lon, int Zoom, string Subtitle)[] MapPlacePresets =
+    [
+        ("beijing", "北京 · 故宫博物院", 39.9163, 116.3972, 15, "北京市东城区景山前街4号"),
+        ("shanghai", "上海 · 外滩观景台", 31.2397, 121.4998, 15, "上海市黄浦区中山东一路"),
+        ("guangzhou", "广州 · 广州塔", 23.1065, 113.3245, 15, "广州市海珠区阅江西路222号"),
+        ("shenzhen", "深圳 · 市民中心", 22.5431, 114.0579, 15, "深圳市福田区福中三路"),
+        ("hangzhou", "杭州 · 西湖断桥残雪", 30.2588, 120.1510, 14, "杭州市西湖区白堤东端"),
+        ("chengdu", "成都 · 春熙路太古里", 30.6558, 104.0818, 15, "成都市锦江区中纱帽街8号"),
+        ("hongkong", "香港 · 维多利亚港", 22.2933, 114.1717, 14, "香港九龙尖沙咀海滨长廊"),
+        ("tokyo", "东京 · 东京铁塔", 35.6586, 139.7454, 15, "东京都港区芝公园4-2-8"),
+        ("london", "伦敦 · 大本钟", 51.5007, -0.1246, 15, "Westminster, London SW1A 0AA"),
+        ("newyork", "纽约 · 时代广场", 40.7580, -73.9855, 15, "Manhattan, NY 10036"),
+        ("paris", "巴黎 · 埃菲尔铁塔", 48.8584, 2.2945, 15, "Champ de Mars, 75007 Paris"),
+    ];
+
+    private static void ApplyMapPlacePreset(JsonObject modelObj, string presetId)
+    {
+        var preset = MapPlacePresets.FirstOrDefault(p => string.Equals(p.Id, presetId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrEmpty(preset.Id)) return;
+
+        modelObj["Latitude"] = preset.Lat;
+        modelObj["Longitude"] = preset.Lon;
+        modelObj["Zoom"] = preset.Zoom;
+        modelObj["LocationName"] = preset.Name;
+        modelObj["LocationSubtitle"] = preset.Subtitle;
+    }
+
+    private static readonly (string Name, string Short, string Tz)[] FallbackWorldClockCities =
+    [
+        ("库比蒂诺", "CUP", "Pacific Standard Time"),
+        ("东京", "东京", "Tokyo Standard Time"),
+        ("悉尼", "悉尼", "AUS Eastern Standard Time"),
+        ("巴黎", "巴黎", "Romance Standard Time"),
+    ];
+
+    private static List<(string Name, string Short, string Tz)> ReadEffectiveWorldCities(JsonObject modelObj)
+    {
+        var list = new List<(string Name, string Short, string Tz)>();
+
+        if (modelObj["Cities"] is JsonArray cities)
+        {
+            foreach (var node in cities.OfType<JsonObject>())
+            {
+                var tz = ReadJsonStringProp(node, "TimeZoneId", "timeZoneId", "IanaTimeZone", "ianaTimeZone");
+                if (string.IsNullOrWhiteSpace(tz)) continue;
+                var name = ReadJsonStringProp(node, "DisplayName", "displayName", "CityName", "cityName");
+                var shortName = ReadJsonStringProp(node, "ShortCode", "shortCode", "ShortName", "shortName");
+                if (string.IsNullOrWhiteSpace(name)) name = !string.IsNullOrWhiteSpace(shortName) ? shortName : tz;
+                if (string.IsNullOrWhiteSpace(shortName)) shortName = name;
+                list.Add((name.Trim(), shortName.Trim(), tz.Trim()));
+            }
+        }
+
+        if (list.Count > 0) return list;
+
+        try
+        {
+            var clockStatePath = Path.Combine(Const.ActiveProfileFolder, "clock_state.json");
+            if (File.Exists(clockStatePath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(clockStatePath));
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("worldCities", out var arr)
+                    && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var tz = TryGetJsonString(item, "ianaTimeZone") ?? TryGetJsonString(item, "timeZoneId");
+                        if (string.IsNullOrWhiteSpace(tz)) continue;
+                        var name = TryGetJsonString(item, "cityName") ?? TryGetJsonString(item, "displayName");
+                        var shortName = TryGetJsonString(item, "shortName") ?? TryGetJsonString(item, "shortCode");
+                        if (string.IsNullOrWhiteSpace(name)) name = !string.IsNullOrWhiteSpace(shortName) ? shortName : tz;
+                        if (string.IsNullOrWhiteSpace(shortName)) shortName = name;
+                        list.Add((name.Trim(), shortName.Trim(), tz.Trim()));
+                        if (list.Count >= 4) break;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (list.Count > 0) return list;
+
+        list.AddRange(FallbackWorldClockCities);
+        return list;
+    }
+
+    private static string? ReadJsonStringProp(JsonObject obj, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (obj.TryGetPropertyValue(name, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                return s;
+        }
+        return null;
+    }
+
+    private static string? TryGetJsonString(JsonElement obj, string propertyName) =>
+        obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static void ApplyWorldClockCitySlot(JsonObject modelObj, int slotIndex, string encodedCity)
+    {
+        if (slotIndex < 0 || slotIndex > 7) return;
+
+        var effective = ReadEffectiveWorldCities(modelObj);
+        var slots = new (string Name, string Short, string Tz)?[Math.Max(4, slotIndex + 1)];
+        for (var i = 0; i < effective.Count && i < slots.Length; i++)
+            slots[i] = effective[i];
+
+        (string Name, string Short, string Tz)? next = null;
+        if (!string.IsNullOrWhiteSpace(encodedCity))
+        {
+            try
+            {
+                var parts = JsonSerializer.Deserialize<string[]>(encodedCity);
+                if (parts is { Length: >= 3 } && !string.IsNullOrWhiteSpace(parts[2]))
+                {
+                    var name = string.IsNullOrWhiteSpace(parts[0]) ? parts[2].Trim() : parts[0].Trim();
+                    var shortName = string.IsNullOrWhiteSpace(parts[1]) ? name : parts[1].Trim();
+                    next = (name, shortName, parts[2].Trim());
+                }
+            }
+            catch
+            {
+                // Ignore malformed slot payload.
+            }
+        }
+
+        slots[slotIndex] = next;
+
+        var arr = new JsonArray();
+        foreach (var slot in slots)
+        {
+            if (slot is not { } city) continue;
+            arr.Add(new JsonObject
+            {
+                ["DisplayName"] = city.Name,
+                ["ShortCode"] = city.Short,
+                ["TimeZoneId"] = city.Tz,
+            });
+        }
+        modelObj["Cities"] = arr;
+    }
+
+    private async Task<JsonNode> ExecuteWidgetActionAsync(JsonObject? @params)
+    {
+        var instanceId = @params?["instanceId"]?.GetValue<string>();
+        var action = @params?["action"]?.GetValue<string>() ?? string.Empty;
+        var args = @params?["args"] as JsonObject;
+
+        var tcs = new TaskCompletionSource<(bool Ok, string? Result)>();
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                var live = FindLiveWidgetWindow(instanceId);
+                if (live == null)
+                {
+                    tcs.TrySetResult((false, null));
+                    return;
+                }
+                var result = await live.ExecuteWidgetActionAsync(action, args).ConfigureAwait(true);
+                tcs.TrySetResult((true, result));
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult((false, ex.Message));
+            }
+        });
+
+        var (ok, result) = await tcs.Task.ConfigureAwait(false);
+        return new JsonObject
+        {
+            ["ok"] = ok,
+            ["result"] = result,
+        };
+    }
+
     private async Task<JsonNode> UpdateWidgetSettingsAsync(JsonObject? @params)
     {
         var instanceId = @params?["instanceId"]?.GetValue<string>();
@@ -148,6 +329,7 @@ public sealed partial class GlassUiBridgeService
 
             int? requestedW = null;
             int? requestedH = null;
+            var touchedCustomProgressColors = false;
             foreach (var kv in fields)
             {
                 if (string.Equals(kv.Key, "__widgetWidth", StringComparison.OrdinalIgnoreCase) && kv.Value != null)
@@ -159,6 +341,26 @@ public sealed partial class GlassUiBridgeService
                 {
                     try { requestedH = Math.Clamp(kv.Value.GetValue<int>(), 1, 24); } catch { }
                     continue;
+                }
+                if (kv.Key.StartsWith("__worldCitySlot:", StringComparison.OrdinalIgnoreCase) && kv.Value != null)
+                {
+                    if (int.TryParse(kv.Key["__worldCitySlot:".Length..], out var slotIndex))
+                    {
+                        ApplyWorldClockCitySlot(modelObj, slotIndex, kv.Value?.GetValue<string>() ?? string.Empty);
+                    }
+                    continue;
+                }
+                if (string.Equals(kv.Key, "_preset", StringComparison.OrdinalIgnoreCase) && kv.Value != null)
+                {
+                    ApplyMapPlacePreset(modelObj, kv.Value?.GetValue<string>() ?? string.Empty);
+                    continue;
+                }
+                if (string.Equals(kv.Key, "PassedColorHex", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Key, "CurrentColorHex", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Key, "RemainingColorHex", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Key, "RemainingOpacityPercent", StringComparison.OrdinalIgnoreCase))
+                {
+                    touchedCustomProgressColors = true;
                 }
                 if (kv.Key.StartsWith("__showDrive:", StringComparison.OrdinalIgnoreCase) && kv.Value != null)
                 {
@@ -186,12 +388,19 @@ public sealed partial class GlassUiBridgeService
                     }
                     continue;
                 }
-                if (string.Equals(kv.Key, "_placeSearch", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(kv.Key, "_info", StringComparison.OrdinalIgnoreCase))
+                if (kv.Key.StartsWith("_", StringComparison.OrdinalIgnoreCase))
                 {
+                    // UI-only pseudo fields (_placeSearch, _info, _preset, __folderItems, __photoLibrary, ...)
+                    // never belong in the persisted widget settings JSON.
                     continue;
                 }
                 modelObj[kv.Key] = kv.Value?.DeepClone();
+            }
+
+            if (touchedCustomProgressColors && !fields.ContainsKey("ColorTheme"))
+            {
+                modelObj["ColorTheme"] = 6;
+                modelObj["UseCustomRemainingColor"] = true;
             }
 
             using var doc = JsonDocument.Parse(modelObj.ToJsonString());

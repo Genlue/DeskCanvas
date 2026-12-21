@@ -17,6 +17,15 @@ public sealed class MusicModel
     /// <summary>Use full-bleed album cover on Small (2×2) like native iOS Apple Music widget.</summary>
     public bool FullBleedSmallArt { get; set; } = true;
 
+    /// <summary>Draw a soft album-art colored ambient halo inside the card while a track is active.</summary>
+    public bool AmbientGlow { get; set; } = true;
+
+    /// <summary>When true, media sessions are selected by <see cref="PlayerRules"/>; when false, rules are ignored.</summary>
+    public bool AutoDetect { get; set; } = true;
+
+    /// <summary>Player matching rules (JSON array of {Name, MatchPattern, IsEnabled, Priority, ExePath}).</summary>
+    public List<Music.Models.PlayerRule> PlayerRules { get; set; } = Music.Services.PresetPlayers.CreateDefaultRules();
+
     /// <summary>Optional local image path used as the default cover art when idle or when a track has no thumbnail.</summary>
     public string DefaultCoverPath { get; set; } = string.Empty;
 

@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia.Media.Imaging;
 using DeskCanvas.Core;
 using DeskCanvas.Core.Services;
@@ -113,7 +115,7 @@ internal sealed class MapTileService : IDisposable
         return Math.Cos(clampedLat * Math.PI / 180.0) * 2.0 * Math.PI * EarthRadiusMeters / (TileSize * (1 << zoom));
     }
 
-    public Bitmap? TryGetTile(string provider, int z, int x, int y, CancellationToken ct)
+    public Bitmap? TryGetTile(string provider, int z, int x, int y, CancellationToken ct, string? baiduApiKey = null)
     {
         if (disposed || z < MapModel.MinZoom || z > MapModel.MaxZoom)
             return null;
@@ -124,22 +126,36 @@ internal sealed class MapTileService : IDisposable
 
         var wrappedX = ((x % maxTile) + maxTile) % maxTile;
         var normProvider = NormalizeProvider(provider);
-        var key = $"{normProvider}_{z}_{wrappedX}_{y}";
+        var apiKey = normProvider == "Baidu" ? baiduApiKey?.Trim() ?? string.Empty : string.Empty;
+        // The Baidu static-image endpoint is keyed by AK, so the cache key must change with it.
+        var keySuffix = apiKey.Length > 0 ? $"_{ShortHash(apiKey)}" : string.Empty;
+        var key = $"{normProvider}{keySuffix}_{z}_{wrappedX}_{y}";
 
         if (memoryCache.TryGetValue(key, out var cached))
             return cached;
 
         if (inFlight.TryAdd(key, 0))
-            _ = FetchTileAsync(normProvider, z, wrappedX, y, key, ct);
+            _ = FetchTileAsync(normProvider, z, wrappedX, y, key, apiKey, ct);
 
         return null;
     }
 
-    private async Task FetchTileAsync(string provider, int z, int x, int y, string key, CancellationToken ct)
+    private static string ShortHash(string value)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
+    }
+
+    private async Task FetchTileAsync(string provider, int z, int x, int y, string key, string apiKey, CancellationToken ct)
     {
         try
         {
-            var cacheFolder = provider is "AppleLight" or "AppleDark" ? $"{provider}_arcgis" : provider;
+            var cacheFolder = provider switch
+            {
+                "AppleLight" or "AppleDark" => $"{provider}_arcgis",
+                "Baidu" when apiKey.Length > 0 => $"Baidu_{ShortHash(apiKey)}",
+                _ => provider,
+            };
             var diskPath = Path.Combine(diskCacheRoot, cacheFolder, z.ToString(), $"{x}_{y}.tile");
             byte[]? bytes = null;
 
@@ -151,7 +167,7 @@ internal sealed class MapTileService : IDisposable
 
             if (bytes == null || bytes.Length < 100)
             {
-                var url = GetTileUrl(provider, z, x, y);
+                var url = GetTileUrl(provider, z, x, y, apiKey);
                 if (string.IsNullOrEmpty(url)) return;
 
                 using var resp = await SharedHttp.Value.GetAsync(url, ct).ConfigureAwait(false);
@@ -228,10 +244,14 @@ internal sealed class MapTileService : IDisposable
         "AppleDark" => "AppleDark",
         "AmapSatellite" => "AmapSatellite",
         "OpenStreetMap" => "OpenStreetMap",
+        "Google" => "Google",
+        "GoogleSatellite" => "GoogleSatellite",
+        "GoogleHybrid" => "GoogleHybrid",
+        "Baidu" => "Baidu",
         _ => "Amap",
     };
 
-    private static string GetTileUrl(string provider, int z, int x, int y)
+    private static string GetTileUrl(string provider, int z, int x, int y, string? baiduApiKey)
     {
         var subInt = (int)(Math.Abs((long)x + y) % 4);
 
@@ -239,12 +259,21 @@ internal sealed class MapTileService : IDisposable
         {
             "AmapSatellite" =>
                 $"https://webst0{subInt + 1}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}",
+            "Google" =>
+                $"https://mt{subInt}.google.com/vt/lyrs=m&hl=zh-CN&x={x}&y={y}&z={z}",
+            "GoogleSatellite" =>
+                $"https://mt{subInt}.google.com/vt/lyrs=s&hl=zh-CN&x={x}&y={y}&z={z}",
+            "GoogleHybrid" =>
+                $"https://mt{subInt}.google.com/vt/lyrs=y&hl=zh-CN&x={x}&y={y}&z={z}",
             "AppleLight" =>
                 $"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
             "AppleDark" =>
                 $"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
             "OpenStreetMap" =>
                 $"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            // Baidu static-image tiles need an AK; an empty AK falls back to the Amap standard tile.
+            "Baidu" when !string.IsNullOrWhiteSpace(baiduApiKey) =>
+                $"https://api.map.baidu.com/staticimage/v2?ak={Uri.EscapeDataString(baiduApiKey.Trim())}&center={x},{y}&width=256&height=256&zoom={z}",
             _ =>
                 $"https://webrd0{subInt + 1}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}",
         };

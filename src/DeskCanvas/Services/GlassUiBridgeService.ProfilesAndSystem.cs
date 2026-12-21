@@ -523,4 +523,146 @@ public sealed partial class GlassUiBridgeService
         return tcs.Task;
     }
 
+    [ComImport, Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemArray
+    {
+        void BindToHandler([In] IntPtr pbc, [In] ref Guid bhid, [In] ref Guid riid, [Out] out IntPtr ppv);
+        void GetPropertyStore([In] int flags, [In] ref Guid riid, [Out] out IntPtr ppv);
+        void GetPropertyDescriptionList([In] IntPtr keyType, [In] ref Guid riid, [Out] out IntPtr ppv);
+        void GetAttributes([In] int attribFlags, [In] uint sfgaoMask, [Out] out uint psfgaoAttribs);
+        void GetCount([Out] out uint pdwNumItems);
+        void GetItemAt([In] uint dwIndex, [MarshalAs(UnmanagedType.Interface)] out IFolderShellItem ppsi);
+    }
+
+    private static Task<JsonObject> PickFilesAsync(string? title, bool imagesOnly)
+    {
+        var tcs = new TaskCompletionSource<JsonObject>();
+        var thread = new Thread(() =>
+        {
+            IntPtr filterPtr = IntPtr.Zero;
+            var specs = imagesOnly
+                ? new[]
+                {
+                    new COMDLG_FILTERSPEC { pszName = "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)", pszSpec = "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" },
+                    new COMDLG_FILTERSPEC { pszName = "所有文件 (*.*)", pszSpec = "*.*" },
+                }
+                : new[]
+                {
+                    new COMDLG_FILTERSPEC { pszName = "所有文件 (*.*)", pszSpec = "*.*" },
+                };
+            try
+            {
+                var dialog = (IFolderOpenDialog)new FolderOpenDialogCoClass();
+                dialog.GetOptions(out uint options);
+                const uint FOS_ALLOWMULTISELECT = 0x00000200;
+                const uint FOS_FORCEFILESYSTEM = 0x00000040;
+                const uint FOS_PATHMUSTEXIST = 0x00000800;
+                const uint FOS_FILEMUSTEXIST = 0x00001000;
+                const uint SIGDN_FILESYSPATH = 0x80058000;
+                dialog.SetOptions(options | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST);
+
+                int structSize = Marshal.SizeOf<COMDLG_FILTERSPEC>();
+                filterPtr = Marshal.AllocCoTaskMem(structSize * specs.Length);
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    Marshal.StructureToPtr(specs[i], IntPtr.Add(filterPtr, i * structSize), false);
+                }
+                dialog.SetFileTypes((uint)specs.Length, filterPtr);
+                dialog.SetFileTypeIndex(1);
+
+                if (!string.IsNullOrWhiteSpace(title))
+                    dialog.SetTitle(title);
+
+                var hr = dialog.Show(IntPtr.Zero);
+                var paths = new JsonArray();
+                if (hr == 0)
+                {
+                    dialog.GetResults(out var arrayPtr);
+                    if (arrayPtr != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            var array = (IShellItemArray)Marshal.GetObjectForIUnknown(arrayPtr);
+                            try
+                            {
+                                array.GetCount(out uint count);
+                                for (uint i = 0; i < count; i++)
+                                {
+                                    try
+                                    {
+                                        array.GetItemAt(i, out var item);
+                                        if (item == null) continue;
+                                        try
+                                        {
+                                            item.GetDisplayName(SIGDN_FILESYSPATH, out var selectedPath);
+                                            if (!string.IsNullOrWhiteSpace(selectedPath))
+                                                paths.Add(selectedPath);
+                                        }
+                                        finally
+                                        {
+                                            try { Marshal.ReleaseComObject(item); } catch { }
+                                        }
+                                    }
+                                    catch { }
+                                }
+                            }
+                            finally
+                            {
+                                try { Marshal.ReleaseComObject(array); } catch { }
+                            }
+                        }
+                        finally
+                        {
+                            Marshal.Release(arrayPtr);
+                        }
+                    }
+                }
+                tcs.TrySetResult(new JsonObject { ["picked"] = paths.Count > 0, ["paths"] = paths });
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult(new JsonObject { ["picked"] = false, ["paths"] = new JsonArray(), ["error"] = ex.Message });
+            }
+            finally
+            {
+                if (filterPtr != IntPtr.Zero)
+                {
+                    int structSize = Marshal.SizeOf<COMDLG_FILTERSPEC>();
+                    for (int i = 0; i < specs.Length; i++)
+                    {
+                        Marshal.DestroyStructure<COMDLG_FILTERSPEC>(IntPtr.Add(filterPtr, i * structSize));
+                    }
+                    Marshal.FreeCoTaskMem(filterPtr);
+                }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        return tcs.Task;
+    }
+
+    private static JsonObject ListImagesInFolder(string? folder)
+    {
+        var arr = new JsonArray();
+        if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+        {
+            var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif",
+            };
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly)
+                             .Where(f => exts.Contains(Path.GetExtension(f)))
+                             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                {
+                    arr.Add(file);
+                }
+            }
+            catch { }
+        }
+        return new JsonObject { ["paths"] = arr };
+    }
+
 }

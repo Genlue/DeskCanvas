@@ -45,6 +45,16 @@ public partial class Widget
 
     public void OpenNativeEditWidget() => editWidgetWindow?.Invoke().Show();
 
+    /// <summary>
+    /// Forwards a GlassDesign settings-panel action (button click) to the hosted widget view.
+    /// </summary>
+    public async Task<string?> ExecuteWidgetActionAsync(string action, System.Text.Json.Nodes.JsonObject? args)
+    {
+        if (ContentPresenter?.Content is IWidgetActionHandler handler)
+            return await handler.ExecuteWidgetActionAsync(action, args).ConfigureAwait(true);
+        return null;
+    }
+
     public (int Columns, int Rows) ResizeFromIpc(int columns, int rows)
     {
         var c = Math.Clamp(columns, 1, 24);

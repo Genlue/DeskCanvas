@@ -17,7 +17,6 @@ struct CalendarSubDto {
     name: String,
     #[serde(default)]
     color: String,
-    #[allow(dead_code)]
     #[serde(default)]
     read_only: bool,
 }
@@ -39,6 +38,63 @@ struct CalendarAccountDto {
     last_error: Option<String>,
     #[serde(default)]
     calendars: Vec<CalendarSubDto>,
+}
+
+/// One selectable target calendar in the event editor (local + writable CalDAV/iCloud calendars).
+#[derive(Clone, Debug, Default)]
+struct EventCalendarOption {
+    id: String,
+    label: String,
+    name: String,
+    color: String,
+    #[allow(dead_code)]
+    read_only: bool,
+}
+
+fn build_event_calendar_options(accounts: &[CalendarAccountDto]) -> Vec<EventCalendarOption> {
+    let mut out = Vec::new();
+    let mut local_pushed = false;
+    for acct in accounts {
+        let is_ics = acct.provider.eq_ignore_ascii_case("ICS");
+        for cal in &acct.calendars {
+            if cal.id == "local" {
+                if local_pushed {
+                    continue;
+                }
+                local_pushed = true;
+                out.push(EventCalendarOption {
+                    id: "local".to_string(),
+                    label: "本地日历".to_string(),
+                    name: if cal.name.is_empty() { "本地日历".to_string() } else { cal.name.clone() },
+                    color: if cal.color.is_empty() { "#007AFF".to_string() } else { cal.color.clone() },
+                    read_only: false,
+                });
+                continue;
+            }
+            // ICS 订阅始终只读；CalDAV/iCloud 只列出有写权限的日历
+            if is_ics || cal.read_only || cal.id.is_empty() {
+                continue;
+            }
+            let acct_name = if acct.display_name.is_empty() { "日历账户".to_string() } else { acct.display_name.clone() };
+            out.push(EventCalendarOption {
+                id: cal.id.clone(),
+                label: format!("{} · {}", acct_name, if cal.name.is_empty() { "日历" } else { &cal.name }),
+                name: if cal.name.is_empty() { "日历".to_string() } else { cal.name.clone() },
+                color: if cal.color.is_empty() { "#007AFF".to_string() } else { cal.color.clone() },
+                read_only: false,
+            });
+        }
+    }
+    if !local_pushed {
+        out.insert(0, EventCalendarOption {
+            id: "local".to_string(),
+            label: "本地日历".to_string(),
+            name: "本地日历".to_string(),
+            color: "#007AFF".to_string(),
+            read_only: false,
+        });
+    }
+    out
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -136,6 +192,44 @@ fn event_time_label(ev: &CalendarEventDto) -> String {
     }
 }
 
+fn parse_ymd(s: &str) -> Option<(i32, u32, u32)> {
+    let mut it = s.trim().split('-');
+    let y = it.next()?.parse().ok()?;
+    let m = it.next()?.parse().ok()?;
+    let d = it.next()?.parse().ok()?;
+    Some((y, m, d))
+}
+
+/// Friendly date label: `2026-12-21` -> `12月21日 · 周日`.
+fn friendly_date(ymd: &str) -> String {
+    let Some((y, m, d)) = parse_ymd(ymd) else {
+        return ymd.to_string();
+    };
+    let js = js_sys::Date::new_with_year_month_day(y as u32, (m - 1) as i32, d as i32);
+    let names = ["日", "一", "二", "三", "四", "五", "六"];
+    let wd = names[(js.get_day() as usize) % 7];
+    format!("{m}月{d}日 · 周{wd}")
+}
+
+/// Returns `HH:mm` one hour after `hhmm` (wraps within the same day).
+fn add_hour(hhmm: &str) -> String {
+    let mut it = hhmm.split(':');
+    let h: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(9);
+    let m: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let total = (h * 60 + m + 60) % (24 * 60);
+    format!("{:02}:{:02}", total / 60, total % 60)
+}
+
+/// All-day events first, then by start time, then by title.
+fn sort_events(evs: &mut [CalendarEventDto]) {
+    evs.sort_by(|a, b| {
+        b.is_all_day
+            .cmp(&a.is_all_day)
+            .then_with(|| a.start.cmp(&b.start))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+}
+
 const EVENT_COLORS: &[&str] = &["#007AFF", "#34C759", "#FF9500", "#FF3B30", "#AF52DE", "#5856D6"];
 
 #[component]
@@ -166,6 +260,11 @@ pub fn CalendarPage() -> impl IntoView {
     let ev_location = RwSignal::new(String::new());
     let ev_notes = RwSignal::new(String::new());
     let ev_color = RwSignal::new("#007AFF".to_string());
+    // 所属日历 / 账户（"local" 或远端 CalDAV 子日历 id）
+    let ev_calendar_id = RwSignal::new("local".to_string());
+    let ev_calendar_name = RwSignal::new("本地日历".to_string());
+    // 从事件表单点「添加账户…」进入账户面板，保存账户后回到事件表单
+    let ev_return_after_account = RwSignal::new(false);
 
     // CalDAV / ICS account form
     let cd_provider = RwSignal::new("iCloud".to_string());
@@ -183,6 +282,7 @@ pub fn CalendarPage() -> impl IntoView {
         cd_url.set("https://caldav.icloud.com".to_string());
         cd_user.set(String::new());
         cd_pass.set(String::new());
+        ev_return_after_account.set(false);
         active_panel.set(Some("caldav".to_string()));
     });
 
@@ -243,12 +343,16 @@ pub fn CalendarPage() -> impl IntoView {
         ev_location.set(String::new());
         ev_notes.set(String::new());
         ev_color.set("#007AFF".to_string());
+        // 默认本地日历；用户可在表单里切换到已连接的可写账户日历
+        ev_calendar_id.set("local".to_string());
+        ev_calendar_name.set("本地日历".to_string());
+        ev_return_after_account.set(false);
         active_panel.set(Some("event".to_string()));
     });
 
     let open_edit_event = Callback::new(move |ev: CalendarEventDto| {
         if ev.read_only {
-            toast_with("订阅/云端只读日程无法直接修改", Tone::Info, None);
+            toast_with("该日程来自只读日历/订阅，无法直接修改", Tone::Info, None);
             return;
         }
         ev_editing_id.set(Some(ev.id.clone()));
@@ -264,6 +368,15 @@ pub fn CalendarPage() -> impl IntoView {
         } else {
             ev.accent_hex
         });
+        let cal_id = if ev.calendar_id.is_empty() { "local".to_string() } else { ev.calendar_id.clone() };
+        let cal_name = if ev.calendar_name.is_empty() {
+            if cal_id == "local" { "本地日历".to_string() } else { cal_id.clone() }
+        } else {
+            ev.calendar_name.clone()
+        };
+        ev_calendar_id.set(cal_id);
+        ev_calendar_name.set(cal_name);
+        ev_return_after_account.set(false);
         active_panel.set(Some("event".to_string()));
     });
 
@@ -279,6 +392,13 @@ pub fn CalendarPage() -> impl IntoView {
         }
         cur_year.set(y);
         cur_month.set(m as u32);
+        let old_day = selected_day
+            .get_untracked()
+            .get(8..10)
+            .and_then(|d| d.parse::<u32>().ok())
+            .unwrap_or(1);
+        let new_day = old_day.clamp(1, days_in_month(y, m as u32));
+        selected_day.set(format_ymd(y, m as u32, new_day));
         load_events.run((y, m as u32));
     });
 
@@ -323,7 +443,15 @@ pub fn CalendarPage() -> impl IntoView {
             return;
         }
         let date = ev_date.get_untracked();
+        if date.trim().is_empty() {
+            toast_with("请选择日程日期", Tone::Warning, None);
+            return;
+        }
         let all_day = ev_all_day.get_untracked();
+        if !all_day && ev_end_time.get_untracked() <= ev_start_time.get_untracked() {
+            toast_with("结束时间必须晚于开始时间", Tone::Warning, None);
+            return;
+        }
         let start = if all_day {
             date.clone()
         } else {
@@ -336,20 +464,49 @@ pub fn CalendarPage() -> impl IntoView {
         };
         let loc = ev_location.get_untracked().trim().to_string();
         let notes = ev_notes.get_untracked().trim().to_string();
-        let accent = ev_color.get_untracked();
         let editing_id = ev_editing_id.get_untracked();
         let y = cur_year.get_untracked();
         let m = cur_month.get_untracked();
+        let saved_day = event_date_prefix(&start).to_string();
+        let (saved_y, saved_m) = parse_ymd(&saved_day)
+            .map(|(sy, sm, _)| (sy, sm))
+            .unwrap_or((y, m));
+
+        // Resolve the selected calendar (local or a writable remote account calendar).
+        let chosen_id = ev_calendar_id.get_untracked();
+        let chosen_fallback_name = ev_calendar_name.get_untracked();
+        let cal_opts = build_event_calendar_options(&accounts.get_untracked());
+        let selected = cal_opts
+            .iter()
+            .find(|o| o.id == chosen_id)
+            .cloned()
+            .unwrap_or_else(|| EventCalendarOption {
+                id: chosen_id.clone(),
+                label: chosen_fallback_name.clone(),
+                name: chosen_fallback_name.clone(),
+                color: ev_color.get_untracked(),
+                read_only: false,
+            });
+        let calendar_id = selected.id.clone();
+        let calendar_name = if selected.name.is_empty() { selected.label.clone() } else { selected.name.clone() };
+        let accent = if calendar_id == "local" {
+            ev_color.get_untracked()
+        } else if selected.color.is_empty() {
+            ev_color.get_untracked()
+        } else {
+            selected.color.clone()
+        };
+        let is_remote = calendar_id != "local";
 
         spawn_local(async move {
             let mut ev_obj = json!({
-                "calendarId": "local",
+                "calendarId": calendar_id,
                 "title": title,
                 "start": start,
                 "end": end,
                 "isAllDay": all_day,
                 "accentHex": accent,
-                "calendarName": "本地日历",
+                "calendarName": calendar_name,
                 "location": if loc.is_empty() { Value::Null } else { Value::String(loc) },
                 "notes": if notes.is_empty() { Value::Null } else { Value::String(notes) }
             });
@@ -364,9 +521,20 @@ pub fn CalendarPage() -> impl IntoView {
                     ev_title.set(String::new());
                     ev_location.set(String::new());
                     ev_notes.set(String::new());
+                    ev_return_after_account.set(false);
                     active_panel.set(None);
-                    load_events.run((y, m));
-                    toast_with("日程已保存", Tone::Success, None);
+                    load_accounts.run(());
+                    if saved_y != y || saved_m != m {
+                        cur_year.set(saved_y);
+                        cur_month.set(saved_m);
+                    }
+                    selected_day.set(saved_day.clone());
+                    load_events.run((saved_y, saved_m));
+                    toast_with(
+                        if is_remote { format!("日程已保存到「{calendar_name}」") } else { "日程已保存".to_string() },
+                        Tone::Success,
+                        None,
+                    );
                 }
                 Err(e) => {
                     toast_with(format!("保存日程失败：{e}"), Tone::Danger, None);
@@ -379,14 +547,49 @@ pub fn CalendarPage() -> impl IntoView {
         let y = cur_year.get_untracked();
         let m = cur_month.get_untracked();
         spawn_local(async move {
-            if ipc_call::<Value>("calendar.deleteEvent", json!({ "id": id }))
-                .await
-                .is_ok()
-            {
-                load_events.run((y, m));
-                toast_with("已删除日程", Tone::Info, None);
+            match ipc_call::<Value>("calendar.deleteEvent", json!({ "id": id })).await {
+                Ok(_) => {
+                    load_events.run((y, m));
+                    toast_with("已删除日程", Tone::Info, None);
+                }
+                Err(e) => {
+                    toast_with(format!("删除日程失败：{e}"), Tone::Danger, None);
+                }
             }
         });
+    });
+
+    // Component-level context-menu callbacks. Creating a Callback inside an on:contextmenu
+    // handler ties it to the DOM cell's reactive owner; when selecting a day re-rendered
+    // the grid that owner was disposed and clicking the menu item panicked silently
+    // (the "在此日期新建日程 has no response" bug). These live for the whole page.
+    let pending_menu_day = RwSignal::new(String::new());
+    let menu_event = RwSignal::new(Option::<CalendarEventDto>::None);
+    let ctx_menu_new_on_day = Callback::new(move |_: ()| {
+        let raw = pending_menu_day.get_untracked();
+        let day = if raw.trim().is_empty() { selected_day.get_untracked() } else { raw };
+        selected_day.set(day.clone());
+        open_new_event.run(day);
+    });
+    let ctx_menu_go_today = Callback::new(move |_: ()| go_today.run(()));
+    let ctx_menu_sync_now = Callback::new(move |_: ()| sync_now.run(()));
+    let ctx_menu_edit_event = Callback::new(move |_: ()| {
+        if let Some(ev) = menu_event.get_untracked() {
+            open_edit_event.run(ev);
+        }
+    });
+    let ctx_menu_copy_event = Callback::new(move |_: ()| {
+        if let Some(ev) = menu_event.get_untracked() {
+            let day = event_date_prefix(&ev.start).to_string();
+            let time_lbl = event_time_label(&ev);
+            copy_to_clipboard(&format!("{} ({} {})", ev.title, day, time_lbl));
+            toast_with("已复制日程摘要", Tone::Success, None);
+        }
+    });
+    let ctx_menu_delete_event = Callback::new(move |_: ()| {
+        if let Some(ev) = menu_event.get_untracked() {
+            delete_event.run(ev.id.clone());
+        }
     });
 
     let save_caldav = Callback::new(move |_: ()| {
@@ -442,7 +645,13 @@ pub fn CalendarPage() -> impl IntoView {
                     }
                     cd_edit_id.set(None);
                     cd_pass.set(String::new());
-                    active_panel.set(None);
+                    if ev_return_after_account.get_untracked() {
+                        ev_return_after_account.set(false);
+                        // 回到仍在编辑的日程表单，继续选择刚添加账户下的日历
+                        active_panel.set(Some("event".to_string()));
+                    } else {
+                        active_panel.set(None);
+                    }
                     load_accounts.run(());
                     load_events.run((y, m));
                 }
@@ -458,13 +667,15 @@ pub fn CalendarPage() -> impl IntoView {
         let y = cur_year.get_untracked();
         let m = cur_month.get_untracked();
         spawn_local(async move {
-            if ipc_call::<Value>("calendar.deleteAccount", json!({ "id": id }))
-                .await
-                .is_ok()
-            {
-                load_accounts.run(());
-                load_events.run((y, m));
-                toast_with("已移除日历账户", Tone::Info, None);
+            match ipc_call::<Value>("calendar.deleteAccount", json!({ "id": id })).await {
+                Ok(_) => {
+                    load_accounts.run(());
+                    load_events.run((y, m));
+                    toast_with("已移除日历账户", Tone::Info, None);
+                }
+                Err(e) => {
+                    toast_with(format!("移除账户失败：{e}"), Tone::Danger, None);
+                }
             }
         });
     });
@@ -686,23 +897,45 @@ pub fn CalendarPage() -> impl IntoView {
                 </NavGroup>
 
                 <NavGroup>
-                    {move || view! { <NavSection label=format!("{} 日程", selected_day.get()) /> }}
+                    <div class="dc-cal-side-head">
+                        {move || view! { <NavSection label=format!("{} 日程", selected_day.get()) /> }}
+                        <IconButton
+                            icon=IconName::PLUS
+                            label="在所选日期新建日程"
+                            on_click=Callback::new(move |_| {
+                                open_new_event.run(selected_day.get_untracked());
+                            })
+                        />
+                    </div>
                     <div class="dc-cal-day-agenda">
                         {move || {
                             let day = selected_day.get();
-                            let day_evs: Vec<_> = visible_events
+                            let mut day_evs: Vec<_> = visible_events
                                 .get()
                                 .into_iter()
                                 .filter(|e| event_date_prefix(&e.start) == day)
                                 .collect();
+                            sort_events(&mut day_evs);
                             if day_evs.is_empty() {
-                                return view! { <div class="dc-app-empty-sm">"当日无日程"</div> }.into_any();
+                                return view! {
+                                    <div class="dc-cal-day-empty">
+                                        <div class="dc-app-empty-sm">"当日无日程"</div>
+                                        <Button
+                                            label="新建当日日程"
+                                            icon=IconName::PLUS
+                                            variant=ButtonVariant::Plain
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                open_new_event.run(selected_day.get_untracked());
+                                            })
+                                        />
+                                    </div>
+                                }.into_any();
                             }
                             day_evs
                                 .into_iter()
                                 .map(|ev| {
                                     let id = ev.id.clone();
-                                    let id_ctx = ev.id.clone();
                                     let ev_click = ev.clone();
                                     let ev_ctx = ev.clone();
                                     let bar = format!(
@@ -710,7 +943,6 @@ pub fn CalendarPage() -> impl IntoView {
                                         if ev.accent_hex.is_empty() { "#007AFF" } else { &ev.accent_hex }
                                     );
                                     let time_lbl = event_time_label(&ev);
-                                    let copy_summary = format!("{} ({} {})", ev.title, day, time_lbl);
                                     let is_ro = ev.read_only;
                                     view! {
                                         <div
@@ -718,31 +950,26 @@ pub fn CalendarPage() -> impl IntoView {
                                             style="cursor:pointer;"
                                             on:click=move |_| open_edit_event.run(ev_click.clone())
                                             on:contextmenu=move |mev| {
+                                                menu_event.set(Some(ev_ctx.clone()));
                                                 let mut items = Vec::new();
                                                 if !is_ro {
-                                                    let ec = ev_ctx.clone();
                                                     items.push(GlassMenuItem::action(
                                                         "编辑日程",
                                                         IconName::SLIDERS,
-                                                        Callback::new(move |_| open_edit_event.run(ec.clone())),
+                                                        ctx_menu_edit_event,
                                                     ));
                                                 }
-                                                let cs = copy_summary.clone();
                                                 items.push(GlassMenuItem::action(
                                                     "复制日程摘要",
                                                     IconName::INFO,
-                                                    Callback::new(move |_| {
-                                                        copy_to_clipboard(&cs);
-                                                        toast_with("已复制日程摘要", Tone::Success, None);
-                                                    }),
+                                                    ctx_menu_copy_event,
                                                 ));
                                                 if !is_ro {
-                                                    let did = id_ctx.clone();
                                                     items.push(GlassMenuItem::Separator);
                                                     items.push(GlassMenuItem::danger(
                                                         "删除日程",
                                                         IconName::TRASH,
-                                                        Callback::new(move |_| delete_event.run(did.clone())),
+                                                        ctx_menu_delete_event,
                                                     ));
                                                 }
                                                 ctx_menu.show(mev, items);
@@ -754,11 +981,13 @@ pub fn CalendarPage() -> impl IntoView {
                                                 <div class="dc-cal-agenda-meta">{time_lbl}</div>
                                             </div>
                                             {(!is_ro).then(|| view! {
-                                                <IconButton
-                                                    icon=IconName::TRASH
-                                                    label="删除日程"
-                                                    on_click=Callback::new(move |_| delete_event.run(id.clone()))
-                                                />
+                                                <span on:click=move |cev| cev.stop_propagation()>
+                                                    <IconButton
+                                                        icon=IconName::TRASH
+                                                        label="删除日程"
+                                                        on_click=Callback::new(move |_| delete_event.run(id.clone()))
+                                                    />
+                                                </span>
                                             })}
                                         </div>
                                     }
@@ -794,236 +1023,17 @@ pub fn CalendarPage() -> impl IntoView {
                             />
                         </Cluster>
 
-                        {move || match active_panel.get().as_deref() {
-                            Some("event") => {
-                                let is_edit = ev_editing_id.get().is_some();
-                                view! {
-                                    <Card>
-                                        <div class="dc-native-card-pad">
-                                            <SectionTitle>{if is_edit { "编辑本地日程" } else { "新建本地日程" }}</SectionTitle>
-                                            <div class="dc-cal-form-grid">
-                                                <Field
-                                                    value=Signal::derive(move || ev_title.get())
-                                                    placeholder="日程标题"
-                                                    on_input=Callback::new(move |v| ev_title.set(v))
-                                                />
-                                                <input
-                                                    class="dc-native-date"
-                                                    type="date"
-                                                    prop:value=move || ev_date.get()
-                                                    on:input=move |ev| ev_date.set(event_target_value(&ev))
-                                                />
-                                                <input
-                                                    class="dc-native-date"
-                                                    type="time"
-                                                    prop:disabled=move || ev_all_day.get()
-                                                    prop:value=move || ev_start_time.get()
-                                                    on:input=move |ev| ev_start_time.set(event_target_value(&ev))
-                                                />
-                                                <input
-                                                    class="dc-native-date"
-                                                    type="time"
-                                                    prop:disabled=move || ev_all_day.get()
-                                                    prop:value=move || ev_end_time.get()
-                                                    on:input=move |ev| ev_end_time.set(event_target_value(&ev))
-                                                />
-                                                <Field
-                                                    value=Signal::derive(move || ev_location.get())
-                                                    placeholder="地点（可选）"
-                                                    on_input=Callback::new(move |v| ev_location.set(v))
-                                                />
-                                                <Field
-                                                    value=Signal::derive(move || ev_notes.get())
-                                                    placeholder="备注（可选）"
-                                                    on_input=Callback::new(move |v| ev_notes.set(v))
-                                                />
-                                                <Cluster class="l-row--2">
-                                                    <span style="font-size:13px;">"全天日程"</span>
-                                                    <Switch
-                                                        checked=Signal::derive(move || ev_all_day.get())
-                                                        on_change=Callback::new(move |v| ev_all_day.set(v))
-                                                    />
-                                                </Cluster>
-                                                <div class="dc-color-swatches" style="align-items: center; flex-wrap: wrap;">
-                                                    {EVENT_COLORS.iter().map(|&hex| {
-                                                        let active = move || ev_color.get() == hex;
-                                                        let style = format!("background:{hex};");
-                                                        view! {
-                                                            <button
-                                                                type="button"
-                                                                class=move || if active() { "dc-swatch is-active" } else { "dc-swatch" }
-                                                                style=style
-                                                                on:click=move |_| ev_color.set(hex.to_string())
-                                                            />
-                                                        }
-                                                    }).collect_view()}
-                                                    <ColorWell
-                                                        value=Signal::derive(move || ev_color.get())
-                                                        show_hex=true
-                                                        on_change=Callback::new(move |hex: String| ev_color.set(hex))
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div style="margin-top: 10px;">
-                                                <Cluster class="l-row--1">
-                                                    <Button
-                                                        label="保存日程"
-                                                        variant=ButtonVariant::Primary
-                                                        size=Size::Sm
-                                                        on_click=Callback::new(move |_| save_event.run(()))
-                                                    />
-                                                    <Button
-                                                        label="取消"
-                                                        variant=ButtonVariant::Plain
-                                                        size=Size::Sm
-                                                        on_click=Callback::new(move |_| {
-                                                            ev_editing_id.set(None);
-                                                            active_panel.set(None);
-                                                        })
-                                                    />
-                                                </Cluster>
-                                            </div>
-                                        </div>
-                                    </Card>
-                                }.into_any()
-                            }
-                            Some("caldav") => {
-                                let is_edit = cd_edit_id.get().is_some();
-                                view! {
-                                    <Card>
-                                        <div class="dc-native-card-pad">
-                                            <SectionTitle>{if is_edit { "编辑日历账户" } else { "连接 iCloud / CalDAV / ICS 订阅日历" }}</SectionTitle>
-                                            <Cluster class="l-row--1">
-                                                <Button
-                                                    label="iCloud 预设"
-                                                    variant=ButtonVariant::Secondary
-                                                    size=Size::Sm
-                                                    on_click=Callback::new(move |_| {
-                                                        cd_provider.set("iCloud".to_string());
-                                                        if cd_edit_id.get_untracked().is_none() {
-                                                            cd_name.set("iCloud 日历".to_string());
-                                                            cd_url.set("https://caldav.icloud.com".to_string());
-                                                        }
-                                                    })
-                                                />
-                                                <Button
-                                                    label="Nextcloud / 通用 CalDAV"
-                                                    variant=ButtonVariant::Secondary
-                                                    size=Size::Sm
-                                                    on_click=Callback::new(move |_| {
-                                                        cd_provider.set("CalDAV".to_string());
-                                                        if cd_edit_id.get_untracked().is_none() {
-                                                            cd_name.set("CalDAV 日历".to_string());
-                                                            cd_url.set("https://".to_string());
-                                                        }
-                                                    })
-                                                />
-                                                <Button
-                                                    label="ICS 订阅链接"
-                                                    variant=ButtonVariant::Secondary
-                                                    size=Size::Sm
-                                                    on_click=Callback::new(move |_| {
-                                                        cd_provider.set("ICS".to_string());
-                                                        if cd_edit_id.get_untracked().is_none() {
-                                                            cd_name.set("订阅日历".to_string());
-                                                            cd_url.set("https://".to_string());
-                                                            cd_user.set(String::new());
-                                                            cd_pass.set(String::new());
-                                                        }
-                                                    })
-                                                />
-                                            </Cluster>
-                                            {move || {
-                                                let p = cd_provider.get();
-                                                let tip = if p == "iCloud" {
-                                                    "提示：iCloud 必须使用在 appleid.apple.com 生成的「App 专用密码」（非 Apple ID 登录密码）。"
-                                                } else if p == "ICS" {
-                                                    "提示：支持 https:// 或 webcal:// 结尾的 .ics 公开订阅链接（无需填写账号密码）。"
-                                                } else {
-                                                    "提示：填写支持标准 CalDAV 协议的服务器地址与凭据（如 Nextcloud、Fastmail、Radical）。"
-                                                };
-                                                view! {
-                                                    <div style="margin-top:8px;font-size:11.5px;color:var(--ink-3);">{tip}</div>
-                                                }
-                                            }}
-                                            <div class="dc-cal-form-grid" style="margin-top: 10px;">
-                                                <Field
-                                                    value=Signal::derive(move || cd_name.get())
-                                                    placeholder="账户显示名称"
-                                                    on_input=Callback::new(move |v| cd_name.set(v))
-                                                />
-                                                <Field
-                                                    value=Signal::derive(move || cd_url.get())
-                                                    placeholder="服务器地址或 .ics 订阅链接"
-                                                    on_input=Callback::new(move |v| cd_url.set(v))
-                                                />
-                                                {move || (cd_provider.get() != "ICS").then(|| view! {
-                                                    <Field
-                                                        value=Signal::derive(move || cd_user.get())
-                                                        placeholder="Apple ID / 用户名"
-                                                        on_input=Callback::new(move |v| cd_user.set(v))
-                                                    />
-                                                    <input
-                                                        class="dc-native-date"
-                                                        type="password"
-                                                        placeholder=if cd_edit_id.get().is_some() {
-                                                            "留空则保留原密码，如需修改请重新输入"
-                                                        } else {
-                                                            "应用专用密码（App-Specific Password）"
-                                                        }
-                                                        prop:value=move || cd_pass.get()
-                                                        on:input=move |ev| cd_pass.set(event_target_value(&ev))
-                                                    />
-                                                })}
-                                            </div>
-                                            <div style="margin-top: 10px;">
-                                                <Cluster class="l-row--1">
-                                                    {move || {
-                                                        let saving = cd_saving.get();
-                                                        let editing = cd_edit_id.get().is_some();
-                                                        view! {
-                                                            <Button
-                                                                label=if saving {
-                                                                    "正在同步…"
-                                                                } else if editing {
-                                                                    "保存并同步"
-                                                                } else {
-                                                                    "连接并同步"
-                                                                }
-                                                                variant=ButtonVariant::Primary
-                                                                size=Size::Sm
-                                                                on_click=Callback::new(move |_| save_caldav.run(()))
-                                                            />
-                                                        }
-                                                    }}
-                                                    <Button
-                                                        label="取消"
-                                                        variant=ButtonVariant::Plain
-                                                        size=Size::Sm
-                                                        on_click=Callback::new(move |_| {
-                                                            cd_edit_id.set(None);
-                                                            active_panel.set(None);
-                                                        })
-                                                    />
-                                                </Cluster>
-                                            </div>
-                                        </div>
-                                    </Card>
-                                }.into_any()
-                            }
-                            _ => view! { <div /> }.into_any(),
-                        }}
-
                         {move || {
                             if view_mode.get() == "agenda" {
-                                let evs = visible_events.get();
+                                let mut evs = visible_events.get();
+                                sort_events(&mut evs);
                                 if evs.is_empty() {
                                     return view! {
                                         <Card>
                                             <Empty
                                                 icon=IconName::CLOCK
                                                 title="当前月份暂无日程"
-                                                desc="点击右上角「新建日程」添加本地日程，或连接 iCloud / CalDAV / ICS 订阅。"
+                                                desc="点击右上角「新建日程」添加日程，或连接 iCloud / CalDAV / ICS 订阅。"
                                             />
                                         </Card>
                                     }.into_any();
@@ -1033,14 +1043,12 @@ pub fn CalendarPage() -> impl IntoView {
                                         <div class="dc-native-card-pad dc-cal-agenda-list">
                                             {evs.into_iter().map(|ev| {
                                                 let id = ev.id.clone();
-                                                let id_ctx = ev.id.clone();
                                                 let ev_click = ev.clone();
                                                 let ev_ctx = ev.clone();
                                                 let is_ro = ev.read_only;
                                                 let bar = format!("background:{};", if ev.accent_hex.is_empty() { "#007AFF" } else { &ev.accent_hex });
                                                 let date_lbl = event_date_prefix(&ev.start).to_string();
                                                 let time_lbl = event_time_label(&ev);
-                                                let copy_str = format!("{} ({} {})", ev.title, date_lbl, time_lbl);
                                                 let loc_suffix = ev.location.as_deref().filter(|s| !s.is_empty()).map(|s| format!(" · {s}")).unwrap_or_default();
                                                 view! {
                                                     <div
@@ -1048,31 +1056,26 @@ pub fn CalendarPage() -> impl IntoView {
                                                         style="cursor:pointer;"
                                                         on:click=move |_| open_edit_event.run(ev_click.clone())
                                                         on:contextmenu=move |mev| {
+                                                            menu_event.set(Some(ev_ctx.clone()));
                                                             let mut items = Vec::new();
                                                             if !is_ro {
-                                                                let ec = ev_ctx.clone();
                                                                 items.push(GlassMenuItem::action(
                                                                     "编辑日程",
                                                                     IconName::SLIDERS,
-                                                                    Callback::new(move |_| open_edit_event.run(ec.clone())),
+                                                                    ctx_menu_edit_event,
                                                                 ));
                                                             }
-                                                            let cs = copy_str.clone();
                                                             items.push(GlassMenuItem::action(
                                                                 "复制日程摘要",
                                                                 IconName::INFO,
-                                                                Callback::new(move |_| {
-                                                                    copy_to_clipboard(&cs);
-                                                                    toast_with("已复制日程摘要", Tone::Success, None);
-                                                                }),
+                                                                ctx_menu_copy_event,
                                                             ));
                                                             if !is_ro {
-                                                                let did = id_ctx.clone();
                                                                 items.push(GlassMenuItem::Separator);
                                                                 items.push(GlassMenuItem::danger(
                                                                     "删除日程",
                                                                     IconName::TRASH,
-                                                                    Callback::new(move |_| delete_event.run(did.clone())),
+                                                                    ctx_menu_delete_event,
                                                                 ));
                                                             }
                                                             ctx_menu.show(mev, items);
@@ -1085,13 +1088,15 @@ pub fn CalendarPage() -> impl IntoView {
                                                             <div class="dc-cal-agenda-meta">{format!("{time_lbl} · {}{loc_suffix}", ev.calendar_name)}</div>
                                                         </div>
                                                         {(!is_ro).then(|| view! {
-                                                            <Button
-                                                                label="删除"
-                                                                icon=IconName::TRASH
-                                                                variant=ButtonVariant::Danger
-                                                                size=Size::Sm
-                                                                on_click=Callback::new(move |_| delete_event.run(id.clone()))
-                                                            />
+                                                            <span on:click=move |cev| cev.stop_propagation()>
+                                                                <Button
+                                                                    label="删除"
+                                                                    icon=IconName::TRASH
+                                                                    variant=ButtonVariant::Danger
+                                                                    size=Size::Sm
+                                                                    on_click=Callback::new(move |_| delete_event.run(id.clone()))
+                                                                />
+                                                            </span>
                                                         })}
                                                     </div>
                                                 }
@@ -1112,7 +1117,6 @@ pub fn CalendarPage() -> impl IntoView {
                             let next_m = if m == 12 { 1 } else { m + 1 };
 
                             let all_evs = visible_events.get();
-                            let sel = selected_day.get();
                             let today_cmp = today_str.clone();
 
                             let mut cells = Vec::with_capacity(42);
@@ -1125,13 +1129,15 @@ pub fn CalendarPage() -> impl IntoView {
                                     (next_y, next_m, idx - lead - dim + 1, false)
                                 };
                                 let ymd = format_ymd(cy, cm, cd);
-                                let day_evs: Vec<CalendarEventDto> = all_evs
+                                let mut day_all: Vec<CalendarEventDto> = all_evs
                                     .iter()
                                     .filter(|e| event_date_prefix(&e.start) == ymd)
-                                    .take(3)
                                     .cloned()
                                     .collect();
-                                cells.push((ymd, cd, in_cur, day_evs));
+                                sort_events(&mut day_all);
+                                let extra = day_all.len().saturating_sub(3);
+                                let day_evs: Vec<CalendarEventDto> = day_all.into_iter().take(3).collect();
+                                cells.push((ymd, cd, in_cur, day_evs, extra));
                             }
 
                             view! {
@@ -1141,43 +1147,50 @@ pub fn CalendarPage() -> impl IntoView {
                                             <span>"日"</span><span>"一"</span><span>"二"</span><span>"三"</span><span>"四"</span><span>"五"</span><span>"六"</span>
                                         </div>
                                         <div class="dc-cal-grid">
-                                            {cells.into_iter().map(|(ymd, day_num, in_cur, day_evs)| {
+                                            {cells.into_iter().map(|(ymd, day_num, in_cur, day_evs, extra)| {
                                                 let is_today = ymd == today_cmp;
-                                                let is_sel = ymd == sel;
                                                 let ymd_click = ymd.clone();
                                                 let ymd_ctx = ymd.clone();
-                                                let cls = match (in_cur, is_sel) {
-                                                    (false, true) => "dc-cal-cell is-dim is-selected",
-                                                    (false, false) => "dc-cal-cell is-dim",
-                                                    (true, true) => "dc-cal-cell is-selected",
-                                                    (true, false) => "dc-cal-cell",
-                                                };
+                                                let ymd_dbl = ymd.clone();
+                                                let ymd_class = ymd.clone();
                                                 view! {
                                                     <button
-                                                        class=cls
+                                                        class=move || {
+                                                            let is_sel = selected_day.get() == ymd_class;
+                                                            match (in_cur, is_sel) {
+                                                                (false, true) => "dc-cal-cell is-dim is-selected",
+                                                                (false, false) => "dc-cal-cell is-dim",
+                                                                (true, true) => "dc-cal-cell is-selected",
+                                                                (true, false) => "dc-cal-cell",
+                                                            }
+                                                        }
+                                                        title="单击选中，双击新建日程"
                                                         on:click=move |_| selected_day.set(ymd_click.clone())
+                                                        on:dblclick=move |_| {
+                                                            selected_day.set(ymd_dbl.clone());
+                                                            open_new_event.run(ymd_dbl.clone());
+                                                        }
                                                         on:contextmenu=move |mev| {
-                                                            let d = ymd_ctx.clone();
-                                                            selected_day.set(d.clone());
+                                                            pending_menu_day.set(ymd_ctx.clone());
                                                             ctx_menu.show(
                                                                 mev,
                                                                 vec![
-                                                                    GlassMenuItem::Header(d.clone()),
+                                                                    GlassMenuItem::Header(ymd_ctx.clone()),
                                                                     GlassMenuItem::action(
                                                                         "在此日期新建日程",
                                                                         IconName::PLUS,
-                                                                        Callback::new(move |_| open_new_event.run(d.clone())),
+                                                                        ctx_menu_new_on_day,
                                                                     ),
                                                                     GlassMenuItem::action(
                                                                         "回到今天",
                                                                         IconName::CLOCK,
-                                                                        Callback::new(move |_| go_today.run(())),
+                                                                        ctx_menu_go_today,
                                                                     ),
                                                                     GlassMenuItem::Separator,
                                                                     GlassMenuItem::action(
                                                                         "立即同步日历",
                                                                         IconName::REFRESH_CW,
-                                                                        Callback::new(move |_| sync_now.run(())),
+                                                                        ctx_menu_sync_now,
                                                                     ),
                                                                 ],
                                                             );
@@ -1190,10 +1203,24 @@ pub fn CalendarPage() -> impl IntoView {
                                                             {day_evs.into_iter().map(|ev| {
                                                                 let bg = if ev.accent_hex.is_empty() { "#007AFF" } else { &ev.accent_hex };
                                                                 let style = format!("border-left: 3px solid {bg};");
+                                                                let ev_click = ev.clone();
+                                                                let ev_title = ev.title.clone();
                                                                 view! {
-                                                                    <div class="dc-cal-ev-pill" style=style>{ev.title}</div>
+                                                                    <div
+                                                                        class="dc-cal-ev-pill"
+                                                                        style=style
+                                                                        title=ev_title
+                                                                        on:click=move |cev| {
+                                                                            cev.stop_propagation();
+                                                                            open_edit_event.run(ev_click.clone());
+                                                                        }
+                                                                        on:dblclick=move |cev| cev.stop_propagation()
+                                                                    >{ev.title}</div>
                                                                 }
                                                             }).collect_view()}
+                                                            {(extra > 0).then(|| view! {
+                                                                <div class="dc-cal-ev-more">{format!("+{extra}")}</div>
+                                                            })}
                                                         </div>
                                                     </button>
                                                 }
@@ -1206,6 +1233,346 @@ pub fn CalendarPage() -> impl IntoView {
                     </Stack>
                 </ScrollArea>
                 <div class="c-topveil"></div>
+
+                <Dialog
+                    open=Signal::derive(move || active_panel.get().as_deref() == Some("event"))
+                    width=480
+                    on_close=Callback::new(move |_| {
+                        ev_editing_id.set(None);
+                        ev_return_after_account.set(false);
+                        active_panel.set(None);
+                    })
+                >
+                    <div class="dc-cal-dlg">
+                        <div class="dc-cal-dlg-head">
+                            <div>
+                                <div class="dc-cal-dlg-title">
+                                    {move || if ev_editing_id.get().is_some() { "编辑日程" } else { "新建日程" }}
+                                </div>
+                                <div class="dc-cal-dlg-sub">{move || friendly_date(&ev_date.get())}</div>
+                            </div>
+                        </div>
+
+                        <FormField label="标题" required=true>
+                            <Field
+                                placeholder="日程标题"
+                                value=Signal::derive(move || ev_title.get())
+                                on_input=Callback::new(move |v| ev_title.set(v))
+                                on_enter=Callback::new(move |_| save_event.run(()))
+                            />
+                        </FormField>
+
+                        <div class="dc-cal-dlg-row">
+                            <div class="dc-cal-dlg-grow">
+                                <FormField label="日期">
+                                    <DatePicker
+                                        value=Signal::derive(move || ev_date.get())
+                                        clearable=false
+                                        on_change=Callback::new(move |val: String| {
+                                            if !val.trim().is_empty() {
+                                                ev_date.set(val);
+                                            }
+                                        })
+                                    />
+                                </FormField>
+                            </div>
+                            <FormField label="全天">
+                                <div class="dc-cal-allday-switch">
+                                    <Switch
+                                        checked=Signal::derive(move || ev_all_day.get())
+                                        on_change=Callback::new(move |v| ev_all_day.set(v))
+                                    />
+                                </div>
+                            </FormField>
+                        </div>
+
+                        {move || (!ev_all_day.get()).then(|| view! {
+                            <FormField label="时间">
+                                <div class="dc-cal-time-row">
+                                    <TimePicker
+                                        value=Signal::derive(move || ev_start_time.get())
+                                        on_change=Callback::new(move |val: String| {
+                                            ev_start_time.set(val.clone());
+                                            if ev_end_time.get_untracked() <= val {
+                                                let next = add_hour(&val);
+                                                ev_end_time.set(next);
+                                            }
+                                        })
+                                    />
+                                    <span class="dc-cal-time-sep">"至"</span>
+                                    <TimePicker
+                                        value=Signal::derive(move || ev_end_time.get())
+                                        on_change=Callback::new(move |val: String| ev_end_time.set(val))
+                                    />
+                                </div>
+                            </FormField>
+                        })}
+
+                        <FormField label="所属日历">
+                            {move || {
+                                if ev_editing_id.get().is_some() {
+                                    let name = ev_calendar_name.get();
+                                    let c = ev_color.get();
+                                    let color = if c.is_empty() { "#007AFF".to_string() } else { c };
+                                    view! {
+                                        <div class="dc-cal-cal-static">
+                                            <span class="dc-color-dot" style=format!("background:{color};") />
+                                            <span>{name}</span>
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    let mut opts = build_event_calendar_options(&accounts.get());
+                                    let cur = ev_calendar_id.get();
+                                    if !opts.iter().any(|o| o.id == cur) {
+                                        let name = ev_calendar_name.get();
+                                        let color = ev_color.get();
+                                        opts.push(EventCalendarOption {
+                                            id: cur.clone(),
+                                            label: name.clone(),
+                                            name,
+                                            color,
+                                            read_only: false,
+                                        });
+                                    }
+                                    let select_opts: Vec<SelectOption> = opts
+                                        .iter()
+                                        .map(|o| SelectOption::new(o.id.clone(), o.label.clone()))
+                                        .collect();
+                                    view! {
+                                        <div class="dc-cal-cal-row">
+                                            <Select
+                                                options=select_opts
+                                                value=Signal::derive(move || ev_calendar_id.get())
+                                                width=300
+                                                on_change=Callback::new(move |id: String| {
+                                                    ev_calendar_id.set(id.clone());
+                                                    let opts = build_event_calendar_options(&accounts.get_untracked());
+                                                    if let Some(o) = opts.into_iter().find(|o| o.id == id) {
+                                                        ev_calendar_name.set(o.name.clone());
+                                                        if !o.color.is_empty() {
+                                                            ev_color.set(o.color.clone());
+                                                        }
+                                                    }
+                                                })
+                                            />
+                                            <Button
+                                                label="添加账户…"
+                                                icon=IconName::CLOUD
+                                                variant=ButtonVariant::Secondary
+                                                size=Size::Sm
+                                                on_click=Callback::new(move |_| {
+                                                    open_new_caldav.run(());
+                                                    ev_return_after_account.set(true);
+                                                })
+                                            />
+                                        </div>
+                                    }.into_any()
+                                }
+                            }}
+                        </FormField>
+
+                        <FormField label="地点">
+                            <Field
+                                placeholder="地点（可选）"
+                                value=Signal::derive(move || ev_location.get())
+                                on_input=Callback::new(move |v| ev_location.set(v))
+                            />
+                        </FormField>
+
+                        <FormField label="备注">
+                            <TextArea
+                                rows=3
+                                placeholder="备注（可选）"
+                                value=Signal::derive(move || ev_notes.get())
+                                on_input=Callback::new(move |v| ev_notes.set(v))
+                            />
+                        </FormField>
+
+                        {move || (ev_calendar_id.get() == "local").then(|| view! {
+                            <FormField label="颜色">
+                                <div class="dc-cal-color-row">
+                                    {EVENT_COLORS.iter().map(|&hex| {
+                                        let active = move || ev_color.get() == hex;
+                                        let style = format!("background:{hex};");
+                                        view! {
+                                            <button
+                                                type="button"
+                                                class=move || if active() { "dc-swatch is-active" } else { "dc-swatch" }
+                                                style=style
+                                                on:click=move |_| ev_color.set(hex.to_string())
+                                            />
+                                        }
+                                    }).collect_view()}
+                                    <ColorWell
+                                        value=Signal::derive(move || ev_color.get())
+                                        show_hex=true
+                                        on_change=Callback::new(move |hex: String| ev_color.set(hex))
+                                    />
+                                </div>
+                            </FormField>
+                        })}
+
+                        {move || (ev_calendar_id.get() != "local").then(|| view! {
+                            <div class="dc-cal-hint">"颜色跟随所属日历，保存后会写入该日历账户。"</div>
+                        })}
+
+                        <div class="dc-cal-dlg-actions">
+                            <Button
+                                label="取消"
+                                variant=ButtonVariant::Plain
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    ev_editing_id.set(None);
+                                    ev_return_after_account.set(false);
+                                    active_panel.set(None);
+                                })
+                            />
+                            <Button
+                                label="保存"
+                                variant=ButtonVariant::Primary
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| save_event.run(()))
+                            />
+                        </div>
+                    </div>
+                </Dialog>
+
+                <Dialog
+                    open=Signal::derive(move || active_panel.get().as_deref() == Some("caldav"))
+                    width=480
+                    on_close=Callback::new(move |_| {
+                        cd_edit_id.set(None);
+                        ev_return_after_account.set(false);
+                        active_panel.set(None);
+                    })
+                >
+                    <div class="dc-cal-dlg">
+                        <div class="dc-cal-dlg-head">
+                            <div>
+                                <div class="dc-cal-dlg-title">
+                                    {move || if cd_edit_id.get().is_some() { "编辑日历账户" } else { "连接日历账户" }}
+                                </div>
+                                <div class="dc-cal-dlg-sub">"iCloud · CalDAV · ICS 订阅"</div>
+                            </div>
+                        </div>
+
+                        <Segmented
+                            options=vec![
+                                SegmentedOption::new("iCloud", "iCloud"),
+                                SegmentedOption::new("CalDAV", "CalDAV"),
+                                SegmentedOption::new("ICS", "ICS 订阅"),
+                            ]
+                            value=Signal::derive(move || cd_provider.get())
+                            on_change=Callback::new(move |p: String| {
+                                cd_provider.set(p.clone());
+                                if cd_edit_id.get_untracked().is_none() {
+                                    match p.as_str() {
+                                        "iCloud" => {
+                                            cd_name.set("iCloud 日历".to_string());
+                                            cd_url.set("https://caldav.icloud.com".to_string());
+                                        }
+                                        "CalDAV" => {
+                                            cd_name.set("CalDAV 日历".to_string());
+                                            cd_url.set("https://".to_string());
+                                        }
+                                        _ => {
+                                            cd_name.set("订阅日历".to_string());
+                                            cd_url.set("https://".to_string());
+                                            cd_user.set(String::new());
+                                            cd_pass.set(String::new());
+                                        }
+                                    }
+                                }
+                            })
+                        />
+
+                        {move || {
+                            let p = cd_provider.get();
+                            let tip = if p == "iCloud" {
+                                "iCloud 需使用在 appleid.apple.com 生成的「App 专用密码」（非 Apple ID 登录密码）。"
+                            } else if p == "ICS" {
+                                "支持 https:// 或 webcal:// 结尾的 .ics 公开订阅链接（无需账号密码，只读）。"
+                            } else {
+                                "填写支持标准 CalDAV 协议的服务器地址与凭据（如 Nextcloud、Fastmail、Radical）。"
+                            };
+                            view! { <div class="dc-cal-hint">{tip}</div> }
+                        }}
+
+                        <FormField label="显示名称">
+                            <Field
+                                placeholder="账户显示名称"
+                                value=Signal::derive(move || cd_name.get())
+                                on_input=Callback::new(move |v| cd_name.set(v))
+                            />
+                        </FormField>
+
+                        <FormField label="服务器地址">
+                            <Field
+                                placeholder="CalDAV 地址或 .ics 订阅链接"
+                                value=Signal::derive(move || cd_url.get())
+                                on_input=Callback::new(move |v| cd_url.set(v))
+                            />
+                        </FormField>
+
+                        {move || (cd_provider.get() != "ICS").then(|| view! {
+                            <FormField label="用户名">
+                                <Field
+                                    placeholder="Apple ID / 用户名"
+                                    value=Signal::derive(move || cd_user.get())
+                                    on_input=Callback::new(move |v| cd_user.set(v))
+                                />
+                            </FormField>
+                        })}
+
+                        {move || (cd_provider.get() != "ICS").then(|| view! {
+                            <FormField label="密码">
+                                <Field
+                                    input_type="password"
+                                    placeholder="应用专用密码（编辑时留空表示不改）"
+                                    value=Signal::derive(move || cd_pass.get())
+                                    on_input=Callback::new(move |v| cd_pass.set(v))
+                                />
+                            </FormField>
+                        })}
+
+                        <div class="dc-cal-dlg-actions">
+                            <Button
+                                label="取消"
+                                variant=ButtonVariant::Plain
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    cd_edit_id.set(None);
+                                    cd_pass.set(String::new());
+                                    if ev_return_after_account.get_untracked() {
+                                        ev_return_after_account.set(false);
+                                        active_panel.set(Some("event".to_string()));
+                                    } else {
+                                        active_panel.set(None);
+                                    }
+                                })
+                            />
+                            {move || {
+                                let saving = cd_saving.get();
+                                let editing = cd_edit_id.get().is_some();
+                                view! {
+                                    <Button
+                                        label=if saving {
+                                            "正在同步…"
+                                        } else if editing {
+                                            "保存并同步"
+                                        } else {
+                                            "连接并同步"
+                                        }
+                                        variant=ButtonVariant::Primary
+                                        size=Size::Sm
+                                        disabled=Signal::derive(move || cd_saving.get())
+                                        on_click=Callback::new(move |_| save_caldav.run(()))
+                                    />
+                                }
+                            }}
+                        </div>
+                    </div>
+                </Dialog>
             </Main>
         </AppShell>
     }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Avalonia;
@@ -21,11 +22,20 @@ namespace DeskWidgets.Views;
 /// Iconic circular/pill tactile keypad with Apple Amber-Orange operators, live expression preview,
 /// smart operator replacement, auto-closing parentheses, keyboard input, memory & angle toggles,
 /// and persistent calculation history synced via <see cref="CalculatorStore"/>.
+/// Clicking the card surface (outside the keys) or the "打开计算器" pill opens the stock Windows
+/// Calculator app: the host maps <see cref="LinkedNativeAppId"/> ("windowscalc") to calc.exe for
+/// locked-desktop clicks and stationary (non-drag) clicks.
 /// </summary>
 public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
 {
+    /// <summary>Host-linked native app: clicking the card surface opens the Windows Calculator.</summary>
+    public override string? LinkedNativeAppId => "windowscalc";
+
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+
+    /// <summary>24×24 calculator glyph (rounded body, screen cutout, 2×3 keypad dots) filled EvenOdd so the cutouts show the pill colour.</summary>
+    private static readonly Geometry CalculatorGlyphGeo = CreateCalculatorGlyphGeo();
 
     private enum KeyKind { Digit, Utility, Operator, Scientific }
 
@@ -272,10 +282,7 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
             Margin = new Thickness(4, 0, 4, 2),
             Children =
             {
-                new DockPanel
-                {
-                    Children = { copyToast, exprText }
-                },
+                BuildCompactTopLine(p),
                 resultText,
             }
         };
@@ -310,9 +317,12 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
         };
 
         var topMeta = new DockPanel();
-        var anglePill = MakeMiniPill(CalculatorStore.Instance.IsDegrees ? "DEG" : "RAD", p.Sci, p.Sub, ToggleAngleMode);
-        DockPanel.SetDock(anglePill, Dock.Left);
-        topMeta.Children.Add(anglePill);
+        var metaLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        metaLeft.Children.Add(MakeMiniPill(CalculatorStore.Instance.IsDegrees ? "DEG" : "RAD", p.Sci, p.Sub, ToggleAngleMode));
+        // Compact entry point to the native Windows Calculator (icon + short label; the 2×2 card uses the icon only).
+        metaLeft.Children.Add(MakeOpenCalculatorButton(p.Util, p.Ink, "计算器"));
+        DockPanel.SetDock(metaLeft, Dock.Left);
+        topMeta.Children.Add(metaLeft);
         DockPanel.SetDock(copyToast, Dock.Right);
         topMeta.Children.Add(copyToast);
         Grid.SetRow(topMeta, 0);
@@ -367,6 +377,9 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
             {
                 if (e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
                 {
+                    // Mark handled like the keypad/pill buttons: a history tap must not bubble up
+                    // to the host, where a stationary press counts as "open linked native app".
+                    e.Handled = true;
                     if (model.ClickHistoryToCopy)
                     {
                         ClipboardNative.SetText(item.Result);
@@ -430,6 +443,11 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
 
         DockPanel.SetDock(copyToast, Dock.Right);
         topRow.Children.Add(copyToast);
+
+        // Top-right entry point to the native Windows Calculator, on the same row as DEG/M+/MR/MC.
+        var openCalcBtn = MakeOpenCalculatorButton(p.Util, p.Ink, "打开计算器");
+        DockPanel.SetDock(openCalcBtn, Dock.Right);
+        topRow.Children.Add(openCalcBtn);
         Grid.SetRow(topRow, 0);
         layoutHost.Children.Add(topRow);
 
@@ -589,6 +607,112 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
             }
         };
         return pill;
+    }
+
+    /// <summary>2×2 top line: icon-only "open Windows Calculator" pill on the right, copy toast on the left, expression fills the middle.</summary>
+    private DockPanel BuildCompactTopLine((Color Ink, Color Sub, Color Op, Color Digit, Color Util, Color Sci, bool Dark) p)
+    {
+        var openCalcBtn = MakeOpenCalculatorButton(p.Util, p.Ink, label: null);
+        DockPanel.SetDock(openCalcBtn, Dock.Right);
+        return new DockPanel
+        {
+            Children = { openCalcBtn, copyToast, exprText }
+        };
+    }
+
+    /// <summary>
+    /// Pill-styled button that launches the native Windows Calculator. <paramref name="label"/>
+    /// null/empty renders the vector glyph only (compact 2×2); otherwise glyph + short text.
+    /// </summary>
+    private static Border MakeOpenCalculatorButton(Color bg, Color fg, string? label)
+    {
+        bool iconOnly = string.IsNullOrEmpty(label);
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        // Fully qualified: System.IO.Path is an implicit global using in this project.
+        content.Children.Add(new Avalonia.Controls.Shapes.Path
+        {
+            Data = CalculatorGlyphGeo,
+            Fill = new SolidColorBrush(fg),
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (!iconOnly)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontFamily = WidgetHelper.AppleFont,
+                FontSize = 10.5,
+                FontWeight = FontWeight.Medium,
+                Foreground = new SolidColorBrush(fg),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        var btn = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(bg),
+            Padding = iconOnly ? new Thickness(5, 2) : new Thickness(7, 2.5),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Child = content,
+        };
+        ToolTip.SetTip(btn, "打开 Windows 计算器");
+        btn.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(btn).Properties.IsLeftButtonPressed)
+            {
+                e.Handled = true;
+                OpenWindowsCalculator();
+            }
+        };
+        return btn;
+    }
+
+    private static Geometry CreateCalculatorGlyphGeo()
+    {
+        // EvenOdd fill turns the screen and keypad figures into cutouts, so the glyph reads on any pill colour.
+        var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+        group.Children.Add(StreamGeometry.Parse(
+            "M 5 2 H 19 C 20.1 2 21 2.9 21 4 V 20 C 21 21.1 20.1 22 19 22 H 5 C 3.9 22 3 21.1 3 20 V 4 C 3 2.9 3.9 2 5 2 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 6.8 5.6 H 17.2 V 9.4 H 6.8 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 6.75 12.6 A 1.25 1.25 0 1 1 9.25 12.6 A 1.25 1.25 0 1 1 6.75 12.6 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 10.75 12.6 A 1.25 1.25 0 1 1 13.25 12.6 A 1.25 1.25 0 1 1 10.75 12.6 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 14.75 12.6 A 1.25 1.25 0 1 1 17.25 12.6 A 1.25 1.25 0 1 1 14.75 12.6 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 6.75 17 A 1.25 1.25 0 1 1 9.25 17 A 1.25 1.25 0 1 1 6.75 17 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 10.75 17 A 1.25 1.25 0 1 1 13.25 17 A 1.25 1.25 0 1 1 10.75 17 Z"));
+        group.Children.Add(StreamGeometry.Parse("M 14.75 17 A 1.25 1.25 0 1 1 17.25 17 A 1.25 1.25 0 1 1 14.75 17 Z"));
+        return group;
+    }
+
+    /// <summary>
+    /// Launches the stock Windows Calculator: calc.exe first, the ms-calculator: protocol as a
+    /// fallback. Best-effort — a launch failure must never crash the widget.
+    /// </summary>
+    private static void OpenWindowsCalculator()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("calc.exe") { UseShellExecute = true });
+        }
+        catch
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-calculator:") { UseShellExecute = true });
+            }
+            catch
+            {
+                // No calculator to launch on this machine — nothing sensible left to do.
+            }
+        }
     }
 
     private void ToggleAngleMode()

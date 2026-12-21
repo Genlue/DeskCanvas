@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -21,7 +22,8 @@ namespace DeskWidgets.Views;
 
 /// <summary>
 /// macOS 27 Golden Gate File Showcase widget supporting arbitrary m × n grid spans.
-/// Supports drag-and-drop pinning, live watched-folder mirroring, and Grid / List layouts.
+/// Supports drag-and-drop pinning, live watched-folder mirroring, Grid / List layouts,
+/// custom display names, text wrapping options, hover zoom and web-link items.
 /// </summary>
 public sealed class FolderView : DeskWidgetBase<FolderModel>
 {
@@ -40,6 +42,9 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
     private IntPtr dropHandle = IntPtr.Zero;
     private FileSystemWatcher? folderWatcher;
     private string? watchedPathActive;
+
+    private double lastBuildWidth = -1;
+    private bool viewportRebuildPosted;
 
     public FolderView() : this(new FolderModel(), null) { }
 
@@ -76,6 +81,9 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = itemsHost,
         };
+        // The viewport width shrinks when the vertical scrollbar appears; re-run the layout with
+        // the real content width so tiles always land exactly `Columns` per row.
+        scrollViewer.PropertyChanged += OnScrollViewerPropertyChanged;
 
         rootDock = new DockPanel();
         rootDock.Children.Add(headerTitleText);
@@ -183,6 +191,37 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         }
     }
 
+    private void OnScrollViewerPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != ScrollViewer.ViewportProperty) return;
+        if (e.OldValue is not Size oldVp || e.NewValue is not Size newVp) return;
+        if (Math.Abs(oldVp.Width - newVp.Width) <= 0.5) return;
+        if (viewportRebuildPosted || disposed) return;
+
+        viewportRebuildPosted = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            viewportRebuildPosted = false;
+            if (disposed) return;
+
+            int pad = Math.Clamp(model.Padding, 4, 24);
+            double hostW = Bounds.Width > 10 ? Bounds.Width : 340;
+            double availW = ComputeAvailWidth(hostW, pad);
+            if (Math.Abs(availW - lastBuildWidth) > 0.75)
+                RebuildView();
+        }, DispatcherPriority.Background);
+    }
+
+    private double ComputeAvailWidth(double hostW, int pad)
+    {
+        // ScrollViewer.Viewport is the real content width (it already excludes the vertical
+        // scrollbar when one is shown). Before the first layout pass it reads 0 → estimate.
+        double vpW = scrollViewer.Viewport.Width;
+        if (vpW > 40 && vpW <= hostW - pad * 2 + 4)
+            return vpW;
+        return Math.Max(120, hostW - pad * 2 - 4);
+    }
+
     private void SyncWatcher()
     {
         var path = model.WatchFolder?.Trim();
@@ -216,6 +255,8 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             catch { }
         }
     }
+
+    private static bool IsLink(string path) => WebItemHelper.IsWebLink(path);
 
     private List<string> ResolvePaths()
     {
@@ -257,10 +298,17 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             }
         }
 
-        return (model.Items ?? [])
-            .Where(p => !string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        // Pinned items: local files / folders that exist, plus http(s) web links.
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in model.Items ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var item = raw.Trim();
+            if (!(IsLink(item) || File.Exists(item) || Directory.Exists(item))) continue;
+            if (seen.Add(item)) result.Add(item);
+        }
+        return result;
     }
 
     private void RebuildView()
@@ -268,7 +316,7 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         if (disposed) return;
 
         var mode = WidgetHelper.ResolveVisualMode(this);
-        int pad = Math.Clamp(model.Padding, 6, 28);
+        int pad = Math.Clamp(model.Padding, 4, 24);
         rootCard.Padding = new Thickness(pad);
         rootCard.Background = Brushes.Transparent;
 
@@ -300,43 +348,197 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             : (!string.IsNullOrWhiteSpace(model.WatchFolder)
                 ? Path.GetFileName(model.WatchFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
                 : string.Empty);
-        headerTitleText.IsVisible = model.ShowTitle && !string.IsNullOrWhiteSpace(resolvedTitle);
+        bool titleVisible = model.ShowTitle && !string.IsNullOrWhiteSpace(resolvedTitle);
+        headerTitleText.IsVisible = titleVisible;
         headerTitleText.Text = resolvedTitle;
+        headerTitleText.FontFamily = WidgetHelper.AppleFont;
+        headerTitleText.FontSize = 14;
+        headerTitleText.FontWeight = model.BoldTitle ? FontWeight.Bold : FontWeight.Normal;
         headerTitleText.Foreground = new SolidColorBrush(inkPrimary);
+        headerTitleText.RenderTransform = new TranslateTransform(ComputeTitleOffset(titleVisible, pad, resolvedTitle), 0);
 
+        scrollViewer.VerticalScrollBarVisibility = model.ShowScrollbar
+            ? ScrollBarVisibility.Auto
+            : ScrollBarVisibility.Hidden;
         scrollViewer.IsVisible = paths.Count > 0;
 
         itemsHost.Children.Clear();
-        if (paths.Count == 0) return;
+        if (paths.Count == 0)
+        {
+            lastBuildWidth = -1;
+            return;
+        }
 
-        double availW = Math.Max(120, (Bounds.Width > 0 ? Bounds.Width : 340) - pad * 2 - 4);
+        double hostW = Bounds.Width > 10 ? Bounds.Width : 340;
+        double hostH = Bounds.Height > 10 ? Bounds.Height : 300;
+        double availW = ComputeAvailWidth(hostW, pad);
+        lastBuildWidth = availW;
+
         double iconSize = Math.Clamp(model.IconSize, 24, 72);
+        double fontSize = Math.Clamp(model.FontSize, 8, 24);
+        int maxLines = Math.Clamp(model.MaxNameLines, 1, 4);
+        int rowSpacing = Math.Clamp(model.RowSpacing, 0, 24);
         bool isList = string.Equals(model.LayoutMode, "List", StringComparison.OrdinalIgnoreCase);
 
         if (isList)
         {
             double rowIcon = Math.Clamp(iconSize * 0.62, 20, 34);
+            double rowW = Math.Max(100, availW - 2);
             foreach (var p in paths)
             {
-                itemsHost.Children.Add(BuildListRow(p, availW, rowIcon, inkPrimary, inkSecondary, listCardBg, tileHoverBg));
+                itemsHost.Children.Add(BuildListRow(p, rowW, rowIcon, rowSpacing, fontSize, inkPrimary, inkSecondary, listCardBg, tileHoverBg));
             }
+            return;
+        }
+
+        int count = paths.Count;
+        int cols = model.Columns > 0
+            ? Math.Clamp(model.Columns, 1, 12)
+            : Math.Max(2, (int)Math.Floor(availW / (iconSize + 30)));
+        double tileW = Math.Max(16, Math.Floor(availW / cols));
+        int rows = Math.Max(1, (int)Math.Ceiling(count / (double)cols));
+
+        double lineH = Math.Ceiling(fontSize * 1.4);
+        double minRowH = Math.Ceiling(14 + iconSize + (model.ShowNames ? 5 + lineH * maxLines : 0));
+
+        bool fixedRows = string.Equals(model.RowLayout, "Fixed", StringComparison.OrdinalIgnoreCase);
+        double rowH;
+        if (fixedRows)
+        {
+            rowH = minRowH;
         }
         else
         {
-            int cols = model.Columns > 0
-                ? Math.Clamp(model.Columns, 1, 12)
-                : Math.Max(2, (int)Math.Floor(availW / (iconSize + 30)));
-            double tileW = Math.Floor(availW / cols);
-            foreach (var p in paths)
-            {
-                itemsHost.Children.Add(BuildGridTile(p, tileW, iconSize, inkPrimary, tileHoverBg));
-            }
+            // Auto: rows stretch so the whole grid fills the available height; when even the
+            // minimum row height does not fit, the ScrollViewer scrolls instead.
+            double titleH = titleVisible ? Math.Ceiling(14 * 1.45) + 6 + 2 : 0;
+            double availH = Math.Max(40, hostH - pad * 2 - titleH);
+            double stretched = (availH - (rows - 1) * rowSpacing) / rows;
+            rowH = Math.Max(minRowH, Math.Floor(stretched));
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            int row = i / cols;
+            bool isLastRow = row >= rows - 1;
+            itemsHost.Children.Add(BuildGridTile(
+                paths[i], tileW, rowH, rowSpacing, isLastRow, iconSize, fontSize,
+                inkPrimary, tileHoverBg));
         }
     }
 
-    private Border BuildGridTile(string path, double tileW, double iconSize, Color inkPrimary, Color hoverBg)
+    private double ComputeTitleOffset(bool titleVisible, int pad, string title)
     {
+        if (!titleVisible) return 0;
+        double pct = Math.Clamp(model.TitleOffsetX, 0, 100);
+        if (pct <= 0) return 0;
+
+        double hostW = Bounds.Width > 10 ? Bounds.Width : 340;
+        double contentW = Math.Max(0, hostW - pad * 2);
+
+        // Estimated width of the 14 px title (the TextBlock also carries a 4 + 4 horizontal margin):
+        // full-width glyphs count ~1 em, Latin glyphs ~0.58 em.
+        double textW = 8;
+        foreach (var ch in title)
+            textW += ch > 0x2E7F ? 14.0 : 14.0 * 0.58;
+
+        // 0 % = left aligned; 100 % = the title's right edge sits at the content's right edge.
+        double room = Math.Max(0, contentW - textW);
+        return Math.Round(room * pct / 100.0);
+    }
+
+    private Control BuildItemIcon(string path, double size)
+    {
+        if (IsLink(path))
+            return WebItemHelper.CreateLinkIcon(path, size, () => { if (!disposed) RebuildView(); });
+
         var bmp = FolderIconService.GetIcon(path);
+        if (bmp == null)
+            return new Border { Width = size, Height = size, Background = Brushes.Transparent };
+
+        var img = new Image
+        {
+            Source = bmp,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
+        return img;
+    }
+
+    private TextBlock BuildNameTextBlock(string displayName, double? maxWidth, double fontSize, bool center, Color inkPrimary)
+    {
+        int maxLines = Math.Clamp(model.MaxNameLines, 1, 4);
+        int maxChars = Math.Clamp(model.MaxNameChars, 0, 40);
+
+        double limit = double.PositiveInfinity;
+        if (maxWidth is > 0) limit = maxWidth.Value;
+        if (maxChars > 0)
+            limit = Math.Min(limit, maxChars * fontSize * 0.62);
+
+        var tb = new TextBlock
+        {
+            Text = model.CamelCaseWrap ? InsertCamelBreaks(displayName) : displayName,
+            FontFamily = WidgetHelper.AppleFont,
+            FontSize = fontSize,
+            FontWeight = model.BoldNames ? FontWeight.Bold : FontWeight.Normal,
+            Foreground = new SolidColorBrush(inkPrimary),
+            TextAlignment = center ? TextAlignment.Center : TextAlignment.Left,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = maxLines,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        if (!double.IsInfinity(limit) && limit > 0)
+        {
+            tb.MaxWidth = Math.Max(24, limit);
+            tb.HorizontalAlignment = center ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        }
+        else
+        {
+            tb.HorizontalAlignment = center ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        }
+
+        if (maxChars > 0)
+            tb.ClipToBounds = true;
+
+        return tb;
+    }
+
+    /// <summary>
+    /// Inserts zero-width spaces at camel-case boundaries (e.g. "myLongFileName" →
+    /// "my\u200BLong\u200BFile\u200BName") so the TextBlock may wrap there without adding hyphens.
+    /// </summary>
+    internal static string InsertCamelBreaks(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+
+        var sb = new StringBuilder(text.Length + 8);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (i > 0 && char.IsUpper(c))
+            {
+                char prev = text[i - 1];
+                char next = i + 1 < text.Length ? text[i + 1] : '\0';
+                bool boundary = char.IsLower(prev) || char.IsDigit(prev)
+                    || (char.IsUpper(prev) && char.IsLower(next));
+                if (boundary)
+                    sb.Append('\u200B');
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private Border BuildGridTile(
+        string path, double tileW, double rowH, double rowSpacing, bool isLastRow,
+        double iconSize, double fontSize, Color inkPrimary, Color hoverBg)
+    {
         var displayName = FormatDisplayName(path);
 
         var stack = new StackPanel
@@ -345,51 +547,46 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
         };
-
-        if (bmp != null)
-        {
-            var img = new Image
-            {
-                Source = bmp,
-                Width = iconSize,
-                Height = iconSize,
-                Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
-            stack.Children.Add(img);
-        }
+        stack.Children.Add(BuildItemIcon(path, iconSize));
 
         if (model.ShowNames)
         {
-            stack.Children.Add(new TextBlock
-            {
-                Text = displayName,
-                FontFamily = WidgetHelper.AppleFont,
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(inkPrimary),
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = 2,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = Math.Max(36, tileW - 10),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
+            stack.Children.Add(BuildNameTextBlock(displayName, Math.Max(24, tileW - 10), fontSize, true, inkPrimary));
         }
 
         var tile = new Border
         {
             Width = tileW,
+            Height = rowH,
             Padding = new Thickness(4, 7),
+            Margin = new Thickness(0, 0, 0, isLastRow ? 0 : rowSpacing),
             CornerRadius = new CornerRadius(11),
             Background = Brushes.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = stack,
         };
+        HoverZoomAnimator.CreateTransform(tile);
         ToolTip.SetTip(tile, path);
 
-        tile.PointerEntered += (_, _) => tile.Background = new SolidColorBrush(hoverBg);
-        tile.PointerExited += (_, _) => tile.Background = Brushes.Transparent;
+        double zoom = HoverZoomMath.ScaleOf(model.HoverZoom);
+        tile.PointerEntered += (_, _) =>
+        {
+            tile.Background = new SolidColorBrush(hoverBg);
+            if (zoom > 1.001)
+            {
+                tile.ZIndex = 10;
+                HoverZoomAnimator.AnimateScale(tile, zoom);
+            }
+        };
+        tile.PointerExited += (_, _) =>
+        {
+            tile.Background = Brushes.Transparent;
+            if (zoom > 1.001)
+            {
+                tile.ZIndex = 0;
+                HoverZoomAnimator.AnimateScale(tile, 1.0);
+            }
+        };
         tile.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(tile).Properties.IsLeftButtonPressed)
@@ -401,12 +598,23 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         return tile;
     }
 
-    private Border BuildListRow(string path, double rowW, double iconSize, Color inkPrimary, Color inkSecondary, Color rowBg, Color hoverBg)
+    private Border BuildListRow(
+        string path, double rowW, double iconSize, double rowSpacing, double fontSize,
+        Color inkPrimary, Color inkSecondary, Color rowBg, Color hoverBg)
     {
-        var bmp = FolderIconService.GetIcon(path);
+        bool link = IsLink(path);
         var displayName = FormatDisplayName(path);
-        bool isDir = Directory.Exists(path);
-        string subText = isDir ? "文件夹" : (Path.GetExtension(path).TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? $"{ext} 文件" : "文件");
+
+        string subText;
+        if (link)
+        {
+            subText = "网页链接";
+        }
+        else
+        {
+            bool isDir = Directory.Exists(path);
+            subText = isDir ? "文件夹" : (Path.GetExtension(path).TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? $"{ext} 文件" : "文件");
+        }
 
         var grid = new Grid
         {
@@ -414,31 +622,12 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             ColumnSpacing = 10,
         };
 
-        if (bmp != null)
-        {
-            var img = new Image
-            {
-                Source = bmp,
-                Width = iconSize,
-                Height = iconSize,
-                Stretch = Stretch.Uniform,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
-            Grid.SetColumn(img, 0);
-            grid.Children.Add(img);
-        }
+        var icon = BuildItemIcon(path, iconSize);
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
 
-        var nameTb = new TextBlock
-        {
-            Text = displayName,
-            FontFamily = WidgetHelper.AppleFont,
-            FontSize = 12.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = new SolidColorBrush(inkPrimary),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        // In list mode the name stretches inside its column; MaxWidth only comes from MaxNameChars.
+        var nameTb = BuildNameTextBlock(displayName, null, fontSize, false, inkPrimary);
         Grid.SetColumn(nameTb, 1);
         grid.Children.Add(nameTb);
 
@@ -456,17 +645,35 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         var row = new Border
         {
             Width = Math.Max(100, rowW - 2),
-            Margin = new Thickness(0, 0, 0, 6),
+            Margin = new Thickness(0, 0, 0, rowSpacing),
             Padding = new Thickness(10, 7),
             CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(rowBg),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = grid,
         };
+        HoverZoomAnimator.CreateTransform(row);
         ToolTip.SetTip(row, path);
 
-        row.PointerEntered += (_, _) => row.Background = new SolidColorBrush(hoverBg);
-        row.PointerExited += (_, _) => row.Background = new SolidColorBrush(rowBg);
+        double zoom = HoverZoomMath.ScaleOf(model.HoverZoom);
+        row.PointerEntered += (_, _) =>
+        {
+            row.Background = new SolidColorBrush(hoverBg);
+            if (zoom > 1.001)
+            {
+                row.ZIndex = 10;
+                HoverZoomAnimator.AnimateScale(row, zoom);
+            }
+        };
+        row.PointerExited += (_, _) =>
+        {
+            row.Background = new SolidColorBrush(rowBg);
+            if (zoom > 1.001)
+            {
+                row.ZIndex = 0;
+                HoverZoomAnimator.AnimateScale(row, 1.0);
+            }
+        };
         row.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
@@ -478,8 +685,19 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         return row;
     }
 
+    /// <summary>
+    /// Display name of an item: custom name first (from <c>CustomNames</c>), then — for web
+    /// links — the site host, otherwise the file / folder name (with the extension hidden when
+    /// <c>HideExtensions</c> is on and the item is a file).
+    /// </summary>
     private string FormatDisplayName(string path)
     {
+        if (WebItemHelper.TryGetCustomName(model.CustomNames, path, out var custom))
+            return custom;
+
+        if (IsLink(path))
+            return WebItemHelper.GetDisplayHost(path) ?? path.Trim();
+
         var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var name = model.HideExtensions && !Directory.Exists(path)
             ? Path.GetFileNameWithoutExtension(trimmed)

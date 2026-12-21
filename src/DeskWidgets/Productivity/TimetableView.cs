@@ -433,14 +433,15 @@ public sealed class TimetableView : FixedWidgetBase<TimetableModel>
             y += 6;
             ctx.DrawLine(new Pen(new SolidColorBrush(sep), 1), new Point(pad, y), new Point(w - pad, y));
             y += 10;
+            var isTomorrow = IsNextCalendarDay(todayDow, tomorrowDow, tomorrowWeek);
             var tmrHeader = tomorrowWeek != currentWeek
-                ? $"明天 · {WeekdayNames[tomorrowDow]} · 第{tomorrowWeek}周"
-                : $"明天 · {WeekdayNames[tomorrowDow]}";
+                ? (isTomorrow ? $"明天 · {WeekdayNames[tomorrowDow]} · 第{tomorrowWeek}周" : $"{WeekdayNames[tomorrowDow]} · 第{tomorrowWeek}周")
+                : (isTomorrow ? $"明天 · {WeekdayNames[tomorrowDow]}" : WeekdayNames[tomorrowDow]);
             DrawText(ctx, tmrHeader, 11.5, FontWeight.SemiBold, sec, pad, y, w - 2 * pad);
             y += 18;
             if (tomorrowItems.Count == 0)
             {
-                DrawText(ctx, "明天无课", 12.5, FontWeight.Normal, sec, pad, y, w - 2 * pad);
+                DrawText(ctx, isTomorrow ? "明天无课" : "无课程安排", 12.5, FontWeight.Normal, sec, pad, y, w - 2 * pad);
             }
             else
             {
@@ -470,14 +471,13 @@ public sealed class TimetableView : FixedWidgetBase<TimetableModel>
             var list = offset == 0
                 ? todayItems
                 : GetCoursesForDayOffset(todayDow, offset, out _, out _);
-            var zeroBased = (todayDow - 1) + offset;
-            var dayNum = (zeroBased % 7) + 1;
-            var dayWeek = currentWeek + (zeroBased / 7);
+            GetDayInfo(todayDow, offset, out var dayNum, out var dayWeek);
             var weekSuffix = dayWeek != currentWeek ? $" · 第{dayWeek}周" : string.Empty;
+            var isTomorrow = offset == 1 && IsNextCalendarDay(todayDow, dayNum, dayWeek);
             var label = offset switch
             {
                 0 => $"今天 · {WeekdayNames[dayNum]}",
-                1 => $"明天 · {WeekdayNames[dayNum]}{weekSuffix}",
+                _ when isTomorrow => $"明天 · {WeekdayNames[dayNum]}{weekSuffix}",
                 _ => $"{WeekdayNames[dayNum]}{weekSuffix}",
             };
 
@@ -507,11 +507,47 @@ public sealed class TimetableView : FixedWidgetBase<TimetableModel>
         }
     }
 
-    private List<CourseItem> GetCoursesForDayOffset(int todayDow, int dayOffset, out int targetDow, out int targetWeek)
+    private static bool IsWeekendDay(int dow1To7) => dow1To7 is 6 or 7;
+
+    private bool IsNextCalendarDay(int todayDow, int targetDow, int targetWeek)
     {
-        var zeroBased = (todayDow - 1) + dayOffset;
+        var zeroBasedToday = todayDow - 1;
+        var zeroBasedTarget = (targetWeek - currentWeek) * 7 + (targetDow - 1);
+        return zeroBasedTarget - zeroBasedToday == 1;
+    }
+
+    /// <summary>
+    /// Resolves the logical day step (0 = today, 1+ = following shown days) to a weekday (1=Mon..7=Sun)
+    /// and school week. When <see cref="TimetableModel.ShowWeekend"/> is false, steps after today
+    /// skip Saturday and Sunday, so step 1 after a Friday is Monday of the next week.
+    /// </summary>
+    private void GetDayInfo(int todayDow, int dayOffset, out int targetDow, out int targetWeek)
+    {
+        var zeroBased = todayDow - 1;
+        if (model.ShowWeekend || dayOffset <= 0)
+        {
+            zeroBased += Math.Max(0, dayOffset);
+            targetDow = (zeroBased % 7) + 1;
+            targetWeek = currentWeek + (zeroBased / 7);
+            return;
+        }
+
+        var added = 0;
+        while (added < dayOffset)
+        {
+            zeroBased++;
+            var dow = (zeroBased % 7) + 1;
+            if (IsWeekendDay(dow)) continue;
+            added++;
+        }
         targetDow = (zeroBased % 7) + 1;
         targetWeek = currentWeek + (zeroBased / 7);
+    }
+
+    private List<CourseItem> GetCoursesForDayOffset(int todayDow, int dayOffset, out int targetDow, out int targetWeek)
+    {
+        GetDayInfo(todayDow, dayOffset, out targetDow, out targetWeek);
+        if (!model.ShowWeekend && IsWeekendDay(targetDow)) return [];
         if (targetWeek > totalWeeks) return [];
         var dow = targetDow;
         var wk = targetWeek;

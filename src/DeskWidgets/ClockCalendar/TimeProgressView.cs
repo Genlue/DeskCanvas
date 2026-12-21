@@ -198,6 +198,30 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
         Color current;
         Color? customRemaining = null;
 
+        if (model.FollowAccentColor)
+        {
+            var theme = ReadAppTheme();
+            if (theme is { IsColorful: true })
+            {
+                // Colorful theme: Apple Fitness vibrant green / red pair (matches v4.14.0).
+                passed = WidgetHelper.FullColorAccentGreen(isDark);
+                current = isDark ? Color.Parse("#FF375F") : Color.Parse("#FF2D55");
+            }
+            else
+            {
+                // Solid / monochrome themes: follow the user's accent color, fall back to violet.
+                passed = TryParseColor(theme?.AccentColor, Color.Parse("#7B61FF"));
+                current = TryParseColor(model.CurrentColorHex, Color.Parse("#FF2A85"));
+            }
+
+            if (model.ColorTheme == TimeProgressColorTheme.Custom || model.UseCustomRemainingColor)
+                customRemaining = ApplyRemainingOpacity(TryParseColor(
+                    model.RemainingColorHex,
+                    isDark ? Color.Parse("#48484A") : Color.Parse("#D1D1D6")));
+
+            return (passed, current, customRemaining);
+        }
+
         switch (model.ColorTheme)
         {
             case TimeProgressColorTheme.Ocean:
@@ -223,8 +247,9 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
             case TimeProgressColorTheme.Custom:
                 passed = TryParseColor(model.PassedColorHex, WidgetHelper.FullColorAccentGreen(isDark));
                 current = TryParseColor(model.CurrentColorHex, isDark ? Color.Parse("#FF375F") : Color.Parse("#FF2D55"));
-                if (model.UseCustomRemainingColor && !string.IsNullOrWhiteSpace(model.RemainingColorHex))
-                    customRemaining = TryParseColor(model.RemainingColorHex, isDark ? Color.Parse("#48484A") : Color.Parse("#D1D1D6"));
+                customRemaining = ApplyRemainingOpacity(TryParseColor(
+                    model.RemainingColorHex,
+                    isDark ? Color.Parse("#48484A") : Color.Parse("#D1D1D6")));
                 break;
             default:
                 passed = WidgetHelper.FullColorAccentGreen(isDark);
@@ -233,6 +258,28 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
         }
 
         return (passed, current, customRemaining);
+    }
+
+    private static DeskCanvas.Core.Models.Settings.Theme? ReadAppTheme()
+    {
+        try
+        {
+            var provider = DeskCanvas.App.Services?.GetService(typeof(IAppSettingsProvider)) as IAppSettingsProvider;
+            var settings = provider?.Get();
+            return settings?.Theme;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Applies <see cref="TimeProgressModel.RemainingOpacityPercent"/> (0–100%) multiplicatively to the color's alpha.</summary>
+    private Color ApplyRemainingOpacity(Color color)
+    {
+        var percent = Math.Clamp(model.RemainingOpacityPercent, 0, 100);
+        var alpha = (byte)Math.Clamp((int)Math.Round(color.A * (percent / 100.0)), 0, 255);
+        return Color.FromArgb(alpha, color.R, color.G, color.B);
     }
 
     private static Color TryParseColor(string? hex, Color fallback)
@@ -280,7 +327,7 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
                 PassedDot: WidgetHelper.WithAlpha(passed, 0.92),
                 CurrentDot: current,
                 RemainingDot: customRemaining.HasValue
-                    ? WidgetHelper.WithAlpha(customRemaining.Value, 0.55)
+                    ? customRemaining.Value
                     : WidgetHelper.WithAlpha(ink, 0.20),
                 AccentBadgeBg: WidgetHelper.WithAlpha(passed, 0.22),
                 AccentBadgeFg: passed);
@@ -571,6 +618,12 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
                 var haloR = Math.Min(cellSize * 0.52, drawRadius * 1.48);
                 if (shape == DotShape.Circle)
                     context.DrawEllipse(haloBrush, null, new Point(cx, cy), haloR, haloR);
+                else if (shape == DotShape.Squircle)
+                {
+                    var haloRect = new Rect(cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+                    var haloGeo = WidgetHelper.CreateContinuousSquircle(haloRect, haloR * 0.66, 0.6);
+                    context.DrawGeometry(haloBrush, null, haloGeo);
+                }
                 else
                 {
                     var corner = shape == DotShape.Square ? 1.0 : haloR * 0.45;
@@ -581,6 +634,13 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
             if (shape == DotShape.Circle)
             {
                 context.DrawEllipse(fill, isHovered ? hoverPen : null, new Point(cx, cy), drawRadius, drawRadius);
+            }
+            else if (shape == DotShape.Squircle)
+            {
+                // Apple-style continuous-curvature superellipse dot.
+                var rect = new Rect(cx - drawRadius, cy - drawRadius, drawRadius * 2, drawRadius * 2);
+                var geo = WidgetHelper.CreateContinuousSquircle(rect, drawRadius * 0.66, 0.6);
+                context.DrawGeometry(fill, isHovered ? hoverPen : null, geo);
             }
             else
             {
@@ -756,6 +816,7 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
             DayGranularity.Minutes15 => (96, 15, 12),
             DayGranularity.Minutes30 => (48, 30, 8),
             DayGranularity.Hour1 => (24, 60, 6),
+            DayGranularity.Minutes5 => (288, 5, 24),
             _ => (144, 10, 12),
         };
 
@@ -789,7 +850,7 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
 
     private static ProgressSnapshot ComputeLife(TimeProgressModel m, DateTime now)
     {
-        var expectancy = Math.Clamp(m.LifeExpectancyYears, 30, 120);
+        var expectancy = Math.Clamp(m.LifeExpectancyYears, 10, 150);
         var total = expectancy * 12;
         var zh = IsZh;
         var title = !string.IsNullOrWhiteSpace(m.CustomTitle) ? m.CustomTitle! : (zh ? "人生进度" : "Life Progress");

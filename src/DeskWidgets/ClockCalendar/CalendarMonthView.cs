@@ -17,6 +17,7 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
 
     private static readonly ChineseLunisolarCalendar LunarCal = new();
     private static readonly string[] WeekdayHeaders = ["日", "一", "二", "三", "四", "五", "六"];
+    private static readonly string[] MondayFirstWeekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"];
     private static readonly string[] LunarMonthNames =
         ["", "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
     private static readonly string[] LunarDayNames =
@@ -87,6 +88,22 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
         var weekendBrush = new SolidColorBrush(weekendColor);
         var todayTextBrush = new SolidColorBrush(todayTextColor);
 
+        var mondayFirst = string.Equals(model.FirstDayOfWeek, "Monday", StringComparison.OrdinalIgnoreCase);
+        var headers = mondayFirst ? MondayFirstWeekdayHeaders : WeekdayHeaders;
+
+        // "Hollow" today number: the day digit is painted in the card's own background colour
+        // (punched out of the accent disc) instead of a contrasting foreground colour.
+        var hollowHoleColor = mode == VisualMode.FullColor
+            ? WidgetHelper.FullColorCardBackground(isDark)
+            : (monoFg.R + monoFg.G + monoFg.B > 380
+                ? Color.FromArgb(0xE6, 0x1C, 0x1C, 0x1E)
+                : Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+        // Hairline along the edge of the hole in the colour that contrasts the hole itself, so the
+        // punched-out numeral still reads as a hole even when the card surface matches the digit.
+        var hollowRimColor = ColorLuminance(hollowHoleColor) > 0.55
+            ? Color.FromArgb(0x52, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x61, 0xFF, 0xFF, 0xFF);
+
         var today = DateTime.Today;
         var scale = Math.Min(w, h) / 180.0;
         var padX = 14.0 * scale;
@@ -132,9 +149,9 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
 
         for (var col = 0; col < 7; col++)
         {
-            var isWeekend = col == 0 || col == 6;
+            var isWeekend = mondayFirst ? col >= 5 : (col == 0 || col == 6);
             var wFt = new FormattedText(
-                WeekdayHeaders[col],
+                headers[col],
                 CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
                 new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
@@ -146,7 +163,8 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
 
         // 3. Calendar month days grid
         var firstOfMonth = new DateTime(today.Year, today.Month, 1);
-        var startCol = (int)firstOfMonth.DayOfWeek; // Sunday = 0
+        var firstDow = (int)firstOfMonth.DayOfWeek; // Sunday = 0
+        var startCol = mondayFirst ? (firstDow + 6) % 7 : firstDow;
         var daysInMonth = DateTime.DaysInMonth(today.Year, today.Month);
         var totalCells = startCol + daysInMonth;
         var numRows = (int)Math.Ceiling(totalCells / 7.0);
@@ -168,8 +186,19 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
             var cx = gridLeft + col * colW + colW * 0.5;
             var cy = gridTop + row * rowH + rowH * 0.5;
 
+            var date = new DateTime(today.Year, today.Month, day);
             var isToday = day == today.Day;
-            var isWeekend = col == 0 || col == 6;
+            var dow = (int)date.DayOfWeek;
+            var isWeekend = dow == 0 || dow == 6;
+
+            if (isToday && model.HollowTodayNumber)
+            {
+                DrawHollowTodayMark(
+                    context, new Point(cx, cy), todayRadius,
+                    day.ToString(CultureInfo.InvariantCulture), todayTypeface, dayFontSize,
+                    accentColor, hollowHoleColor, hollowRimColor);
+                continue;
+            }
 
             if (isToday)
             {
@@ -186,13 +215,49 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
             context.DrawText(dFt, new Point(cx - dFt.Width * 0.5, cy - dFt.Height * 0.5));
 
             // Exact macOS zh-Hans calendar detail: red underline on lunar 初一 (1st day of lunar month)
-            if (model.ShowLunar && !isToday && IsLunarFirstDay(new DateTime(today.Year, today.Month, day)))
+            if (model.ShowLunar && !isToday && IsLunarFirstDay(date))
             {
                 var lineW = Math.Clamp(13.0 * scale, 10, 20);
                 var lineY = cy + dFt.Height * 0.5 + 1.5 * scale;
                 var pen = new Pen(accentBrush, Math.Max(1.6, 1.8 * scale), lineCap: PenLineCap.Round);
                 context.DrawLine(pen, new Point(cx - lineW * 0.5, lineY), new Point(cx + lineW * 0.5, lineY));
             }
+        }
+    }
+
+    private static double ColorLuminance(Color c) =>
+        (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+
+    /// <summary>
+    /// Draws the "today" marker as a filled accent disc with the day number punched out of it:
+    /// the digit is painted in the card's background colour (so it reads as a hole) and edged
+    /// with a hairline rim in the colour that contrasts the hole.
+    /// </summary>
+    private static void DrawHollowTodayMark(
+        DrawingContext ctx, Point center, double radius, string text,
+        Typeface typeface, double fontSize, Color discColor, Color holeColor, Color rimColor)
+    {
+        ctx.DrawEllipse(new SolidColorBrush(discColor), null, center, radius, radius);
+
+        var ft = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            fontSize,
+            new SolidColorBrush(holeColor));
+        var origin = new Point(center.X - ft.Width * 0.5, center.Y - ft.Height * 0.5);
+        var glyph = ft.BuildGeometry(origin);
+        if (glyph == null) return;
+
+        // Center the glyph's visual bounds on the disc so the punched-out number sits dead-center.
+        var bounds = glyph.Bounds;
+        var dx = center.X - (bounds.Left + bounds.Right) * 0.5;
+        var dy = center.Y - (bounds.Top + bounds.Bottom) * 0.5;
+        using (ctx.PushTransform(Matrix.CreateTranslation(dx, dy)))
+        {
+            ctx.DrawGeometry(new SolidColorBrush(holeColor), null, glyph);
+            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(rimColor), Math.Max(0.9, radius * 0.10)), glyph);
         }
     }
 

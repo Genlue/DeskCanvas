@@ -18,6 +18,7 @@
             <IncludeAssets>compile; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="System.Management" />
+        <PackageReference Include="Markdig" />
     </ItemGroup>
 
     <ItemGroup>

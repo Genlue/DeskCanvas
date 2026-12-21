@@ -45,7 +45,7 @@ using DeskWidgets.Views;
 [assembly: WidgetInfo(typeof(MusicView), typeof(MusicModel), null, "Widget_Music_Title", "Widget_Music_Subtitle", defaultColumns: 4, defaultRows: 2, presetSpans: "2x2,4x2,4x4", category: "WidgetCategory_Lifestyle", LegacySubTypes = "MacOSMusicView")]
 [assembly: WidgetInfo(typeof(PhotoView), typeof(PhotoModel), null, "Widget_Photo_Title", "Widget_Photo_Subtitle", defaultColumns: 2, defaultRows: 2, presetSpans: "2x2,4x2,4x4", category: "WidgetCategory_Lifestyle", LegacySubTypes = "MacOSPhotoView")]
 [assembly: WidgetInfo(typeof(MapView), typeof(MapModel), null, "Widget_Map_Title", "Widget_Map_Subtitle", defaultColumns: 2, defaultRows: 2, presetSpans: "2x2,4x2,4x4", category: "WidgetCategory_Lifestyle", LegacySubTypes = "MacOSMapView")]
-[assembly: WidgetInfo(typeof(HitokotoView), typeof(HitokotoModel), null, "Widget_Hitokoto_Title", "Widget_Hitokoto_Subtitle", defaultColumns: 4, defaultRows: 2, presetSpans: "2x2,4x2,4x4", category: "WidgetCategory_Lifestyle", LegacySubTypes = "MacOSHitokotoView")]
+[assembly: WidgetInfo(typeof(HitokotoView), typeof(HitokotoModel), null, "Widget_Hitokoto_Title", "Widget_Hitokoto_Subtitle", defaultColumns: 4, defaultRows: 2, presetSpans: "2x1,2x2,4x2,4x4", category: "WidgetCategory_Lifestyle", LegacySubTypes = "MacOSHitokotoView")]
 
 // 实用工具 (Utilities)
 [assembly: WidgetInfo(typeof(ClipboardView), typeof(ClipboardModel), null, "Widget_Clipboard_Title", "Widget_Clipboard_Subtitle", defaultColumns: 4, defaultRows: 2, presetSpans: "2x2,4x2,4x4", category: "WidgetCategory_Utilities", LegacySubTypes = "MacOSClipboardView")]

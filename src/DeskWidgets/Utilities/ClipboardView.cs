@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -29,7 +31,7 @@ namespace DeskWidgets.Views;
 /// - Clicking an entry copies it immediately with a subtle green confirmation toast.
 /// - Clicking the header, "打开" pill, or empty area launches the GlassDesign native Clipboard app.
 /// </summary>
-public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
+public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>, IWidgetActionHandler
 {
     public override string? LinkedNativeAppId => "clipboard";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
@@ -72,6 +74,10 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
     {
         monitor = ClipboardMonitorService.Instance;
         ClipToBounds = true;
+
+        // Push the initial settings to the shared monitor right away so the history cap and
+        // capture toggles are in effect before the first tick/render.
+        SyncMonitorSettings();
 
         toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
         toastTimer.Tick += (_, _) =>
@@ -203,6 +209,14 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
         InvalidateVisual();
     }
 
+    protected override void OnAttached()
+    {
+        // Re-apply on attach: the model may have been populated from the stored layout after
+        // construction, and another view may have changed the shared monitor in the meantime.
+        SyncMonitorSettings();
+        InvalidateVisual();
+    }
+
     private void OnUnloaded(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         monitor.DetachView(this);
@@ -214,6 +228,48 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
     protected override void OnModelUpdated(ClipboardModel previous, ClipboardModel current, WidgetLayout layout)
     {
         scrollOffset = 0;
+        SyncMonitorSettings();
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Projects this widget's settings onto the shared clipboard monitor (which still consumes its
+    /// own <see cref="Tools.Models.ClipboardModel"/>), so MaxHistoryCount trimming and the
+    /// CaptureText/CaptureImages/CaptureFiles toggles take effect immediately.
+    /// </summary>
+    private void SyncMonitorSettings()
+    {
+        // Preview/gallery instances are built with a throwaway default model; never let them
+        // overwrite the shared monitor settings (e.g. trim a >20-item history down to 20).
+        if (IsPreviewMode) return;
+        var m = model;
+        monitor.UpdateSettings(new Tools.Models.ClipboardModel(
+            MaxHistoryCount: Math.Clamp(m.MaxHistoryCount, 5, 100),
+            CaptureText: m.CaptureText,
+            CaptureImages: m.CaptureImages,
+            CaptureFiles: m.CaptureFiles,
+            AutoCopyOnClick: m.ClickItemToCopy));
+    }
+
+    /// <summary>
+    /// Settings-panel actions: "clearHistory" wipes the whole history plus cached images,
+    /// "clearCache" only removes cached image files (non-image history is preserved).
+    /// </summary>
+    public async Task<string?> ExecuteWidgetActionAsync(string action, JsonObject? args)
+    {
+        switch (action)
+        {
+            case "clearHistory":
+                await Dispatcher.UIThread.InvokeAsync(() => monitor.ClearAll());
+                return "ok";
+
+            case "clearCache":
+                await Dispatcher.UIThread.InvokeAsync(() => monitor.ClearImageCache());
+                return "ok";
+
+            default:
+                return null;
+        }
     }
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)

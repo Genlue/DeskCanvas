@@ -364,11 +364,17 @@ internal sealed class WallpaperBackdropSource : IDisposable
         var clipped = interestScreen.Intersect(hostBounds);
         if (clipped.IsEmpty) return false;
         var local = clipped.Offset(-hostBounds.Left, -hostBounds.Top);
-        if (capture.SetRegion(local))
+        // The texture origin is the crop's desktop-local position. Recompute it whenever the host
+        // moved/resized as well as when the local box changed: after the host shifts to another
+        // monitor with identical local geometry SetRegion returns false, and keeping the old
+        // origin sampled the previous neighbourhood (the multi-monitor misalignment).
+        var nextOriginX = hostBounds.Left + local.Left;
+        var nextOriginY = hostBounds.Top + local.Top;
+        if (capture.SetRegion(local) || originX != nextOriginX || originY != nextOriginY)
         {
             regionChanged = true;
-            originX = hostBounds.Left + local.Left;
-            originY = hostBounds.Top + local.Top;
+            originX = nextOriginX;
+            originY = nextOriginY;
         }
 
         if (sessionRestart && capture.HasSession)
@@ -752,6 +758,22 @@ internal static class StaticWallpaperBuilder
     /// </summary>
     private static string? ResolvePath(CaptureRect monitorRect)
     {
+        // IDesktopWallpaper reports monitor rectangles in absolute virtual-screen coordinates, and
+        // the COM call inherits the calling thread's DPI context. Pin the context and compare in
+        // desktop-local space so a left/above monitor still matches its own wallpaper entry.
+        var previousDpi = NativeMethods.SetThreadDpiAwarenessContext(NativeMethods.DpiAwarenessPerMonitorV2);
+        try
+        {
+            return ResolvePathPinned(monitorRect);
+        }
+        finally
+        {
+            NativeMethods.SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
+
+    private static string? ResolvePathPinned(CaptureRect monitorRect)
+    {
         try
         {
             var type = Type.GetTypeFromCLSID(new Guid(DesktopWallpaperClsid));
@@ -769,7 +791,7 @@ internal static class StaticWallpaperBuilder
                         if (string.IsNullOrEmpty(id)) continue;
 
                         wallpaper.GetMonitorRectangle(id, out var rect);
-                        var bounds = new CaptureRect(rect.Left, rect.Top, rect.Right, rect.Bottom);
+                        var bounds = CaptureSpace.FromAbsolute(rect.Left, rect.Top, rect.Right, rect.Bottom);
                         if (bounds != monitorRect) continue;
 
                         wallpaper.GetWallpaper(id, out var pathPtr);

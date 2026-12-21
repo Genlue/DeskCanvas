@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -86,6 +87,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         mediaService = new MediaManagerService();
         mediaService.TrackChanged += OnTrackChanged;
         mediaService.TimelineChanged += OnTimelineChanged;
+        ApplyPlayerRules();
 
         tickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         tickTimer.Tick += OnTick;
@@ -99,7 +101,21 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
     protected override void OnModelUpdated(MusicModel previous, MusicModel current, WidgetLayout layout)
     {
+        ApplyPlayerRules();
         ReloadDefaultCoverIfNeeded();
+    }
+
+    /// <summary>
+    /// Pushes the configured player matching rules into the shared media engine. With
+    /// <see cref="MusicModel.AutoDetect"/> off the rules are dropped so the engine falls back
+    /// to the most active session without filtering by source app.
+    /// </summary>
+    private void ApplyPlayerRules()
+    {
+        var rules = Model.AutoDetect && Model.PlayerRules is { Count: > 0 } configured
+            ? configured
+            : Enumerable.Empty<PlayerRule>();
+        mediaService.UpdateRules(rules);
     }
 
     private void ReloadDefaultCoverIfNeeded()
@@ -424,6 +440,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         // 1. Paint backdrop according to visual mode, Dark Mode & ThemeStyle
         bool isFullBleedSmall = size == DiscreteSize.Small2x2 && model.FullBleedSmallArt && effectiveArt != null;
         PaintBackdrop(context, rect, mode, isDark, hasTrack, isFullBleedSmall, effectiveArt);
+        PaintAmbientGlow(context, rect, size, mode, isDark, hasTrack, isFullBleedSmall);
 
         // Foreground palette
         Color inkPrimary;
@@ -555,6 +572,114 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
             ]
         };
         context.FillRectangle(sheen, rect);
+    }
+
+    /// <summary>
+    /// Soft album-art colored ambient halo painted above the backdrop and below all content,
+    /// so titles, controls and the progress bar keep their contrast. Enabled only while a
+    /// track is active (<see cref="MusicModel.AmbientGlow"/>); hidden otherwise.
+    /// </summary>
+    private void PaintAmbientGlow(
+        DrawingContext context, Rect rect, DiscreteSize size, VisualMode mode, bool isDark,
+        bool hasTrack, bool isFullBleedSmall)
+    {
+        if (!model.AmbientGlow || !hasTrack) return;
+
+        var primary = LiftColor(artDominant, 0.18);
+        var secondary = LiftColor(artSecondary, 0.12);
+
+        bool dynamicBackdrop = mode == VisualMode.FullColor
+            && !isDark
+            && !isFullBleedSmall
+            && !string.Equals(model.ThemeStyle, "Minimal", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(model.ThemeStyle, "AppleRed", StringComparison.OrdinalIgnoreCase);
+
+        // Glass surfaces and solid plates need slightly more alpha to read at all; the
+        // full-bleed cover already carries the artwork so its halo stays a faint wash.
+        double strength;
+        if (isFullBleedSmall)
+            strength = 0.18;
+        else if (mode == VisualMode.FullColor)
+            strength = dynamicBackdrop ? 0.30 : isDark ? 0.42 : 0.30;
+        else if (mode == VisualMode.Tinted)
+            strength = 0.26;
+        else
+            strength = 0.32;
+
+        Point primaryCenter;
+        Point secondaryCenter;
+        double radiusX;
+        double radiusY;
+
+        switch (size)
+        {
+            case DiscreteSize.Small2x2:
+                if (isFullBleedSmall)
+                {
+                    primaryCenter = new Point(0.28, 0.28);
+                    secondaryCenter = new Point(0.80, 0.66);
+                }
+                else
+                {
+                    double pad = Math.Clamp(rect.Width * 0.085, 12, 16);
+                    double artSize = Math.Clamp(Math.Min(rect.Width, rect.Height) * 0.42, 54, 78);
+                    primaryCenter = new Point(
+                        Math.Clamp((pad + artSize * 0.5) / rect.Width, 0.1, 0.9),
+                        Math.Clamp((pad + artSize * 0.5) / rect.Height, 0.1, 0.9));
+                    secondaryCenter = new Point(0.84, 0.84);
+                }
+                radiusX = 0.78;
+                radiusY = 0.78;
+                break;
+
+            case DiscreteSize.Medium4x2:
+                // Album cover sits in the left square of the 4×2 card.
+                primaryCenter = new Point(0.27, 0.50);
+                secondaryCenter = new Point(0.86, 0.80);
+                radiusX = 0.68;
+                radiusY = 0.94;
+                break;
+
+            default:
+                // Large 4×4: large centered cover in the upper-middle of the card.
+                primaryCenter = new Point(0.50, 0.36);
+                secondaryCenter = new Point(0.84, 0.88);
+                radiusX = 0.72;
+                radiusY = 0.62;
+                break;
+        }
+
+        DrawGlowBlob(context, rect, primaryCenter, radiusX, radiusY, primary, strength);
+        DrawGlowBlob(context, rect, secondaryCenter, radiusX * 0.9, radiusY * 0.9, secondary, strength * 0.8);
+    }
+
+    private static void DrawGlowBlob(
+        DrawingContext context, Rect rect, Point center, double radiusX, double radiusY, Color color, double strength)
+    {
+        if (strength <= 0.001) return;
+
+        var origin = new RelativePoint(center.X, center.Y, RelativeUnit.Relative);
+        var brush = new RadialGradientBrush
+        {
+            Center = origin,
+            GradientOrigin = origin,
+            RadiusX = new RelativeScalar(radiusX, RelativeUnit.Relative),
+            RadiusY = new RelativeScalar(radiusY, RelativeUnit.Relative),
+            GradientStops =
+            [
+                new GradientStop(WidgetHelper.WithAlpha(color, strength), 0.0),
+                new GradientStop(WidgetHelper.WithAlpha(color, strength * 0.55), 0.45),
+                new GradientStop(WidgetHelper.WithAlpha(color, 0.0), 1.0),
+            ],
+        };
+        context.FillRectangle(brush, rect);
+    }
+
+    private static Color LiftColor(Color color, double amount)
+    {
+        byte Lift(byte channel) =>
+            (byte)Math.Clamp((int)Math.Round(channel + (255 - channel) * amount), 0, 255);
+        return Color.FromRgb(Lift(color.R), Lift(color.G), Lift(color.B));
     }
 
     private void RenderSmall2x2(

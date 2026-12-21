@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using DeskCanvas.Contracts;
 using DeskCanvas.Core;
+using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 
@@ -13,7 +14,7 @@ namespace DeskWidgets.Views;
 
 /// <summary>
 /// World Clock ("世界时钟", 2×2 &amp; 4×2): dark charcoal card (#2C2C2E) displaying
-/// 4 cities with automatic day (white dial) / night (dark dial) styling.
+/// up to 4 cities with automatic day (white dial) / night (dark dial) styling.
 /// </summary>
 public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
 {
@@ -28,6 +29,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
     private FileSystemWatcher? stateWatcher;
     private string? watchedPath;
     private IReadOnlyList<WorldClockCity>? syncedCities;
+    private IReadOnlyList<WorldClockCity> effectiveCities = WorldClockModel.FallbackCities;
     private bool lastKnownExists;
     private DateTime lastKnownWriteUtc = DateTime.MinValue;
     private long lastKnownLength = -1;
@@ -41,7 +43,34 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         reloadDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         reloadDebounceTimer.Tick += OnReloadDebounceTick;
         ReloadClockState(force: true);
+        RecomputeEffectiveCities();
         RegisterTimer(TimeSpan.FromMilliseconds(200), OnClockTick);
+    }
+
+    protected override void OnModelUpdated(WorldClockModel previous, WorldClockModel current, WidgetLayout layout)
+    {
+        RecomputeEffectiveCities();
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Effective city list priority: explicit model cities → native Clock app's world clock
+    /// (clock_state.json worldCities, first 4) → built-in fallback list.
+    /// </summary>
+    private void RecomputeEffectiveCities()
+    {
+        var explicitCities = model.Cities;
+        if (explicitCities is { Count: > 0 })
+        {
+            effectiveCities = explicitCities.Count > 4 ? explicitCities.Take(4).ToList() : explicitCities;
+            return;
+        }
+        if (syncedCities is { Count: > 0 })
+        {
+            effectiveCities = syncedCities.Count > 4 ? syncedCities.Take(4).ToList() : syncedCities;
+            return;
+        }
+        effectiveCities = WorldClockModel.FallbackCities;
     }
 
     protected override void OnAttached()
@@ -224,6 +253,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             lastKnownExists = false;
             lastKnownWriteUtc = DateTime.MinValue;
             lastKnownLength = -1;
+            RecomputeEffectiveCities();
             return changed;
         }
 
@@ -252,6 +282,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             lastKnownExists = true;
             lastKnownWriteUtc = writeUtc;
             lastKnownLength = length;
+            RecomputeEffectiveCities();
             return true;
         }
         catch (IOException)
@@ -265,6 +296,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             lastKnownExists = true;
             lastKnownWriteUtc = writeUtc;
             lastKnownLength = length;
+            RecomputeEffectiveCities();
             return true;
         }
     }
@@ -329,9 +361,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             ? WidgetHelper.ResolveTintColor(this, Colors.White)
             : WidgetHelper.ResolveMonoColor(this, Colors.White);
 
-        var cities = syncedCities is { Count: > 0 }
-            ? syncedCities
-            : (model.Cities is { Count: > 0 } ? model.Cities : new WorldClockModel().Cities);
+        var cities = effectiveCities;
         var localNow = DateTime.Now;
 
         if (size == DiscreteSize.Medium4x2)
@@ -344,17 +374,43 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         DrawingContext ctx, double w, double h, IReadOnlyList<WorldClockCity> cities,
         DateTime localNow, VisualMode mode, Color monoFg)
     {
-        var pad = Math.Clamp(Math.Min(w, h) * 0.068, 10, 16);
-        var cellW = (w - pad * 2) / 2.0;
-        var cellH = (h - pad * 2) / 2.0;
-        var dialR = Math.Min(cellW, cellH) * 0.445;
+        var count = Math.Min(4, cities.Count);
+        if (count <= 0) return;
 
-        for (var i = 0; i < Math.Min(4, cities.Count); i++)
+        var pad = Math.Clamp(Math.Min(w, h) * 0.068, 10, 16);
+        var fullW = Math.Max(1, w - pad * 2);
+        var fullH = Math.Max(1, h - pad * 2);
+        var cols = count == 1 ? 1 : 2;
+        var rows = count <= 2 ? 1 : 2;
+        var cellW = fullW / cols;
+        var cellH = fullH / rows;
+        var dialR = Math.Min(cellW, cellH) * (count == 1 ? 0.38 : 0.445);
+
+        for (var i = 0; i < count; i++)
         {
-            var col = i % 2;
-            var row = i / 2;
-            var cx = pad + col * cellW + cellW * 0.5;
-            var cy = pad + row * cellH + cellH * 0.5;
+            double cx, cy;
+            if (count == 1)
+            {
+                cx = w * 0.5;
+                cy = h * 0.5;
+            }
+            else if (count == 2)
+            {
+                cx = pad + i * cellW + cellW * 0.5;
+                cy = h * 0.5;
+            }
+            else if (count == 3 && i == 2)
+            {
+                cx = w * 0.5;
+                cy = pad + cellH + cellH * 0.5;
+            }
+            else
+            {
+                var col = i % 2;
+                var row = i / 2;
+                cx = pad + col * cellW + cellW * 0.5;
+                cy = pad + row * cellH + cellH * 0.5;
+            }
             var city = cities[i];
             var cityTime = ConvertToCityTime(localNow, city.TimeZoneId);
             if (cityTime.HasValue)
@@ -368,9 +424,12 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         DrawingContext ctx, double w, double h, IReadOnlyList<WorldClockCity> cities,
         DateTime localNow, VisualMode mode, Color monoFg)
     {
+        var count = Math.Min(4, cities.Count);
+        if (count <= 0) return;
+
         var padX = Math.Clamp(w * 0.036, 12, 18);
         var padTop = Math.Clamp(h * 0.085, 12, 18);
-        var colW = (w - padX * 2) / 4.0;
+        var colW = (w - padX * 2) / count;
         var dialR = Math.Min(colW * 0.43, h * 0.255);
         var dialCy = padTop + dialR;
 
@@ -385,7 +444,7 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         var titleSize = Math.Clamp(h * 0.088, 11.5, 15.0);
         var subSize = Math.Clamp(h * 0.078, 10.5, 13.5);
 
-        for (var i = 0; i < Math.Min(4, cities.Count); i++)
+        for (var i = 0; i < count; i++)
         {
             var city = cities[i];
             var cx = padX + colW * i + colW * 0.5;

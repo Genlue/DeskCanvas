@@ -46,13 +46,12 @@ internal static class NotesLoader
                 string preview = string.Empty;
                 try
                 {
-                    var lines = File.ReadLines(fi.FullName)
-                        .Select(l => l.Trim().TrimStart('#').Trim())
-                        .Where(l => !string.IsNullOrWhiteSpace(l))
-                        .Take(2)
-                        .ToList();
-                    if (lines.Count > 0) title = lines[0];
-                    if (lines.Count > 1) preview = lines[1];
+                    // Notes are rendered as markdown everywhere: derive the list title /
+                    // preview from the parsed document so syntax (#, **, `, links…) is gone.
+                    var raw = File.ReadAllText(fi.FullName);
+                    var (mdTitle, mdPreview) = MarkdownRenderer.ExtractTitleAndPreview(raw);
+                    if (!string.IsNullOrWhiteSpace(mdTitle)) title = mdTitle;
+                    preview = mdPreview;
                 }
                 catch
                 {

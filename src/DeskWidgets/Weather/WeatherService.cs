@@ -175,10 +175,13 @@ internal sealed class WeatherService
             var now = utcOffsetSeconds.HasValue
                 ? DateTime.UtcNow.AddSeconds(utcOffsetSeconds.Value)
                 : DateTime.Now;
-            var hourlyList = new List<HourlyPoint>(6);
+            // Fetch the next 24 hours (crossing midnight when near the end of the day) so the
+            // medium 4×2 forecast card can scroll a full day's hourly strip horizontally.
+            const int hourlyTargetCount = 24;
+            var hourlyList = new List<HourlyPoint>(hourlyTargetCount);
             var insertedSunset = false;
 
-            for (var i = 0; i < hTimes.GetArrayLength() && hourlyList.Count < 6; i++)
+            for (var i = 0; i < hTimes.GetArrayLength() && hourlyList.Count < hourlyTargetCount; i++)
             {
                 if (!DateTime.TryParse(hTimes[i].GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
                     continue;
@@ -186,7 +189,7 @@ internal sealed class WeatherService
                     continue;
 
                 if (!insertedSunset && todaySunset.HasValue && todaySunset.Value > now &&
-                    dt > todaySunset.Value && hourlyList.Count > 0 && hourlyList.Count < 6)
+                    dt > todaySunset.Value && hourlyList.Count > 0 && hourlyList.Count < hourlyTargetCount)
                 {
                     var sunsetTemp = (int)Math.Round(hTemps[i].GetDouble());
                     hourlyList.Add(new HourlyPoint(
@@ -195,7 +198,7 @@ internal sealed class WeatherService
                         WeatherGlyphKind.Sunset,
                         IsSunEvent: true));
                     insertedSunset = true;
-                    if (hourlyList.Count >= 6) break;
+                    if (hourlyList.Count >= hourlyTargetCount) break;
                 }
 
                 var lbl = $"{dt.Hour:D2}时";

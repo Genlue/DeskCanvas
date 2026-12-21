@@ -46,6 +46,15 @@ internal static partial class WidgetSettingsSchemaRegistry
                 JsonValue.Create(c.GetBool("UseFahrenheit", false)),
                 hint: "关闭时显示摄氏度 (°C)"));
         }
+        else
+        {
+            sec.Fields.Add(Field(
+                "UseFahrenheit",
+                "使用华氏度 (°F)",
+                "switch",
+                JsonValue.Create(c.GetBool("UseFahrenheit", false)),
+                hint: "关闭时使用摄氏度 (°C)"));
+        }
     }
 
     // ==================== Clock & Calendar ====================
@@ -64,10 +73,19 @@ internal static partial class WidgetSettingsSchemaRegistry
         sec.Fields.Add(Field("TimeZoneId", "时区", "select",
             JsonValue.Create(currentTz),
             options: BuildSystemTimeZoneOptions(currentTz)));
+        sec.Fields.Add(Field("ShowSecondHand", "显示秒针", "switch",
+            JsonValue.Create(c.GetBool("ShowSecondHand", true))));
         if (!isClockII)
         {
-            sec.Fields.Add(Field("ShowSecondHand", "显示秒针", "switch",
-                JsonValue.Create(c.GetBool("ShowSecondHand", true))));
+            // 时钟 I 只暴露秒针 / 时区；时钟 III 也按旧版仅保留秒针 / 时区。
+        }
+        else
+        {
+            sec.Fields.Add(Field("ShowDate", "显示日期", "switch",
+                JsonValue.Create(c.GetBool("ShowDate", false))));
+            sec.Fields.Add(Field("Use24Hours", "使用 24 小时制", "switch",
+                JsonValue.Create(c.GetBool("Use24Hours", true)),
+                hint: "关闭后使用 12 小时制（h:mm + AM/PM）"));
         }
     }
 
@@ -94,10 +112,147 @@ internal static partial class WidgetSettingsSchemaRegistry
     {
         c.Category = "时钟与日历";
         c.Title = "世界时钟";
-        var sec = c.Section("说明");
-        sec.Fields.Add(Field("_info", "城市管理", "info",
-            JsonValue.Create("点击桌面世界时钟组件可打开时钟应用管理城市"),
-            hint: "自动同步「时钟」原生应用中的世界时钟城市列表（可在时钟应用中搜索添加全球任意城市）"));
+
+        var effective = ReadEffectiveWorldCities(c);
+        var cityOptions = new List<(string Value, string Label)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddOption(string name, string shortName, string tz)
+        {
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(tz)) return;
+            var displayName = name.Trim();
+            var shortCode = string.IsNullOrWhiteSpace(shortName) ? displayName : shortName.Trim();
+            var value = JsonSerializer.Serialize(new[] { displayName, shortCode, tz.Trim() });
+            if (!seen.Add(value)) return;
+            cityOptions.Add((value, $"{displayName}（{shortCode}）"));
+        }
+
+        foreach (var city in ReadNativeWorldCities()) AddOption(city.Name, city.Short, city.Tz);
+        foreach (var city in FallbackWorldClockCities) AddOption(city.Name, city.Short, city.Tz);
+        foreach (var tz in TimeZoneInfo.GetSystemTimeZones()
+                     .OrderBy(t => t.BaseUtcOffset)
+                     .ThenBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var cityPart = ExtractTimeZoneCityLabel(tz);
+            AddOption(cityPart, BuildTimeZoneShortCode(tz, cityPart), tz.Id);
+        }
+
+        var sec = c.Section("显示城市");
+        for (var i = 0; i < 4; i++)
+        {
+            var current = i < effective.Count ? JsonSerializer.Serialize(new[] { effective[i].Name, effective[i].Short, effective[i].Tz }) : "";
+            var opts = new List<(string Value, string Label)> { ("", "（不显示）") };
+            opts.AddRange(cityOptions);
+            sec.Fields.Add(Field(
+                $"__worldCitySlot:{i}",
+                $"城市 {i + 1}",
+                "select",
+                JsonValue.Create(current),
+                hint: i == 0 ? "默认直接采用原生「时钟」应用世界时钟的前 4 项；可在此选择并更改每个位置显示的城市" : null,
+                options: [.. opts]));
+        }
+    }
+
+    private static readonly (string Name, string Short, string Tz)[] FallbackWorldClockCities =
+    [
+        ("库比蒂诺", "CUP", "Pacific Standard Time"),
+        ("东京", "东京", "Tokyo Standard Time"),
+        ("悉尼", "悉尼", "AUS Eastern Standard Time"),
+        ("巴黎", "巴黎", "Romance Standard Time"),
+    ];
+
+    private static List<(string Name, string Short, string Tz)> ReadNativeWorldCities()
+    {
+        var list = new List<(string Name, string Short, string Tz)>();
+        try
+        {
+            var path = Path.Combine(Const.ActiveProfileFolder, "clock_state.json");
+            if (!File.Exists(path)) return list;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("worldCities", out var arr)
+                || arr.ValueKind != JsonValueKind.Array)
+                return list;
+
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var tz = TryGetJsonString(item, "ianaTimeZone") ?? TryGetJsonString(item, "timeZoneId");
+                if (string.IsNullOrWhiteSpace(tz)) continue;
+                var name = TryGetJsonString(item, "cityName") ?? TryGetJsonString(item, "displayName");
+                var shortName = TryGetJsonString(item, "shortName") ?? TryGetJsonString(item, "shortCode");
+                if (string.IsNullOrWhiteSpace(name)) name = !string.IsNullOrWhiteSpace(shortName) ? shortName : tz;
+                if (string.IsNullOrWhiteSpace(shortName)) shortName = name;
+                list.Add((name.Trim(), shortName.Trim(), tz.Trim()));
+                if (list.Count >= 4) break;
+            }
+        }
+        catch
+        {
+            // Native clock state unavailable.
+        }
+        return list;
+    }
+
+    private static List<(string Name, string Short, string Tz)> ReadEffectiveWorldCities(SchemaContext c)
+    {
+        var list = new List<(string Name, string Short, string Tz)>();
+        if (c.Raw is { ValueKind: JsonValueKind.Object } obj
+            && obj.TryGetProperty("Cities", out var cities)
+            && cities.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in cities.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var tz = TryGetJsonString(item, "TimeZoneId") ?? TryGetJsonString(item, "timeZoneId");
+                if (string.IsNullOrWhiteSpace(tz)) continue;
+                var name = TryGetJsonString(item, "DisplayName") ?? TryGetJsonString(item, "displayName");
+                var shortName = TryGetJsonString(item, "ShortCode") ?? TryGetJsonString(item, "shortCode");
+                if (string.IsNullOrWhiteSpace(name)) name = !string.IsNullOrWhiteSpace(shortName) ? shortName : tz;
+                if (string.IsNullOrWhiteSpace(shortName)) shortName = name;
+                list.Add((name.Trim(), shortName.Trim(), tz.Trim()));
+            }
+        }
+        if (list.Count > 0) return list;
+
+        var native = ReadNativeWorldCities();
+        if (native.Count > 0) return native.Take(4).ToList();
+
+        return [.. FallbackWorldClockCities];
+    }
+
+    private static string? TryGetJsonString(JsonElement el, string propertyName) =>
+        el.ValueKind == JsonValueKind.Object
+        && el.TryGetProperty(propertyName, out var prop)
+        && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static string ExtractTimeZoneCityLabel(TimeZoneInfo tz)
+    {
+        var display = tz.DisplayName ?? string.Empty;
+        var idx = display.LastIndexOf(')');
+        var tail = idx >= 0 && idx + 1 < display.Length ? display[(idx + 1)..].Trim() : tz.Id;
+        var cut = tail.IndexOfAny(['，', ',', '；', ';']);
+        if (cut > 0) tail = tail[..cut].Trim();
+        if (string.IsNullOrWhiteSpace(tail)) tail = tz.Id;
+        return tail;
+    }
+
+    private static string BuildTimeZoneShortCode(TimeZoneInfo tz, string cityLabel)
+    {
+        var words = (tz.StandardName ?? string.Empty)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => w.Length > 0)
+            .ToArray();
+        if (words.Length >= 2)
+        {
+            var code = new string(words.Select(w => char.ToUpperInvariant(w[0])).Take(4).ToArray());
+            if (code.Length >= 2) return code;
+        }
+        var compact = new string(cityLabel.Where(char.IsLetter).ToArray());
+        if (compact.Length == 0) return "TZ";
+        return compact.Length <= 3 ? compact.ToUpperInvariant() : compact[..3].ToUpperInvariant();
     }
 
     private static void BuildCalendar(SchemaContext c, string subLower)
@@ -110,6 +265,17 @@ internal static partial class WidgetSettingsSchemaRegistry
         var sec = c.Section("日历显示");
         sec.Fields.Add(Field("ShowLunar", "显示农历与节气", "switch",
             JsonValue.Create(c.GetBool("ShowLunar", true))));
+        if (subLower.Contains("month"))
+        {
+            var firstDay = c.GetString("FirstDayOfWeek", "Sunday");
+            if (!string.Equals(firstDay, "Monday", StringComparison.OrdinalIgnoreCase))
+                firstDay = "Sunday";
+            sec.Fields.Add(Field("FirstDayOfWeek", "每周起始日", "segmented", JsonValue.Create(firstDay),
+                options: [("Sunday", "周日"), ("Monday", "周一")]));
+            sec.Fields.Add(Field("HollowTodayNumber", "今日数字镂空", "switch",
+                JsonValue.Create(c.GetBool("HollowTodayNumber", true)),
+                hint: "开启后今日数字从标记圆盘中镂空；关闭则在圆盘上直接绘制数字"));
+        }
     }
 
     private static void BuildTimeProgress(SchemaContext c)
@@ -124,26 +290,33 @@ internal static partial class WidgetSettingsSchemaRegistry
             options: [("0", "今年进度"), ("1", "本月进度"), ("2", "本周进度"), ("3", "今日进度"), ("4", "人生进度")]));
         if (mode == "3")
         {
-            var dg = NormalizeEnum(c, "DayGranularity", "0", ("0", "Minutes10"), ("1", "Minutes15"), ("2", "Minutes30"), ("3", "Hour1"));
+            var dg = NormalizeEnum(c, "DayGranularity", "0", ("0", "Minutes10"), ("1", "Minutes15"), ("2", "Minutes30"), ("3", "Hour1"), ("4", "Minutes5"));
             sec.Fields.Add(Field("DayGranularity", "每日点阵粒度", "select", JsonValue.Create(dg),
                 wireInt: true,
-                options: [("0", "每 10 分钟一点"), ("1", "每 15 分钟一点"), ("2", "每 30 分钟一点"), ("3", "每 1 小时一点")]));
+                options:
+                [
+                    ("0", "每 10 分钟一点"),
+                    ("1", "每 15 分钟一点"),
+                    ("2", "每 30 分钟一点"),
+                    ("3", "每 1 小时一点"),
+                    ("4", "每 5 分钟一点（288 点）"),
+                ]));
         }
         if (mode == "4")
         {
             sec.Fields.Add(Field("BirthDate", "出生日期", "text", JsonValue.Create(c.GetString("BirthDate", "")),
                 placeholder: "YYYY-MM-DD，例如 2002-05-01"));
             sec.Fields.Add(Field("LifeExpectancyYears", "预期寿命（岁）", "number",
-                JsonValue.Create(c.GetDouble("LifeExpectancyYears", 80)), min: 30, max: 120, step: 1, wireInt: true));
+                JsonValue.Create(c.GetDouble("LifeExpectancyYears", 80)), min: 10, max: 150, step: 1, wireInt: true));
         }
         sec.Fields.Add(Field("CustomTitle", "自定义标题", "text", JsonValue.Create(c.GetString("CustomTitle", "")),
             placeholder: "留空使用默认标题"));
 
         var style = c.Section("外观与显示");
-        var shape = NormalizeEnum(c, "DotShape", "0", ("0", "Circle"), ("1", "Square"), ("2", "RoundedSquare"));
+        var shape = NormalizeEnum(c, "DotShape", "0", ("0", "Circle"), ("1", "Square"), ("2", "RoundedSquare"), ("3", "Squircle"));
         style.Fields.Add(Field("DotShape", "刻度点形状", "segmented", JsonValue.Create(shape),
             wireInt: true,
-            options: [("0", "圆形"), ("1", "方形"), ("2", "圆角方块")]));
+            options: [("0", "圆形"), ("1", "方形"), ("2", "圆角方块"), ("3", "超椭圆 (Squircle)")]));
         style.Fields.Add(Field("ShowHeader", "显示顶部标题", "switch", JsonValue.Create(c.GetBool("ShowHeader", true))));
         style.Fields.Add(Field("ShowPercentage", "显示进度百分比", "switch", JsonValue.Create(c.GetBool("ShowPercentage", true))));
         style.Fields.Add(Field("ShowCount", "显示已过 / 总计数", "switch", JsonValue.Create(c.GetBool("ShowCount", true))));
@@ -165,21 +338,18 @@ internal static partial class WidgetSettingsSchemaRegistry
                 ("6", "自定义颜色"),
             ]));
 
-        if (theme == "6")
-        {
-            colorSec.Fields.Add(Field("PassedColorHex", "已过刻度与进度条", "color",
-                JsonValue.Create(c.GetString("PassedColorHex", "#30D158"))));
-            colorSec.Fields.Add(Field("CurrentColorHex", "当前刻度高亮", "color",
-                JsonValue.Create(c.GetString("CurrentColorHex", "#FF375F"))));
-            var customRem = c.GetBool("UseCustomRemainingColor", false);
-            colorSec.Fields.Add(Field("UseCustomRemainingColor", "自定义未到刻度色", "switch",
-                JsonValue.Create(customRem)));
-            if (customRem)
-            {
-                colorSec.Fields.Add(Field("RemainingColorHex", "未到刻度颜色", "color",
-                    JsonValue.Create(c.GetString("RemainingColorHex", "#48484A"))));
-            }
-        }
+        colorSec.Fields.Add(Field("FollowAccentColor", "跟随系统强调色", "switch",
+            JsonValue.Create(c.GetBool("FollowAccentColor", false)),
+            hint: "开启后已过刻度使用当前主题强调色（彩色主题下为活力绿）"));
+        colorSec.Fields.Add(Field("PassedColorHex", "已过刻度与进度条", "color",
+            JsonValue.Create(c.GetString("PassedColorHex", "#30D158")),
+            hint: "修改任一颜色会自动切换配色方案为「自定义颜色」"));
+        colorSec.Fields.Add(Field("CurrentColorHex", "当前刻度高亮", "color",
+            JsonValue.Create(c.GetString("CurrentColorHex", "#FF375F"))));
+        colorSec.Fields.Add(Field("RemainingColorHex", "未到刻度颜色", "color",
+            JsonValue.Create(c.GetString("RemainingColorHex", "#48484A"))));
+        colorSec.Fields.Add(Field("RemainingOpacityPercent", "未到刻度不透明度", "slider",
+            JsonValue.Create(c.GetDouble("RemainingOpacityPercent", 100)), min: 0, max: 100, step: 5, unit: "%", wireInt: true));
 
         colorSec.Fields.Add(Field("ApplyColorInGlass", "玻璃模式保留配色", "switch",
             JsonValue.Create(c.GetBool("ApplyColorInGlass", false)),
@@ -309,6 +479,8 @@ internal static partial class WidgetSettingsSchemaRegistry
         var sec = c.Section("小组件显示");
         sec.Fields.Add(Field("ShowRoom", "显示上课教室", "switch", JsonValue.Create(c.GetBool("ShowRoom", true))));
         sec.Fields.Add(Field("ShowTeacher", "显示任课教师", "switch", JsonValue.Create(c.GetBool("ShowTeacher", false))));
+        sec.Fields.Add(Field("ShowWeekend", "显示周末", "switch", JsonValue.Create(c.GetBool("ShowWeekend", true)),
+            hint: "关闭后周六、周日的课程不再出现在列表与后续日程中"));
     }
 
     // ==================== System Status ====================
@@ -321,7 +493,32 @@ internal static partial class WidgetSettingsSchemaRegistry
 
         var sec = c.Section("电量显示");
         sec.Fields.Add(Field("ShowPeripherals", "显示蓝牙外设电量", "switch", JsonValue.Create(c.GetBool("ShowPeripherals", true))));
+        sec.Fields.Add(Field("ShowPercentage", "显示电量百分比数字", "switch", JsonValue.Create(c.GetBool("ShowPercentage", true))));
+        sec.Fields.Add(Field("ShowRemainingTime", "显示预计剩余时间", "switch", JsonValue.Create(c.GetBool("ShowRemainingTime", true))));
         sec.Fields.Add(Field("ShowPercentageInSmallSingle", "小尺寸单设备显示大号百分比", "switch", JsonValue.Create(c.GetBool("ShowPercentageInSmallSingle", true))));
+
+        var devSec = c.Section("设备详情");
+        devSec.Fields.Add(Field("refreshDevices", "刷新设备列表", "action",
+            JsonValue.Create(""),
+            hint: "重新扫描主机电池与已连接的蓝牙外设"));
+        var overridesValue = c.Raw is { ValueKind: JsonValueKind.Object } rawObj
+            && rawObj.TryGetProperty("DeviceTypeOverrides", out var ov)
+            && ov.ValueKind == JsonValueKind.Object
+                ? JsonNode.Parse(ov.GetRawText())
+                : new JsonObject();
+        devSec.Fields.Add(Field("DeviceTypeOverrides", "设备类型覆盖", "device-overrides",
+            overridesValue,
+            hint: "按设备名称覆盖自动识别的图标类型（例如把某个耳机识别为手柄）；留空则使用自动识别",
+            options:
+            [
+                ("0", "笔记本电脑"),
+                ("1", "耳机"),
+                ("2", "鼠标"),
+                ("3", "键盘"),
+                ("4", "游戏手柄"),
+                ("5", "手机"),
+                ("6", "其他"),
+            ]));
     }
 
     private static void BuildMultiDashboard(SchemaContext c)
