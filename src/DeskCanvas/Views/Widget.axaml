@@ -94,7 +94,8 @@
          full size. -->
     <Grid Name="CardRoot">
         <!-- Rendered glass surface (液态玻璃 / 全彩下声明玻璃外框的圆形表盘等) -->
-        <controls:LiquidGlassSurface Material="{Binding SurfaceGlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}"
+        <controls:LiquidGlassSurface x:Name="GlassSurface"
+                                     Material="{Binding SurfaceGlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      CornerRadius="{Binding Radius, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      Margin="{Binding WidgetMargin, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      IsVisible="{Binding ShowsGlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}" />
@@ -147,6 +148,15 @@
                 Strength="{Binding HighlightStrength, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                 Angle="{Binding HighlightAngle, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                 IsVisible="{Binding ShowsSpecularHighlight, RelativeSource={RelativeSource AncestorType=views:Widget}}" />
+
+        <!-- 全彩切液态玻璃过渡快照层：在 LiquidGlassSurface 异步算好真实玻璃帧前定格全彩卡片原貌，
+             避免底色先变透明/纯白闪烁；玻璃发布首帧后立刻原子撤掉。 -->
+        <Image x:Name="ColorfulHoldOverlay"
+               Margin="{Binding WidgetMargin, RelativeSource={RelativeSource AncestorType=views:Widget}}"
+               Stretch="Fill"
+               IsHitTestVisible="False"
+               IsVisible="False"
+               ZIndex="80" />
 
         <!-- Generic decoration overlay slot (W10): the hosted content may provide a decoration
              control via IWidgetOverlayProvider (e.g. the Stack widget's pagination dots, which

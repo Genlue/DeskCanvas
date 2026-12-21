@@ -569,7 +569,6 @@ public partial class Widget
         get
         {
             if (isFrameless || IsStackWidget) return Brushes.Transparent;
-            if (_holdColorfulBackdrop && _heldColorfulBrush != null) return _heldColorfulBrush;
             var theme = GlassMaterial;
             var variant = ActualThemeVariant;
             if (theme.IsColorful)

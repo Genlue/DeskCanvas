@@ -13,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DeskCanvas.Core.Interfaces;
@@ -269,9 +270,9 @@ public partial class Widget
     /// the specular rim, the overlay placement, the content size and the native window region.
     /// </summary>
     private bool _lastWasColorful;
-    private bool _holdColorfulBackdrop;
-    private IBrush? _heldColorfulBrush;
+    private RenderTargetBitmap? _heldColorfulSnapshot;
     private DispatcherTimer? _colorfulToGlassHoldTimer;
+    private bool _waitingForGlassPublish;
 
     public void RefreshFromIpc()
     {
@@ -293,12 +294,67 @@ public partial class Widget
 
     private void OnColorfulToGlassHoldElapsed(object? sender, EventArgs e)
     {
+        CancelColorfulHold();
+    }
+
+    private void OnGlassMaterialPublishedForHold(object? sender, EventArgs e)
+    {
+        if (!_waitingForGlassPublish) return;
+        // 等当前这一帧把刚发布的液态玻璃光栅真正合成到画面上，再原子撤掉全彩快照，杜绝单帧闪烁。
+        Dispatcher.UIThread.Post(CancelColorfulHold, DispatcherPriority.Render);
+    }
+
+    private void CancelColorfulHold()
+    {
         _colorfulToGlassHoldTimer?.Stop();
-        _holdColorfulBackdrop = false;
-        _heldColorfulBrush = null;
-        Notify(nameof(WidgetCardBackground));
-        RefreshHostedContentAndVisual();
-        SpecularRimLayer?.InvalidateVisual();
+        if (_waitingForGlassPublish)
+        {
+            _waitingForGlassPublish = false;
+            if (GlassSurface != null)
+                GlassSurface.MaterialPublished -= OnGlassMaterialPublishedForHold;
+        }
+        if (ColorfulHoldOverlay != null)
+        {
+            ColorfulHoldOverlay.IsVisible = false;
+            ColorfulHoldOverlay.Source = null;
+            ColorfulHoldOverlay.Clip = null;
+        }
+        if (_heldColorfulSnapshot != null)
+        {
+            try { _heldColorfulSnapshot.Dispose(); } catch { }
+            _heldColorfulSnapshot = null;
+        }
+    }
+
+    private bool TryBeginColorfulHold()
+    {
+        if (Border == null || ColorfulHoldOverlay == null) return false;
+        var w = Border.Bounds.Width > 0 ? Border.Bounds.Width : Border.Width;
+        var h = Border.Bounds.Height > 0 ? Border.Bounds.Height : Border.Height;
+        if (!double.IsFinite(w) || !double.IsFinite(h) || w < 2 || h < 2) return false;
+
+        try
+        {
+            var scale = RenderScaling > 0 ? RenderScaling : 1.0;
+            var pxW = Math.Max(1, (int)Math.Ceiling(w * scale));
+            var pxH = Math.Max(1, (int)Math.Ceiling(h * scale));
+            var snapshot = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
+            snapshot.Render(Border);
+
+            CancelColorfulHold();
+            _heldColorfulSnapshot = snapshot;
+            var r = Radius.TopLeft;
+            ColorfulHoldOverlay.Width = w;
+            ColorfulHoldOverlay.Height = h;
+            ColorfulHoldOverlay.Clip = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
+            ColorfulHoldOverlay.Source = snapshot;
+            ColorfulHoldOverlay.IsVisible = true;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void RefreshThemeVisuals()
@@ -309,18 +365,16 @@ public partial class Widget
         bool colorfulToGlass = _lastWasColorful && isNowGlass && !isFrameless && !IsStackWidget;
         _lastWasColorful = isNowColorful;
 
-        if (_colorfulToGlassHoldTimer != null)
-            _colorfulToGlassHoldTimer.Stop();
-
-        if (colorfulToGlass)
+        if (colorfulToGlass && TryBeginColorfulHold())
         {
-            // Hold the FullColor backdrop for 80ms while LiquidGlassSurface computes/samples underneath,
-            // preventing a blank/transparent flash during the switch.
-            var variant = ActualThemeVariant;
-            _heldColorfulBrush = variant == Avalonia.Styling.ThemeVariant.Dark
-                ? DefaultColorfulDarkBrush
-                : DefaultColorfulLightBrush;
-            _holdColorfulBackdrop = true;
+            // 先定格当前真实全彩卡片的像素，再在下方同步切换到液态玻璃并立刻触发采样渲染；
+            // 待 LiquidGlassSurface 发布真实玻璃首帧后再原子撤掉全彩快照（260ms 兜底超时），
+            // 彻底避免纯白/透明过渡闪烁。
+            if (GlassSurface != null)
+            {
+                _waitingForGlassPublish = true;
+                GlassSurface.MaterialPublished += OnGlassMaterialPublishedForHold;
+            }
 
             ApplyTransparencyHint();
             ApplyTextRenderingMode();
@@ -339,20 +393,22 @@ public partial class Widget
             Notify(nameof(HighlightAngle));
             UpdateContentSize();
             ApplyWidgetRegion();
-            Views.Controls.LiquidGlassSurface.RefreshAllImmediate();
+            RefreshHostedContentAndVisual();
+            SpecularRimLayer?.InvalidateVisual();
+
+            // 立刻触发当前卡片的液态玻璃渲染（跳过 90ms 防抖），尽量在几十毫秒内完成替换。
+            GlassSurface?.RequestRender(immediate: true);
 
             if (_colorfulToGlassHoldTimer == null)
             {
-                _colorfulToGlassHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+                _colorfulToGlassHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
                 _colorfulToGlassHoldTimer.Tick += OnColorfulToGlassHoldElapsed;
             }
             _colorfulToGlassHoldTimer.Start();
-            SpecularRimLayer?.InvalidateVisual();
             return;
         }
 
-        _holdColorfulBackdrop = false;
-        _heldColorfulBrush = null;
+        CancelColorfulHold();
 
         ApplyTransparencyHint();
         ApplyTextRenderingMode();

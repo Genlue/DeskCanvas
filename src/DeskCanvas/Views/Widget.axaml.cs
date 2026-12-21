@@ -163,6 +163,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     public void PrepareForTeardown()
     {
         tornDown = true;
+        CancelColorfulHold();
         // The drag bracket may never deliver its exit message to a window that is being destroyed:
         // clear the shared drag state and drop the outline here, or the glass pipeline keeps
         // rendering every position change at full rate and the white frame stays on the desktop.

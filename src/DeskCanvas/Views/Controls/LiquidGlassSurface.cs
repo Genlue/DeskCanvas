@@ -367,6 +367,12 @@ public class LiquidGlassSurface : GlassSurfaceBase
     }
 
     private volatile Prepared? prepared;
+
+    /// <summary>True once a real GPU or CPU liquid-glass frame has been published for this surface.</summary>
+    public bool IsMaterialReady => prepared is { Source: not null } or { Cpu: not null };
+
+    /// <summary>Raised on the UI thread immediately after a new liquid-glass frame is published.</summary>
+    public event EventHandler? MaterialPublished;
     private bool attached;
     private bool busy;
     private int revision;
@@ -837,6 +843,7 @@ public class LiquidGlassSurface : GlassSurfaceBase
                 $"{path} {frame.Width}x{frame.Height} sample {result.Sample} capture {result.CaptureMs}ms " +
                 $"backdrop {result.BackdropMs}ms captures {LiquidGlassWallpaper.CaptureCount}");
             InvalidateVisual();
+            MaterialPublished?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
