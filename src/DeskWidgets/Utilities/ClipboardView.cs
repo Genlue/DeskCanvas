@@ -31,6 +31,7 @@ namespace DeskWidgets.Views;
 /// </summary>
 public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
 {
+    public override string? LinkedNativeAppId => "clipboard";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 

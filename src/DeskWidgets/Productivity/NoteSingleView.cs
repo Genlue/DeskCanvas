@@ -11,6 +11,7 @@ namespace DeskWidgets.Views;
 
 public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
 {
+    public override string? LinkedNativeAppId => "notes";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
     private NotesModel model => Model;

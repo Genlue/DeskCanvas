@@ -21,6 +21,7 @@ public abstract class DeskWidgetBase<TModel> :
     IWidgetSuspendable,
     IWidgetActivityConsumer,
     IWidgetSurfaceHints,
+    ILinkedNativeAppWidget,
     IDisposable
     where TModel : class, new()
 {
@@ -45,10 +46,11 @@ public abstract class DeskWidgetBase<TModel> :
     /// </summary>
     protected bool IsWidgetActive => isAttached && !isSuspended && isRenderActive && !isDisposed;
 
-    // IWidgetSurfaceHints defaults (override per widget when needed)
+    // IWidgetSurfaceHints / ILinkedNativeAppWidget defaults (override per widget when needed)
     public virtual string? ColorfulBackgroundResourceKey => null;
     public virtual bool AllowsCardOverflow => false;
     public virtual bool UsesGlassFrameInColorful => false;
+    public virtual string? LinkedNativeAppId => null;
 
     protected DeskWidgetBase(TModel? model = null, IWidgetSession? session = null, bool flushCard = true)
     {

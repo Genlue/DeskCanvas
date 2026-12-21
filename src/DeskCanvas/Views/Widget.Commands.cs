@@ -74,7 +74,6 @@ public partial class Widget
     public bool IsFixed2x1Widget => FixedSizeWidget != null && FixedSizeWidget.AllowedBaseSpans.Contains((4, 2));
     public bool IsFixedSquareWidget => FixedSizeWidget != null && FixedSizeWidget.AllowedBaseSpans.Contains((1, 1));
     public bool IsFixed2x2SquareWidget => FixedSizeWidget != null && FixedSizeWidget.AllowedBaseSpans.Contains((2, 2));
-    public bool IsMapWidget => ContentPresenter.Content?.GetType().Name == "MapView";
 
     public void SetFixedSpanPreset(string spanTag)
     {
@@ -245,22 +244,8 @@ public partial class Widget
 
     private void TryOpenLinkedNativeApp()
     {
-        var viewName = ContentPresenter?.Content?.GetType().Name;
-        var appId = viewName switch
-        {
-            "NotesFolderView" or "NoteSingleView" or "MacOSNotesFolderView" or "MacOSNoteSingleView" => "notes",
-            "RemindersView" or "MacOSRemindersView" => "reminders",
-            "CalendarDayView" or "CalendarMonthView" or "CalendarListView" or "CalendarScheduleView"
-                or "MacOSCalendarDayView" or "MacOSCalendarMonthView" or "MacOSCalendarListView" or "MacOSCalendarScheduleView" => "calendar",
-            "ClockIView" or "ClockIIView" or "ClockIIIView" or "WorldClockView"
-                or "MacOSClockIView" or "MacOSClockIIView" or "MacOSClockIIIView" or "MacOSWorldClockView" => "clock",
-            "WeatherForecastView" or "DailyWeatherView" or "WeatherDetailsView" or "SunriseSunsetView" or "MoonPhaseView"
-                or "MacOSWeatherForecastView" or "MacOSDailyWeatherView" or "MacOSWeatherDetailsView" or "MacOSSunriseSunsetView" or "MacOSMoonPhaseView" => "weather",
-            "ClipboardView" or "MacOSClipboardView" => "clipboard",
-            "Timetable" or "TimetableView" or "MacOSTimetableView" => "schedule",
-            _ => null,
-        };
-        if (appId == null) return;
+        var appId = (ContentPresenter?.Content as ILinkedNativeAppWidget)?.LinkedNativeAppId;
+        if (string.IsNullOrEmpty(appId)) return;
         if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell)
             glassShell.TryOpenNativeApp(appId);
     }

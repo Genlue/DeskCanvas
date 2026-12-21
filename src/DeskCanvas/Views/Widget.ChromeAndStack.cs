@@ -72,12 +72,6 @@ public partial class Widget
             foreach (var s in fixedWidget.PresetSpans) supported.Add(s);
             foreach (var s in fixedWidget.AllowedBaseSpans) supported.Add(s);
         }
-        else if (IsMapWidget)
-        {
-            supported.Add((2, 2));
-            supported.Add((4, 2));
-            supported.Add((4, 4));
-        }
 
         var ordered = new (int C, int R, string Label)[]
         {

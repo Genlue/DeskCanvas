@@ -15,6 +15,7 @@ namespace DeskWidgets.Views;
 /// </summary>
 public sealed class CalendarDayView : FixedWidgetBase<CalendarModel>
 {
+    public override string? LinkedNativeAppId => "calendar";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
     private CalendarModel model => Model;

@@ -13,6 +13,7 @@ namespace DeskWidgets.Views;
 /// </summary>
 public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
 {
+    public override string? LinkedNativeAppId => "clock";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
     private WorldClockModel model => Model;

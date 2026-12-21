@@ -14,6 +14,7 @@ namespace DeskWidgets.Views;
 /// </summary>
 public sealed class ClockIView : FixedWidgetBase<ClockModel>
 {
+    public override string? LinkedNativeAppId => "clock";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
     private static readonly Typeface NumeralTypeface = new(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold);
 

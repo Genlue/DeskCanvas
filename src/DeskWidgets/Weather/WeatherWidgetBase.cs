@@ -14,6 +14,7 @@ namespace DeskWidgets.Views;
 /// </summary>
 public abstract class WeatherWidgetBase : FixedWidgetBase<WeatherModel>
 {
+    public override string? LinkedNativeAppId => "weather";
     private CancellationTokenSource? fetchCts;
     protected WeatherSnapshot Snapshot { get; private set; }
     protected WeatherSnapshot snapshot => Snapshot;
