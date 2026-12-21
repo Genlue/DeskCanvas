@@ -41,17 +41,18 @@ public static class NativeAppStamper
     private static readonly IntPtr RtVersion = new(16);
 
     private delegate bool EnumResNameProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, IntPtr lParam);
+    private delegate bool EnumResLangProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, ushort wIDLanguage, IntPtr lParam);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr BeginUpdateResourceW(string pFileName, [MarshalAs(UnmanagedType.Bool)] bool bDeleteExistingResources);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cbData);
+    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[]? lpData, uint cbData);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, string lpName, ushort wLanguage, byte[] lpData, uint cbData);
+    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, string lpName, ushort wLanguage, byte[]? lpData, uint cbData);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -67,6 +68,14 @@ public static class NativeAppStamper
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnumResourceNamesW(IntPtr hModule, IntPtr lpszType, EnumResNameProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumResourceLanguagesW(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, EnumResLangProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumResourceLanguagesW(IntPtr hModule, IntPtr lpszType, string lpszName, EnumResLangProc lpEnumFunc, IntPtr lParam);
 
     public static bool IsRequested(string[] args) =>
         args.Any(a => string.Equals(a, Flag, StringComparison.OrdinalIgnoreCase));
@@ -109,12 +118,7 @@ public static class NativeAppStamper
                     throw new FileNotFoundException($"Missing native app PNG icon: {pngPath}", pngPath);
                 }
 
-                if (forceIcons
-                    || !File.Exists(icoPath)
-                    || File.GetLastWriteTimeUtc(pngPath) > File.GetLastWriteTimeUtc(icoPath))
-                {
-                    ConvertPngToMultiResIco(pngPath, icoPath);
-                }
+                ConvertPngToMultiResIco(pngPath, icoPath);
 
                 available.Add(app);
             }
@@ -290,7 +294,7 @@ public static class NativeAppStamper
         data.SaveTo(fs);
     }
 
-    /// <summary>将 PNG 转为包含 256/128/64/48/32/16 多分辨率帧的 Windows .ico 文件。</summary>
+    /// <summary>将 PNG 转为包含 256/128/64/48/32/16 多分辨率帧的 Windows .ico 文件（256 用 PNG，其余用标准 32-bit BGRA DIB，兼容所有 Win32 图标 API）。</summary>
     public static void ConvertPngToMultiResIco(string pngPath, string icoPath)
     {
         int[] sizes = [256, 128, 64, 48, 32, 16];
@@ -304,11 +308,18 @@ public static class NativeAppStamper
             var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
             foreach (var sz in sizes)
             {
-                using var resized = src.Resize(new SKImageInfo(sz, sz, SKColorType.Bgra8888, SKAlphaType.Premul), sampling)
+                using var resized = src.Resize(new SKImageInfo(sz, sz, SKColorType.Bgra8888, SKAlphaType.Unpremul), sampling)
                     ?? throw new InvalidOperationException($"Failed to resize icon to {sz}x{sz}");
-                using var img = SKImage.FromBitmap(resized);
-                using var encoded = img.Encode(SKEncodedImageFormat.Png, 100);
-                frames.Add(encoded.ToArray());
+                if (sz >= 256)
+                {
+                    using var img = SKImage.FromBitmap(resized);
+                    using var encoded = img.Encode(SKEncodedImageFormat.Png, 100);
+                    frames.Add(encoded.ToArray());
+                }
+                else
+                {
+                    frames.Add(EncodeIconDib32(resized));
+                }
             }
         }
 
@@ -338,7 +349,58 @@ public static class NativeAppStamper
             bw.Write(frame);
     }
 
-    /// <summary>写入 PE 图标资源（RT_ICON / RT_GROUP_ICON）和中文版本信息（VS_VERSION_INFO）。</summary>
+    private static byte[] EncodeIconDib32(SKBitmap bmp)
+    {
+        var w = bmp.Width;
+        var h = bmp.Height;
+        var andStride = ((w + 31) / 32) * 4;
+        var pixelBytes = w * h * 4;
+        var andBytes = andStride * h;
+        var srcBytes = bmp.Bytes;
+
+        using var ms = new MemoryStream(40 + pixelBytes + andBytes);
+        using var bw = new BinaryWriter(ms);
+
+        // BITMAPINFOHEADER (40 bytes); biHeight = 2 * h for XOR + AND masks
+        bw.Write(40u);
+        bw.Write(w);
+        bw.Write(h * 2);
+        bw.Write((ushort)1);
+        bw.Write((ushort)32);
+        bw.Write(0u);
+        bw.Write((uint)(pixelBytes + andBytes));
+        bw.Write(0);
+        bw.Write(0);
+        bw.Write(0u);
+        bw.Write(0u);
+
+        // Bottom-up BGRA pixels
+        var rowBytes = w * 4;
+        for (var y = h - 1; y >= 0; y--)
+        {
+            bw.Write(srcBytes, y * rowBytes, rowBytes);
+        }
+
+        // 1bpp AND mask (alpha==0 -> transparent bit 1)
+        var maskRow = new byte[andStride];
+        for (var y = h - 1; y >= 0; y--)
+        {
+            Array.Clear(maskRow, 0, maskRow.Length);
+            var rowOff = y * rowBytes;
+            for (var x = 0; x < w; x++)
+            {
+                if (srcBytes[rowOff + x * 4 + 3] == 0)
+                {
+                    maskRow[x >> 3] |= (byte)(0x80 >> (x & 7));
+                }
+            }
+            bw.Write(maskRow);
+        }
+
+        return ms.ToArray();
+    }
+
+    /// <summary>清空旧 PE 图标/版本资源（含所有语言变体）后，写入原生应用多分辨率图标和中文版本信息。</summary>
     public static void StampExe(string exePath, string icoPath, string fileDescription, string internalName, string originalFilename)
     {
         var icoBytes = File.ReadAllBytes(icoPath);
@@ -346,7 +408,9 @@ public static class NativeAppStamper
             throw new InvalidOperationException($"Invalid ICO file: {icoPath}");
 
         var count = BitConverter.ToUInt16(icoBytes, 4);
-        var existingGroupNames = DiscoverGroupIconNames(exePath);
+        var existingGroups = DiscoverResources(exePath, RtGroupIcon);
+        var existingIcons = DiscoverResources(exePath, RtIcon);
+        var existingVersions = DiscoverResources(exePath, RtVersion);
 
         var hUpdate = BeginUpdateResourceW(exePath, false);
         if (hUpdate == IntPtr.Zero)
@@ -355,6 +419,16 @@ public static class NativeAppStamper
         var commit = false;
         try
         {
+            // 1. 彻底清除宿主 EXE 原有的全部 RT_GROUP_ICON / RT_ICON / RT_VERSION（避免 zh-CN/en-US/neutral 语言残留旧 DeskCanvas 图标）
+            foreach (var (name, lang) in existingGroups)
+                DeleteResource(hUpdate, RtGroupIcon, name, lang);
+            foreach (var (name, lang) in existingIcons)
+                DeleteResource(hUpdate, RtIcon, name, lang);
+            foreach (var (name, lang) in existingVersions)
+                DeleteResource(hUpdate, RtVersion, name, lang);
+
+            // 2. 写入新应用的 RT_ICON 与 RT_GROUP_ICON（统一使用 LANG_NEUTRAL=0，确保所有系统语言一致加载）
+            const ushort NeutralLang = 0;
             using (var grpMs = new MemoryStream())
             using (var grpBw = new BinaryWriter(grpMs))
             {
@@ -374,11 +448,11 @@ public static class NativeAppStamper
                     var bytesInRes = BitConverter.ToUInt32(icoBytes, entryOff + 8);
                     var imgOffset = BitConverter.ToUInt32(icoBytes, entryOff + 12);
 
-                    var iconId = (ushort)(101 + i);
+                    var iconId = (ushort)(1 + i);
                     var imgData = new byte[bytesInRes];
                     Buffer.BlockCopy(icoBytes, (int)imgOffset, imgData, 0, (int)bytesInRes);
 
-                    if (!UpdateResourceW(hUpdate, RtIcon, new IntPtr(iconId), 1033, imgData, bytesInRes))
+                    if (!UpdateResourceW(hUpdate, RtIcon, new IntPtr(iconId), NeutralLang, imgData, bytesInRes))
                         throw new InvalidOperationException($"UpdateResourceW(RT_ICON) failed: {Marshal.GetLastWin32Error()}");
 
                     grpBw.Write(w);
@@ -392,23 +466,20 @@ public static class NativeAppStamper
                 }
 
                 var grpBytes = grpMs.ToArray();
-                if (existingGroupNames.Count == 0)
+                var distinctGroupNames = existingGroups.Select(g => g.Name).Distinct().ToList();
+                if (distinctGroupNames.Count == 0)
                 {
-                    UpdateResourceW(hUpdate, RtGroupIcon, new IntPtr(1), 1033, grpBytes, (uint)grpBytes.Length);
+                    // IDI_APPLICATION = 32512（Tauri/winres 默认主图标资源 ID）
+                    UpdateResourceW(hUpdate, RtGroupIcon, new IntPtr(32512), NeutralLang, grpBytes, (uint)grpBytes.Length);
                 }
                 else
                 {
-                    foreach (var gName in existingGroupNames)
+                    foreach (var gName in distinctGroupNames)
                     {
                         if (gName is ushort id)
-                        {
-                            UpdateResourceW(hUpdate, RtGroupIcon, new IntPtr(id), 1033, grpBytes, (uint)grpBytes.Length);
-                            UpdateResourceW(hUpdate, RtGroupIcon, new IntPtr(id), 0, grpBytes, (uint)grpBytes.Length);
-                        }
+                            UpdateResourceW(hUpdate, RtGroupIcon, new IntPtr(id), NeutralLang, grpBytes, (uint)grpBytes.Length);
                         else if (gName is string s)
-                        {
-                            UpdateResourceW(hUpdate, RtGroupIcon, s, 1033, grpBytes, (uint)grpBytes.Length);
-                        }
+                            UpdateResourceW(hUpdate, RtGroupIcon, s, NeutralLang, grpBytes, (uint)grpBytes.Length);
                     }
                 }
             }
@@ -426,14 +497,23 @@ public static class NativeAppStamper
         }
     }
 
-    private static List<object> DiscoverGroupIconNames(string exePath)
+    private static void DeleteResource(IntPtr hUpdate, IntPtr resType, object name, ushort lang)
     {
-        var names = new List<object>();
+        if (name is ushort id)
+            UpdateResourceW(hUpdate, resType, new IntPtr(id), lang, null, 0);
+        else if (name is string s)
+            UpdateResourceW(hUpdate, resType, s, lang, null, 0);
+    }
+
+    private static List<(object Name, ushort Lang)> DiscoverResources(string exePath, IntPtr resType)
+    {
+        var result = new List<(object Name, ushort Lang)>();
         var hMod = LoadLibraryExW(exePath, IntPtr.Zero, LoadLibraryAsDatafile | LoadLibraryAsImageResource);
-        if (hMod == IntPtr.Zero) return names;
+        if (hMod == IntPtr.Zero) return result;
         try
         {
-            EnumResourceNamesW(hMod, RtGroupIcon, (_, _, namePtr, _) =>
+            var names = new List<object>();
+            EnumResourceNamesW(hMod, resType, (_, _, namePtr, _) =>
             {
                 var raw = namePtr.ToInt64();
                 if ((raw & ~0xFFFFL) == 0)
@@ -447,12 +527,32 @@ public static class NativeAppStamper
                 }
                 return true;
             }, IntPtr.Zero);
+
+            foreach (var name in names)
+            {
+                if (name is ushort id)
+                {
+                    EnumResourceLanguagesW(hMod, resType, new IntPtr(id), (_, _, _, lang, _) =>
+                    {
+                        result.Add((id, lang));
+                        return true;
+                    }, IntPtr.Zero);
+                }
+                else if (name is string s)
+                {
+                    EnumResourceLanguagesW(hMod, resType, s, (_, _, _, lang, _) =>
+                    {
+                        result.Add((s, lang));
+                        return true;
+                    }, IntPtr.Zero);
+                }
+            }
         }
         finally
         {
             FreeLibrary(hMod);
         }
-        return names;
+        return result;
     }
 
     private static byte[] BuildVersionInfoBytes(string fileDescription, string internalName, string originalFilename, string productName)

@@ -27,6 +27,10 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+    #[cfg(target_pointer_width = "64")]
+    fn SetClassLongPtrW(hwnd: isize, index: i32, new_long: isize) -> isize;
+    #[cfg(target_pointer_width = "32")]
+    fn SetClassLongW(hwnd: isize, index: i32, new_long: isize) -> isize;
 }
 
 #[cfg(windows)]
@@ -34,6 +38,8 @@ fn apply_exe_window_icon(win: &tauri::WebviewWindow) {
     const WM_SETICON: u32 = 0x0080;
     const ICON_SMALL: usize = 0;
     const ICON_BIG: usize = 1;
+    const GCLP_HICON: i32 = -14;
+    const GCLP_HICONSM: i32 = -34;
 
     let Ok(hwnd) = win.hwnd() else { return };
     let Ok(exe) = std::env::current_exe() else { return };
@@ -51,9 +57,17 @@ fn apply_exe_window_icon(win: &tauri::WebviewWindow) {
         if extracted > 0 {
             let raw_hwnd = hwnd.0 as isize;
             if large != 0 {
+                #[cfg(target_pointer_width = "64")]
+                let _ = SetClassLongPtrW(raw_hwnd, GCLP_HICON, large);
+                #[cfg(target_pointer_width = "32")]
+                let _ = SetClassLongW(raw_hwnd, GCLP_HICON, large);
                 SendMessageW(raw_hwnd, WM_SETICON, ICON_BIG, large);
             }
             if small != 0 {
+                #[cfg(target_pointer_width = "64")]
+                let _ = SetClassLongPtrW(raw_hwnd, GCLP_HICONSM, small);
+                #[cfg(target_pointer_width = "32")]
+                let _ = SetClassLongW(raw_hwnd, GCLP_HICONSM, small);
                 SendMessageW(raw_hwnd, WM_SETICON, ICON_SMALL, small);
             }
         }
@@ -236,9 +250,16 @@ fn ipc_call(method: String, params: Option<Value>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn window_show(app: tauri::AppHandle, hold: State<'_, FocusHoldState>) {
+fn window_show(
+    app: tauri::AppHandle,
+    launch: State<'_, LaunchContext>,
+    hold: State<'_, FocusHoldState>,
+) {
     hold.hold_for(350);
     if let Some(win) = app.get_webview_window("main") {
+        if launch.mode == "native-app" {
+            apply_exe_window_icon(&win);
+        }
         let _ = win.show();
         let _ = win.set_focus();
     }

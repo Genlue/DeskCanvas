@@ -93,13 +93,20 @@ struct MapsSearchResponse {
 #[serde(rename_all = "camelCase")]
 struct MapsReverseResponse {
     #[serde(default)]
-    ok: bool,
-    #[serde(default)]
     name: String,
     #[serde(default)]
     subtitle: String,
     #[serde(default)]
     region_title: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MapTileItem {
+    key: String,
+    url: String,
+    tx: i64,
+    ty: i64,
+    is_overlay: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -334,6 +341,8 @@ pub fn MapsPage() -> impl IntoView {
     let drag_moved = RwSignal::new(false);
     let drag_start = RwSignal::new((0.0_f64, 0.0_f64));
     let drag_origin_world = RwSignal::new((0.0_f64, 0.0_f64));
+    let drag_offset = RwSignal::new((0.0_f64, 0.0_f64));
+    let last_wheel_ms = RwSignal::new(0.0_f64);
 
     let persist_state = Callback::new(move |_: ()| {
         let state = MapsStateDto {
@@ -620,6 +629,62 @@ pub fn MapsPage() -> impl IntoView {
             .unwrap_or(false)
     });
 
+    let commit_drag_offset = Callback::new(move |_: ()| {
+        let (dx, dy) = drag_offset.get_untracked();
+        if dx.abs() < 0.1 && dy.abs() < 0.1 {
+            return;
+        }
+        let (owx, owy) = drag_origin_world.get_untracked();
+        let z = zoom.get_untracked();
+        let (nlat, nlon) = world_px_to_lat_lon(owx - dx, owy - dy, z);
+        drag_offset.set((0.0, 0.0));
+        center_lat.set(nlat);
+        center_lon.set(nlon);
+    });
+
+    let tile_items = Memo::new(move |_| {
+        let lat = center_lat.get();
+        let lon = center_lon.get();
+        let z = zoom.get();
+        let mode = map_mode.get();
+        let dark = is_dark.get();
+        let (vw, vh) = viewport.get();
+        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+        let max_tile = 1_i64 << z;
+
+        let left_wx = cwx - vw / 2.0;
+        let top_wy = cwy - vh / 2.0;
+        let min_tx = (left_wx / 256.0).floor() as i64 - 1;
+        let max_tx = ((cwx + vw / 2.0) / 256.0).floor() as i64 + 1;
+        let min_ty = ((top_wy / 256.0).floor() as i64 - 1).max(0);
+        let max_ty = (((cwy + vh / 2.0) / 256.0).floor() as i64 + 1).min(max_tile - 1);
+
+        let mut list = Vec::with_capacity(((max_tx - min_tx + 1) * (max_ty - min_ty + 1)) as usize * 2);
+        for ty in min_ty..=max_ty {
+            for tx in min_tx..=max_tx {
+                let wrapped_tx = ((tx % max_tile) + max_tile) % max_tile;
+                let (base_url, overlay_url) = tile_url(&mode, dark, z, wrapped_tx, ty);
+                list.push(MapTileItem {
+                    key: format!("b:{mode}:{dark}:{z}:{tx}:{ty}"),
+                    url: base_url,
+                    tx,
+                    ty,
+                    is_overlay: false,
+                });
+                if let Some(ov) = overlay_url {
+                    list.push(MapTileItem {
+                        key: format!("o:{mode}:{dark}:{z}:{tx}:{ty}"),
+                        url: ov,
+                        tx,
+                        ty,
+                        is_overlay: true,
+                    });
+                }
+            }
+        }
+        list
+    });
+
     view! {
         <div class=move || {
             let mode = map_mode.get();
@@ -637,6 +702,7 @@ pub fn MapsPage() -> impl IntoView {
                     let w = lat_lon_to_world_px(center_lat.get_untracked(), center_lon.get_untracked(), z);
                     drag_origin_world.set(w);
                     drag_start.set((ev.client_x() as f64, ev.client_y() as f64));
+                    drag_offset.set((0.0, 0.0));
                     drag_moved.set(false);
                     dragging.set(true);
                 }
@@ -650,17 +716,28 @@ pub fn MapsPage() -> impl IntoView {
                     if dx.abs() > 3.0 || dy.abs() > 3.0 {
                         drag_moved.set(true);
                     }
-                    let (owx, owy) = drag_origin_world.get_untracked();
-                    let z = zoom.get_untracked();
-                    let (nlat, nlon) = world_px_to_lat_lon(owx - dx, owy - dy, z);
-                    center_lat.set(nlat);
-                    center_lon.set(nlon);
+                    // 仅更新单个 GPU 合成层偏移，零 DOM 重建；长距离拖动每 180px 无缝提交一次以流式加载边缘瓦片
+                    if dx.abs() >= 180.0 || dy.abs() >= 180.0 {
+                        let (owx, owy) = drag_origin_world.get_untracked();
+                        let z = zoom.get_untracked();
+                        let new_wx = owx - dx;
+                        let new_wy = owy - dy;
+                        let (nlat, nlon) = world_px_to_lat_lon(new_wx, new_wy, z);
+                        drag_origin_world.set((new_wx, new_wy));
+                        drag_start.set((ev.client_x() as f64, ev.client_y() as f64));
+                        drag_offset.set((0.0, 0.0));
+                        center_lat.set(nlat);
+                        center_lon.set(nlon);
+                    } else {
+                        drag_offset.set((dx, dy));
+                    }
                 }
                 on:mouseup=move |ev: web_sys::MouseEvent| {
                     if !dragging.get_untracked() {
                         return;
                     }
                     dragging.set(false);
+                    commit_drag_offset.run(());
                     if drag_moved.get_untracked() {
                         let lat = center_lat.get_untracked();
                         let lon = center_lon.get_untracked();
@@ -680,71 +757,78 @@ pub fn MapsPage() -> impl IntoView {
                 on:mouseleave=move |_| {
                     if dragging.get_untracked() {
                         dragging.set(false);
+                        commit_drag_offset.run(());
                         persist_state.run(());
                     }
                 }
                 on:wheel=move |ev: web_sys::WheelEvent| {
                     ev.prevent_default();
                     let dy = ev.delta_y();
-                    if dy < -4.0 {
-                        zoom.update(|z| *z = (*z + 1).min(18));
-                        persist_state.run(());
-                    } else if dy > 4.0 {
-                        zoom.update(|z| *z = (*z - 1).max(3));
-                        persist_state.run(());
+                    if dy.abs() < 4.0 {
+                        return;
                     }
+                    // 110ms 滚轮节流 + 光标锚定缩放，避免触控板/滚轮风暴导致频繁重建瓦片
+                    let now = js_sys::Date::now();
+                    if now - last_wheel_ms.get_untracked() < 110.0 {
+                        return;
+                    }
+                    last_wheel_ms.set(now);
+
+                    let old_z = zoom.get_untracked();
+                    let new_z = if dy < 0.0 { (old_z + 1).min(18) } else { (old_z - 1).max(3) };
+                    if new_z == old_z {
+                        return;
+                    }
+
+                    let (vw, vh) = viewport.get_untracked();
+                    let (cwx, cwy) = lat_lon_to_world_px(center_lat.get_untracked(), center_lon.get_untracked(), old_z);
+                    let mx = ev.client_x() as f64 - vw / 2.0;
+                    let my = ev.client_y() as f64 - vh / 2.0;
+                    let (anchor_lat, anchor_lon) = world_px_to_lat_lon(cwx + mx, cwy + my, old_z);
+                    let (n_ax, n_ay) = lat_lon_to_world_px(anchor_lat, anchor_lon, new_z);
+                    let (nlat, nlon) = world_px_to_lat_lon(n_ax - mx, n_ay - my, new_z);
+
+                    zoom.set(new_z);
+                    center_lat.set(nlat);
+                    center_lon.set(nlon);
                 }
             >
+                <div
+                    class="dc-maps-stage"
+                    style=move || {
+                        let (dx, dy) = drag_offset.get();
+                        format!("transform:translate3d({dx:.1}px,{dy:.1}px,0);")
+                    }
+                >
                 <div class="dc-maps-tiles">
-                    {move || {
-                        let lat = center_lat.get();
-                        let lon = center_lon.get();
-                        let z = zoom.get();
-                        let mode = map_mode.get();
-                        let dark = is_dark.get();
-                        let (vw, vh) = viewport.get();
-                        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
-                        let max_tile = 1_i64 << z;
-
-                        let left_wx = cwx - vw / 2.0;
-                        let top_wy = cwy - vh / 2.0;
-                        let min_tx = (left_wx / 256.0).floor() as i64 - 1;
-                        let max_tx = ((cwx + vw / 2.0) / 256.0).floor() as i64 + 1;
-                        let min_ty = ((top_wy / 256.0).floor() as i64 - 1).max(0);
-                        let max_ty = (((cwy + vh / 2.0) / 256.0).floor() as i64 + 1).min(max_tile - 1);
-
-                        let mut nodes = Vec::new();
-                        for ty in min_ty..=max_ty {
-                            for tx in min_tx..=max_tx {
-                                let wrapped_tx = ((tx % max_tile) + max_tile) % max_tile;
-                                let px = (tx as f64) * 256.0 - left_wx;
-                                let py = (ty as f64) * 256.0 - top_wy;
-                                let (base_url, overlay_url) = tile_url(&mode, dark, z, wrapped_tx, ty);
-                                let style = format!("transform:translate3d({px:.1}px,{py:.1}px,0);");
-                                nodes.push(view! {
-                                    <img
-                                        class="dc-maps-tile"
-                                        src=base_url
-                                        style=style.clone()
-                                        draggable="false"
-                                        alt=""
-                                    />
-                                }.into_any());
-                                if let Some(ov) = overlay_url {
-                                    nodes.push(view! {
-                                        <img
-                                            class="dc-maps-tile dc-maps-tile-overlay"
-                                            src=ov
-                                            style=style
-                                            draggable="false"
-                                            alt=""
-                                        />
-                                    }.into_any());
-                                }
+                    <For
+                        each=move || tile_items.get()
+                        key=|tile| tile.key.clone()
+                        children=move |tile| {
+                            let tx = tile.tx;
+                            let ty = tile.ty;
+                            let cls = if tile.is_overlay { "dc-maps-tile dc-maps-tile-overlay" } else { "dc-maps-tile" };
+                            view! {
+                                <img
+                                    class=cls
+                                    src=tile.url
+                                    decoding="async"
+                                    style=move || {
+                                        let lat = center_lat.get();
+                                        let lon = center_lon.get();
+                                        let z = zoom.get();
+                                        let (vw, vh) = viewport.get();
+                                        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+                                        let px = (tx as f64) * 256.0 - (cwx - vw / 2.0);
+                                        let py = (ty as f64) * 256.0 - (cwy - vh / 2.0);
+                                        format!("transform:translate3d({px:.1}px,{py:.1}px,0);")
+                                    }
+                                    draggable="false"
+                                    alt=""
+                                />
                             }
                         }
-                        nodes.collect_view()
-                    }}
+                    />
                 </div>
 
                 {move || {
@@ -858,6 +942,7 @@ pub fn MapsPage() -> impl IntoView {
                             })
                         }).collect_view()
                     }}
+                </div>
                 </div>
             </div>
 
