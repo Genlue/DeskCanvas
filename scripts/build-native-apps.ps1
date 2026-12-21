@@ -46,19 +46,22 @@ Add-Type -AssemblyName System.Drawing
 
 if (-not ("DeskCanvas.NativeAppStamper" -as [type])) {
     $drawingRefs = if ($PSVersionTable.PSEdition -eq "Core") {
-        $loaded = [AppDomain]::CurrentDomain.GetAssemblies() |
-            Where-Object {
-                -not $_.IsDynamic -and $_.Location -and (
-                    $_.GetName().Name -like "System.Drawing*" -or
-                    $_.GetName().Name -like "System.Private.Windows*" -or
-                    $_.GetName().Name -in @("System.Collections", "System.Runtime", "System.Runtime.InteropServices")
-                )
-            } |
-            ForEach-Object { $_.Location }
+        $coreDir = Split-Path ([object].Assembly.Location) -Parent
         $drawingDir = Split-Path ([System.Drawing.Bitmap].Assembly.Location) -Parent
-        $siblings = Get-ChildItem -Path $drawingDir -Filter "System.Private.Windows*.dll" -ErrorAction SilentlyContinue |
+        $gdiDlls = Get-ChildItem -Path $drawingDir -Filter "System.Drawing*.dll" -ErrorAction SilentlyContinue |
             ForEach-Object { $_.FullName }
-        @($loaded + $siblings | Where-Object { $_ } | Select-Object -Unique)
+        $winDlls = Get-ChildItem -Path $drawingDir -Filter "System.Private.Windows*.dll" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }
+        $coreDlls = @(
+            [object].Assembly.Location,
+            (Join-Path $coreDir "System.Runtime.dll"),
+            (Join-Path $coreDir "System.Collections.dll"),
+            (Join-Path $coreDir "System.Runtime.InteropServices.dll"),
+            (Join-Path $coreDir "netstandard.dll"),
+            [System.Drawing.Bitmap].Assembly.Location,
+            [System.Drawing.RectangleF].Assembly.Location
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        @($coreDlls + $gdiDlls + $winDlls | Where-Object { $_ } | Select-Object -Unique)
     } else {
         @("System.Drawing")
     }
