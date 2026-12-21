@@ -227,13 +227,13 @@ public sealed partial class GlassUiBridgeService
     private JsonObject OpenSystemUrl(string? urlOrKind)
     {
         var baseUpdate = appSettingsProvider.Get().EffectiveUpdateUrl;
-        var repoRoot = baseUpdate.Contains("/releases", StringComparison.OrdinalIgnoreCase)
-            ? baseUpdate[..baseUpdate.IndexOf("/releases", StringComparison.OrdinalIgnoreCase)]
-            : baseUpdate;
+        var repoRoot = ResolveRepositoryWebUrl(baseUpdate);
 
         var target = urlOrKind switch
         {
-            "releases" => baseUpdate,
+            // The configured update source is the api.github.com releases JSON endpoint by default;
+            // "releases"/"repo" belong to the human-facing repository page, never the raw API URL.
+            "releases" => repoRoot,
             "repo" => repoRoot,
             "issues" => repoRoot.TrimEnd('/') + "/issues",
             "upstream" => "https://github.com/creewick/uWidgets",
@@ -250,6 +250,42 @@ public sealed partial class GlassUiBridgeService
         {
             return new JsonObject { ["opened"] = false, ["error"] = ex.Message };
         }
+    }
+
+    /// <summary>
+    /// Converts the configured update source into the browser-facing GitHub repository URL.
+    /// <c>https://api.github.com/repos/{owner}/{repo}/releases/latest</c> and
+    /// <c>https://github.com/{owner}/{repo}/releases/...</c> both map to
+    /// <c>https://github.com/{owner}/{repo}</c>.
+    /// </summary>
+    private static string ResolveRepositoryWebUrl(string? updateUrl)
+    {
+        const string fallback = "https://github.com/Genlue/DeskCanvas";
+        if (string.IsNullOrWhiteSpace(updateUrl)) return fallback;
+
+        var raw = updateUrl.Trim();
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return fallback;
+
+        if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var segs = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length >= 3 && segs[0].Equals("repos", StringComparison.OrdinalIgnoreCase))
+                return $"https://github.com/{segs[1]}/{segs[2]}";
+            return fallback;
+        }
+
+        if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var segs = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length >= 2)
+                return $"https://github.com/{segs[0]}/{segs[1]}";
+            return fallback;
+        }
+
+        // Non-GitHub custom source: drop any releases API/page suffix.
+        var idx = raw.IndexOf("/releases", StringComparison.OrdinalIgnoreCase);
+        return idx > "https://".Length ? raw[..idx] : raw;
     }
 
     private static JsonArray GetRunningProcesses()

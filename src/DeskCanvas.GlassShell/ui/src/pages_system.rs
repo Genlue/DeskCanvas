@@ -235,29 +235,6 @@ pub fn GeneralPage(
                         })
                     />
                 </SettingRow>
-                <SettingRow label="版本更新" wide=true>
-                    <Cluster class="l-row--2">
-                        {move || {
-                            let st = settings.get().advanced.last_update_status;
-                            if !st.is_empty() {
-                                view! { <Badge label=st variant=BadgeVariant::Neutral /> }.into_any()
-                            } else {
-                                view! { <span /> }.into_any()
-                            }
-                        }}
-                        <Button
-                            label="打开 Releases"
-                            icon=IconName::EXTERNAL_LINK
-                            variant=ButtonVariant::Secondary
-                            size=Size::Sm
-                            on_click=Callback::new(move |_| {
-                                spawn_local(async move {
-                                    let _ = ipc_call::<Value>("system.openUrl", serde_json::json!({ "url": "releases" })).await;
-                                });
-                            })
-                        />
-                    </Cluster>
-                </SettingRow>
             </Card>
         </Stack>
     }
@@ -2485,8 +2462,57 @@ pub fn ProfilesPage(
 // ============================================================================
 // 7. 关于 (About) — 1:1 with About.axaml
 // ============================================================================
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckResultDto {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    latest_version: String,
+    #[serde(default)]
+    settings: Option<SettingsSnapshot>,
+}
+
 #[component]
 pub fn AboutPage(settings: RwSignal<SettingsSnapshot>) -> impl IntoView {
+    let checking_update = RwSignal::new(false);
+
+    let check_update = Callback::new(move |_: ()| {
+        if checking_update.get_untracked() {
+            return;
+        }
+        checking_update.set(true);
+        spawn_local(async move {
+            match ipc_call::<UpdateCheckResultDto>("update.check", serde_json::json!({})).await {
+                Ok(res) => {
+                    if let Some(next) = res.settings {
+                        settings.set(next);
+                    }
+                    match res.status.as_str() {
+                        "UpdateAvailable" => {
+                            let msg = if res.latest_version.is_empty() {
+                                "发现新版本".to_string()
+                            } else {
+                                format!("发现新版本 v{}", res.latest_version)
+                            };
+                            toast_with(msg, Tone::Success, None);
+                        }
+                        "UpToDate" => {
+                            toast_with("已是最新版本", Tone::Success, None);
+                        }
+                        _ => {
+                            toast_with("检查更新失败，请检查网络或代理设置", Tone::Danger, None);
+                        }
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("检查更新失败：{e}"), Tone::Danger, None);
+                }
+            }
+            checking_update.set(false);
+        });
+    });
+
     view! {
         <Stack>
             <SectionTitle>"应用概览"</SectionTitle>
@@ -2503,6 +2529,41 @@ pub fn AboutPage(settings: RwSignal<SettingsSnapshot>) -> impl IntoView {
                             view! { <Badge label=lbl variant=BadgeVariant::Accent /> }
                         }}
                         <Badge label="GlassDesign v0.15" variant=BadgeVariant::Neutral />
+                    </Cluster>
+                </Row>
+                <Row
+                    label="版本更新"
+                    hint="检查是否有新版本，或前往 GitHub 仓库查看发布"
+                    wide=true
+                >
+                    <Cluster class="l-row--2">
+                        {move || {
+                            let st = settings.get().advanced.last_update_status;
+                            if !st.is_empty() {
+                                view! { <Badge label=st variant=BadgeVariant::Neutral /> }.into_any()
+                            } else {
+                                view! { <span /> }.into_any()
+                            }
+                        }}
+                        <Button
+                            label="检查更新"
+                            icon=IconName::REFRESH_CW
+                            variant=ButtonVariant::Primary
+                            size=Size::Sm
+                            disabled=Signal::derive(move || checking_update.get())
+                            on_click=check_update
+                        />
+                        <Button
+                            label="打开 GitHub"
+                            icon=IconName::EXTERNAL_LINK
+                            variant=ButtonVariant::Secondary
+                            size=Size::Sm
+                            on_click=Callback::new(move |_| {
+                                spawn_local(async move {
+                                    let _ = ipc_call::<Value>("system.openUrl", serde_json::json!({ "url": "repo" })).await;
+                                });
+                            })
+                        />
                     </Cluster>
                 </Row>
                 <Row

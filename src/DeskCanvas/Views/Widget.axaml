@@ -149,8 +149,9 @@
                 Angle="{Binding HighlightAngle, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                 IsVisible="{Binding ShowsSpecularHighlight, RelativeSource={RelativeSource AncestorType=views:Widget}}" />
 
-        <!-- 全彩切液态玻璃过渡快照层：在 LiquidGlassSurface 异步算好真实玻璃帧前定格全彩卡片原貌，
-             避免底色先变透明/纯白闪烁；玻璃发布首帧后立刻原子撤掉。 -->
+        <!-- 全彩切液态玻璃过渡快照层：在 LiquidGlassSurface 异步算好真实玻璃帧前，用设置提交前
+             定格的全彩卡片像素整张盖住卡片；（快照必须在主题变更前取，否则 Flush 组件按新材质
+             重绘出的透明底内容会与实时内容重影）。玻璃发布首帧后立刻原子撤掉。 -->
         <Image x:Name="ColorfulHoldOverlay"
                Margin="{Binding WidgetMargin, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                Stretch="Fill"

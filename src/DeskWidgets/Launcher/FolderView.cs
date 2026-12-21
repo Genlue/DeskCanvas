@@ -222,6 +222,23 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         return Math.Max(120, hostW - pad * 2 - 4);
     }
 
+    private double ComputeTileWidth(double availW, int cols)
+    {
+        // Tile widths are floored to whole DEVICE pixels, not just whole DIPs: Avalonia's layout
+        // rounding snaps every tile's explicit Width to the pixel grid, so a fractional-DPI
+        // width such as 360 / 4 = 90 DIP at 125 % (112.5 px) rounds up to 113 px. `cols` tiles
+        // then measure 452 px > 450 px available and the WrapPanel pushes the last tile onto
+        // the next row — the "set 4 columns, still get 3" bug. Flooring in device-pixel space
+        // keeps `cols × tileWidth ≤ availWidth` after rounding at every scale factor.
+        int safeCols = Math.Max(1, cols);
+        double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        if (!(scale > 0) || double.IsInfinity(scale)) scale = 1.0;
+
+        double devicePx = Math.Floor(availW * scale / safeCols);
+        double tileW = devicePx / scale;
+        return Math.Max(16, tileW);
+    }
+
     private void SyncWatcher()
     {
         var path = model.WatchFolder?.Trim();
@@ -395,7 +412,7 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         int cols = model.Columns > 0
             ? Math.Clamp(model.Columns, 1, 12)
             : Math.Max(2, (int)Math.Floor(availW / (iconSize + 30)));
-        double tileW = Math.Max(16, Math.Floor(availW / cols));
+        double tileW = ComputeTileWidth(availW, cols);
         int rows = Math.Max(1, (int)Math.Ceiling(count / (double)cols));
 
         double lineH = Math.Ceiling(fontSize * 1.4);

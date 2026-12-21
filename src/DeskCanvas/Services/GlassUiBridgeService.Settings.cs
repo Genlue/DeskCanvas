@@ -443,4 +443,26 @@ public sealed partial class GlassUiBridgeService
         return BuildSettingsSnapshot();
     }
 
+    /// <summary>
+    /// Manual "check for updates" action triggered from the settings shell (About page).
+    /// Queries the configured update source with the current proxy settings, persists the
+    /// outcome summary so the status badge refreshes, and opens the update popup when a
+    /// newer release is found.
+    /// </summary>
+    private async Task<JsonNode> CheckForUpdatesForShellAsync()
+    {
+        var (info, result) = await updateService.CheckForUpdatesDetailedAsync(isManual: true).ConfigureAwait(false);
+        if (result == UpdateCheckResult.UpdateAvailable && info != null)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => new global::DeskCanvas.Views.UpdatePopup(info, updateService).Show());
+        }
+
+        return new JsonObject
+        {
+            ["status"] = result.ToString(),
+            ["latestVersion"] = info?.Version.ToString() ?? string.Empty,
+            ["settings"] = BuildSettingsSnapshot(),
+        };
+    }
+
 }

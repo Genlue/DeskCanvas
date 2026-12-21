@@ -163,6 +163,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
     private readonly DisplayMonitorService displayMonitor;
     private readonly WidgetFactory widgetFactory;
     private readonly ProfileService profileService;
+    private readonly UpdateService updateService;
     private readonly Func<SettingsWindow> legacySettingsFallback;
     private readonly NativeAppsService nativeApps = new();
     private readonly object shellProcessesLock = new();
@@ -181,6 +182,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         DisplayMonitorService displayMonitor,
         WidgetFactory widgetFactory,
         ProfileService profileService,
+        UpdateService updateService,
         Func<SettingsWindow> legacySettingsFallback)
     {
         this.appSettingsProvider = appSettingsProvider;
@@ -191,6 +193,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         this.displayMonitor = displayMonitor;
         this.widgetFactory = widgetFactory;
         this.profileService = profileService;
+        this.updateService = updateService;
         this.legacySettingsFallback = legacySettingsFallback;
     }
 
@@ -577,6 +580,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "region.search" => await SearchRegionAsync(@params?["query"]?.GetValue<string>()).ConfigureAwait(false),
                 "region.setDefault" => await SetDefaultRegionAsync(@params).ConfigureAwait(false),
                 "region.clearDefault" => await ClearDefaultRegionAsync().ConfigureAwait(false),
+                "update.check" => await CheckForUpdatesForShellAsync().ConfigureAwait(false),
                 _ when nativeApps.CanHandle(method) => await nativeApps.HandleAsync(method, @params).ConfigureAwait(false),
                 _ => throw new InvalidOperationException($"Unknown IPC method: {method}"),
             };

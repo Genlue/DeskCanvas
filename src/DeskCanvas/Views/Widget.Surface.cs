@@ -271,8 +271,81 @@ public partial class Widget
     /// </summary>
     private bool _lastWasColorful;
     private RenderTargetBitmap? _heldColorfulSnapshot;
+    private RenderTargetBitmap? _pendingColorfulSnapshot;
     private DispatcherTimer? _colorfulToGlassHoldTimer;
     private bool _waitingForGlassPublish;
+
+    /// <summary>
+    /// True when the hosted view opts into the FullColor glass outer frame (e.g. the circular
+    /// clock): its card stays transparent in both materials, the glass layer is already visible
+    /// before the switch and only the content changes. A held card snapshot would therefore be
+    /// a transparent copy of that content drawn over the live content — double exposure — so
+    /// these widgets switch without a hold.
+    /// </summary>
+    private bool ContentUsesGlassFrame =>
+        ContentPresenter?.Content is IWidgetSurfaceHints { UsesGlassFrameInColorful: true };
+
+    private bool CanHoldColorfulCard => !isFrameless && !IsStackWidget && !ContentUsesGlassFrame;
+
+    /// <summary>
+    /// Capture the still-live FullColor card before the settings provider commits the new theme.
+    /// <para>
+    /// The hold used to render its snapshot from <c>RefreshThemeVisuals</c>, i.e. <b>after</b>
+    /// <c>DataChanged</c>: by then the provider already reports the LiquidGlass theme, so
+    /// Flush widgets (they self-paint their rounded card from the live theme) re-rendered into
+    /// the snapshot with no background at all. The overlay was then a transparent copy of the
+    /// new content on top of the live content — the transient double exposure / duplicated,
+    /// offset text when switching away from FullColor. <c>DataChanging</c> fires before the
+    /// commit, while provider, styles and content still render the old FullColor card, so the
+    /// captured pixels are the card actually on screen.
+    /// </para>
+    /// </summary>
+    private void OnAppSettingsChanging(object? sender, AppSettings? oldData, AppSettings newData)
+    {
+        if (tornDown) return;
+
+        DiscardPendingColorfulSnapshot();
+
+        // Focus-link driven swaps do not pass through a settings save; they simply skip the
+        // hold (no stale snapshot can be captured after the theme already changed).
+        var capture = oldData?.Theme.IsColorful == true
+            && newData.Theme.UsesRenderedGlass
+            && CanHoldColorfulCard
+            && GlassMaterial.IsColorful
+            && Dispatcher.UIThread.CheckAccess();
+        if (!capture) return;
+
+        _pendingColorfulSnapshot = CaptureColorfulSnapshot();
+    }
+
+    private void DiscardPendingColorfulSnapshot()
+    {
+        if (_pendingColorfulSnapshot == null) return;
+        try { _pendingColorfulSnapshot.Dispose(); } catch { }
+        _pendingColorfulSnapshot = null;
+    }
+
+    private RenderTargetBitmap? CaptureColorfulSnapshot()
+    {
+        if (Border == null) return null;
+        var w = Border.Bounds.Width > 0 ? Border.Bounds.Width : Border.Width;
+        var h = Border.Bounds.Height > 0 ? Border.Bounds.Height : Border.Height;
+        if (!double.IsFinite(w) || !double.IsFinite(h) || w < 2 || h < 2) return null;
+
+        try
+        {
+            var scale = RenderScaling > 0 ? RenderScaling : 1.0;
+            var pxW = Math.Max(1, (int)Math.Ceiling(w * scale));
+            var pxH = Math.Max(1, (int)Math.Ceiling(h * scale));
+            var snapshot = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
+            snapshot.Render(Border);
+            return snapshot;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public void RefreshFromIpc()
     {
@@ -324,23 +397,26 @@ public partial class Widget
             try { _heldColorfulSnapshot.Dispose(); } catch { }
             _heldColorfulSnapshot = null;
         }
+        DiscardPendingColorfulSnapshot();
     }
 
     private bool TryBeginColorfulHold()
     {
         if (Border == null || ColorfulHoldOverlay == null) return false;
+        var snapshot = _pendingColorfulSnapshot;
+        _pendingColorfulSnapshot = null;
+        if (snapshot == null) return false;
+
         var w = Border.Bounds.Width > 0 ? Border.Bounds.Width : Border.Width;
         var h = Border.Bounds.Height > 0 ? Border.Bounds.Height : Border.Height;
-        if (!double.IsFinite(w) || !double.IsFinite(h) || w < 2 || h < 2) return false;
+        if (!double.IsFinite(w) || !double.IsFinite(h) || w < 2 || h < 2)
+        {
+            try { snapshot.Dispose(); } catch { }
+            return false;
+        }
 
         try
         {
-            var scale = RenderScaling > 0 ? RenderScaling : 1.0;
-            var pxW = Math.Max(1, (int)Math.Ceiling(w * scale));
-            var pxH = Math.Max(1, (int)Math.Ceiling(h * scale));
-            var snapshot = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            snapshot.Render(Border);
-
             CancelColorfulHold();
             _heldColorfulSnapshot = snapshot;
             var r = Radius.TopLeft;
@@ -353,6 +429,11 @@ public partial class Widget
         }
         catch
         {
+            if (ReferenceEquals(_heldColorfulSnapshot, snapshot)) _heldColorfulSnapshot = null;
+            ColorfulHoldOverlay.IsVisible = false;
+            ColorfulHoldOverlay.Source = null;
+            ColorfulHoldOverlay.Clip = null;
+            try { snapshot.Dispose(); } catch { }
             return false;
         }
     }
@@ -362,14 +443,14 @@ public partial class Widget
         var curTheme = GlassMaterial;
         bool isNowColorful = curTheme.IsColorful;
         bool isNowGlass = curTheme.UsesRenderedGlass;
-        bool colorfulToGlass = _lastWasColorful && isNowGlass && !isFrameless && !IsStackWidget;
+        bool colorfulToGlass = _lastWasColorful && isNowGlass && CanHoldColorfulCard;
         _lastWasColorful = isNowColorful;
 
         if (colorfulToGlass && TryBeginColorfulHold())
         {
-            // 先定格当前真实全彩卡片的像素，再在下方同步切换到液态玻璃并立刻触发采样渲染；
-            // 待 LiquidGlassSurface 发布真实玻璃首帧后再原子撤掉全彩快照（260ms 兜底超时），
-            // 彻底避免纯白/透明过渡闪烁。
+            // 用变更前定格的真实全彩卡片像素先盖住卡片，再在下方同步切换到液态玻璃并立刻触发
+            // 采样渲染；待 LiquidGlassSurface 发布真实玻璃首帧后再原子撤掉全彩快照（260ms 兜底
+            // 超时），彻底避免透明/纯白过渡闪烁，也不会把内容重影叠到新玻璃上。
             if (GlassSurface != null)
             {
                 _waitingForGlassPublish = true;
@@ -593,6 +674,7 @@ public partial class Widget
         if (ContextMenu != null)
             ContextMenu.Opened -= OnContextMenuOpened;
         widgetLayoutProvider.DataChanged -= OnWidgetLayoutUpdated;
+        appSettingsProvider.DataChanging -= OnAppSettingsChanging;
         appSettingsProvider.DataChanged -= OnAppSettingsUpdated;
         layoutProvider.DataChanged -= OnLayoutDataUpdated;
         profileService.ActiveProfileChanged -= OnProfilesChanged;

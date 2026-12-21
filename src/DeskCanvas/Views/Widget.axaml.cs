@@ -171,6 +171,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         StopPlacementFlight();
         displayMonitor.ScreensChanged -= RestoreWhenScreenReady;
         widgetLayoutProvider.DataChanged -= OnWidgetLayoutUpdated;
+        appSettingsProvider.DataChanging -= OnAppSettingsChanging;
         appSettingsProvider.DataChanged -= OnAppSettingsUpdated;
         layoutProvider.DataChanged -= OnLayoutDataUpdated;
         profileService.ActiveProfileChanged -= OnProfilesChanged;
@@ -345,6 +346,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         if (OperatingSystem.IsWindows())
             Win32Properties.AddWndProcHookCallback(this, OnWidgetWndProc);
         widgetLayoutProvider.DataChanged += OnWidgetLayoutUpdated;
+        appSettingsProvider.DataChanging += OnAppSettingsChanging;
         appSettingsProvider.DataChanged += OnAppSettingsUpdated;
         layoutProvider.DataChanged += OnLayoutDataUpdated;
         profileService.ActiveProfileChanged += OnProfilesChanged;
