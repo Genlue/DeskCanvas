@@ -44,4 +44,10 @@ public interface IWidgetSurfaceHints
     /// </para>
     /// </summary>
     bool AllowsCardOverflow => false;
+
+    /// <summary>
+    /// 全彩（Colorful）模式下是否在卡片底层启用液态玻璃外框（例如 macOS 同款圆形表盘：
+    /// 表盘本体保持实色，表盘圆周与卡片圆角之间的四角留白区域由真实液态玻璃渲染）。
+    /// </summary>
+    bool UsesGlassFrameInColorful => false;
 }

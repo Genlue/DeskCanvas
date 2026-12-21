@@ -362,6 +362,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
                     ContextMenu.Clip = new RectangleGeometry(
                         new Rect(0, 0, bounds.Width, bounds.Height),
                         ContextMenuCornerRadius, ContextMenuCornerRadius);
+                    ApplyContextMenuPopupRegion(ContextMenu);
                 }
             });
         }
@@ -581,7 +582,91 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     }
 
     public bool ShowEditButton => editWidgetWindow != null;
-    public string Edit => $"{Locale.Widget_Edit} \"{widgetLayoutProvider.Get().Type}\"";
+    public string Edit => $"{Locale.Widget_Edit} \"{LocalizedDisplayName}\"";
+    public string CurrentStackedChildTitle => StackWidget?.CurrentChildTitle ?? string.Empty;
+
+    public string LocalizedDisplayName
+    {
+        get
+        {
+            var layout = widgetLayoutProvider.Get();
+            var provider = App.Services?.GetService(typeof(IAssemblyProvider)) as IAssemblyProvider;
+            return GlassUiBridgeService.ResolveLocalizedWidgetLabelStatic(provider, layout.Type, layout.SubType).Title;
+        }
+    }
+
+    public Theme GetContextMenuGlassMaterial()
+    {
+        var baseTheme = GlassMaterial;
+        var lg = (baseTheme.LiquidGlass ?? new LiquidGlassSettings()) with
+        {
+            Clarity = 100,
+            FaceOpacity = 100,
+        };
+        return (baseTheme with
+        {
+            Surface = SurfaceStyle.LiquidGlass,
+            WidgetStyle = WidgetStyle.Clear,
+            LiquidGlass = lg,
+        }).NormalizeForSurface();
+    }
+
+    public bool IsFreeformSpanWidget =>
+        ContentPresenter?.Content?.GetType().Name is "FolderView" or "BigFolderView" or "MacOSFolderView" or "MacOSBigFolderView"
+        || widgetLayoutProvider.Get().SubType is "FolderView" or "BigFolderView" or "MacOSFolderView" or "MacOSBigFolderView";
+
+    public IReadOnlyList<(int Columns, int Rows, string Label)> GetContextMenuSizeOptions()
+    {
+        if (IsFreeformSpanWidget)
+            return [];
+
+        var supported = new HashSet<(int, int)>();
+        if (FixedSizeWidget is { } fixedWidget)
+        {
+            foreach (var s in fixedWidget.PresetSpans) supported.Add(s);
+            foreach (var s in fixedWidget.AllowedBaseSpans) supported.Add(s);
+        }
+        else if (IsMapWidget)
+        {
+            supported.Add((2, 2));
+            supported.Add((4, 2));
+            supported.Add((4, 4));
+        }
+
+        var ordered = new (int C, int R, string Label)[]
+        {
+            (1, 1, "极小"),
+            (2, 2, "小"),
+            (4, 2, "中"),
+            (4, 4, "大"),
+            (8, 4, "超大"),
+            (4, 8, "超大竖排"),
+        };
+
+        var result = new List<(int, int, string)>();
+        if (supported.Count > 0)
+        {
+            foreach (var (c, r, label) in ordered)
+            {
+                if (supported.Contains((c, r)))
+                    result.Add((c, r, label));
+            }
+            foreach (var (c, r) in supported.OrderBy(x => x.Item1 * x.Item2).ThenBy(x => x.Item1))
+            {
+                if (!result.Any(x => x.Item1 == c && x.Item2 == r))
+                    result.Add((c, r, $"{c}×{r}"));
+            }
+        }
+        else
+        {
+            result.Add((2, 2, "小"));
+            result.Add((4, 2, "中"));
+            result.Add((4, 4, "大"));
+            result.Add((4, 8, "超大竖排"));
+        }
+
+        return result;
+    }
 
     public bool IsStackWidget =>
         StackWidget != null
@@ -741,12 +826,38 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     }
 
     /// <summary>
-    /// True when the card is drawn by the app itself from a desktop snapshot
-    /// (液态玻璃 / 柔光玻璃), so the <see cref="Controls.LiquidGlassSurface"/> layer is shown
-    /// and the plain card background must stay transparent. Frameless widgets render
-    /// their own glyph material instead.
+    /// True when a FullColor widget opts into a macOS-style liquid-glass outer frame
+    /// (e.g. circular Analog Clock whose 4 corners around the dial are refractive glass).
     /// </summary>
-    public bool ShowsGlassMaterial => !isFrameless && GlassMaterial.UsesRenderedGlass;
+    private bool UsesColorfulGlassFrame =>
+        !isFrameless
+        && GlassMaterial.IsColorful
+        && ContentPresenter?.Content is IWidgetSurfaceHints { UsesGlassFrameInColorful: true };
+
+    /// <summary>
+    /// Material handed to <see cref="Controls.LiquidGlassSurface"/>. When a FullColor widget
+    /// requests a glass outer frame, synthesizes a LiquidGlass material inheriting the user's
+    /// current optical parameters and light/dark mode.
+    /// </summary>
+    public Theme SurfaceGlassMaterial
+    {
+        get
+        {
+            var mat = GlassMaterial;
+            if (!UsesColorfulGlassFrame || mat.UsesRenderedGlass) return mat;
+            return (mat with
+            {
+                Surface = SurfaceStyle.LiquidGlass,
+                WidgetStyle = WidgetStyle.Clear,
+            }).NormalizeForSurface();
+        }
+    }
+
+    /// <summary>
+    /// True when the card (or its outer frame in FullColor) is drawn by
+    /// <see cref="Controls.LiquidGlassSurface"/>.
+    /// </summary>
+    public bool ShowsGlassMaterial => !isFrameless && (GlassMaterial.UsesRenderedGlass || UsesColorfulGlassFrame);
 
     private DeskCanvas.Core.Interfaces.IStackWidget? activeStackWidget;
 
@@ -974,10 +1085,10 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     /// so the host overlays the same highlight they used to get from 描边.
     /// </summary>
     public bool ShowsSpecularHighlight =>
-        !isFrameless && !IsStackWidget && !GlassMaterial.UsesRenderedGlass && !GlassMaterial.UseNativeFrame;
+        !isFrameless && !IsStackWidget && !GlassMaterial.UsesRenderedGlass && !UsesColorfulGlassFrame && !GlassMaterial.UseNativeFrame;
 
-    /// <summary>Rim strength, the same 0-100 高光 value the liquid-glass shader reads.</summary>
-    public double HighlightStrength => GlassMaterial.EffectiveLiquidGlass.Highlight;
+    /// <summary>Independent FullColor top/bottom edge glow strength (0–200%, 100% = 1.0× reference).</summary>
+    public double HighlightStrength => GlassMaterial.EffectiveFullColorHighlight;
 
     /// <summary>Rim light direction in degrees, shared with the liquid-glass shader.</summary>
     public double HighlightAngle => GlassMaterial.EffectiveLiquidGlass.HighlightAngle;
@@ -991,35 +1102,70 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
 
     public Thickness WidgetMargin => isFrameless ? new Thickness(0) : new Thickness(EffectiveMargin);
 
+    private static readonly IBrush DefaultColorfulLightBrush = new LinearGradientBrush
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops =
+        {
+            new GradientStop(Color.Parse("#FFFFFF"), 0.0),
+            new GradientStop(Color.Parse("#F4F5F7"), 1.0),
+        }
+    };
+
+    private static readonly IBrush DefaultColorfulDarkBrush = new LinearGradientBrush
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops =
+        {
+            new GradientStop(Color.Parse("#242428"), 0.0),
+            new GradientStop(Color.Parse("#1A1A1D"), 1.0),
+        }
+    };
+
     public IBrush WidgetCardBackground
     {
         get
         {
             if (isFrameless || IsStackWidget) return Brushes.Transparent;
+            if (_holdColorfulBackdrop && _heldColorfulBrush != null) return _heldColorfulBrush;
             var theme = GlassMaterial;
             var variant = ActualThemeVariant;
             if (theme.IsColorful)
             {
+                // macOS-style partial liquid glass in FullColor (e.g. circular clock corners):
+                // keep card background transparent so LiquidGlassSurface shows around the dial.
+                if (UsesColorfulGlassFrame) return Brushes.Transparent;
+
                 // 可选外观提示（W10 §9.1）：内容视图通过 IWidgetSurfaceHints 声明自己的
                 // Colorful 卡片画刷资源键，宿主从该组件自己的资源上下文按明暗变体解析；
                 // 不再按视图类型名（Forecast/ProgressView…）分支。键解析不到（或内容
-                // 未实现接口，包括旧版 DLL）自然退回下方 WidgetBackground 通用回退。
-                if (ContentPresenter?.Content is IWidgetSurfaceHints hints
-                    && hints.ColorfulBackgroundResourceKey is { Length: > 0 } key
-                    && ContentPresenter.Content is Control hintedHost
-                    && ThemeScopeResolver.TryFindResource<IBrush>(hintedHost, key, variant, out var hintedBrush)
-                    && hintedBrush != null)
+                // 未实现接口，包括旧版 DLL）自然退回下方通用 macOS 细腻质感渐变。
+                if (ContentPresenter?.Content is IWidgetSurfaceHints hints)
                 {
-                    return hintedBrush;
+                    if (hints.ColorfulBackgroundResourceKey is { Length: > 0 } key
+                        && ContentPresenter.Content is Control hintedHost
+                        && ThemeScopeResolver.TryFindResource<IBrush>(hintedHost, key, variant, out var hintedBrush)
+                        && hintedBrush != null)
+                    {
+                        return hintedBrush;
+                    }
+
+                    // Full-bleed self-painted Flush cards (e.g. macOS widgets) draw their own
+                    // rounded background inside Render(). Returning Transparent here prevents a
+                    // white host Border behind them from bleeding out as a 1px white AA halo.
+                    if (hints.ColorfulBackgroundResourceKey == null
+                        && ContentPresenter.Content is Control flushHost
+                        && flushHost.Classes.Contains("Flush"))
+                    {
+                        return Brushes.Transparent;
+                    }
                 }
 
-                // Explicit fallback guarantee for 多彩: pure white (light) / charcoal (dark) —
-                // the palette's own WidgetBackground values, computed here rather than read
-                // from the resource: with several surface dictionaries loaded at once
-                // (per-state materials) another material's WidgetBackground could shadow it.
                 return variant == Avalonia.Styling.ThemeVariant.Dark
-                    ? new SolidColorBrush(ColorfulCardBackgroundDark)
-                    : Brushes.White;
+                    ? DefaultColorfulDarkBrush
+                    : DefaultColorfulLightBrush;
             }
 
             // Rendered glass (液态玻璃 / 新液态玻璃): the card stays transparent — the
@@ -1073,7 +1219,45 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         : WindowDecorations.None;
 
     public bool WidgetExtendClientArea => GlassMaterial.UseNativeFrame;
-    public void EditWidget() => editWidgetWindow?.Invoke().Show();
+    public void EditWidget()
+    {
+        var id = widgetLayoutProvider.Get().InstanceId;
+        if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell
+            && id != Guid.Empty
+            && glassShell.TryOpenWidgetSettings(id.ToString()))
+        {
+            return;
+        }
+        editWidgetWindow?.Invoke().Show();
+    }
+
+    public Guid WidgetInstanceId => widgetLayoutProvider.Get().InstanceId;
+
+    public void OpenNativeEditWidget() => editWidgetWindow?.Invoke().Show();
+
+    public (int Columns, int Rows) ResizeFromIpc(int columns, int rows)
+    {
+        var c = Math.Clamp(columns, 1, 24);
+        var r = Math.Clamp(rows, 1, 24);
+        if (FixedSizeWidget is { } fixedWidget && !fixedWidget.IsAllowedSpan(c, r))
+        {
+            (c, r) = fixedWidget.SnapSpan(c, r);
+        }
+        ApplySpan(c, r);
+        return (c, r);
+    }
+
+    public void ApplySettingsFromIpc(System.Text.Json.JsonElement settings)
+    {
+        var current = widgetLayoutProvider.Get();
+        widgetLayoutProvider.Save(current with { Settings = settings.Clone() });
+    }
+
+    public void RemoveFromIpc()
+    {
+        widgetLayoutProvider.Remove();
+        Close();
+    }
 
     private IFixedSizeWidget? FixedSizeWidget => ContentPresenter.Content as IFixedSizeWidget;
     public bool IsFixedWidget => FixedSizeWidget != null;
@@ -1138,13 +1322,13 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     // buttons keep every click an ordinary menu-item click, which StaysOpenOnClick holds open
     // (and the popup never changes size, so nothing is re-placed under the pointer).
 
-    private void OnSizeColumnsDecrease(object? sender, RoutedEventArgs e) => StepSpan(rows: false, delta: -1);
+    private void OnSizeColumnsDecrease(object? sender, RoutedEventArgs e) { e.Handled = true; StepSpan(rows: false, delta: -1); }
 
-    private void OnSizeColumnsIncrease(object? sender, RoutedEventArgs e) => StepSpan(rows: false, delta: 1);
+    private void OnSizeColumnsIncrease(object? sender, RoutedEventArgs e) { e.Handled = true; StepSpan(rows: false, delta: 1); }
 
-    private void OnSizeRowsDecrease(object? sender, RoutedEventArgs e) => StepSpan(rows: true, delta: -1);
+    private void OnSizeRowsDecrease(object? sender, RoutedEventArgs e) { e.Handled = true; StepSpan(rows: true, delta: -1); }
 
-    private void OnSizeRowsIncrease(object? sender, RoutedEventArgs e) => StepSpan(rows: true, delta: 1);
+    private void OnSizeRowsIncrease(object? sender, RoutedEventArgs e) { e.Handled = true; StepSpan(rows: true, delta: 1); }
 
     /// <summary>One −/+ step on the given axis.</summary>
     private void StepSpan(bool rows, int delta)
@@ -1191,11 +1375,19 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
 
         if (FixedSizeWidget is { } fixedWidget)
         {
-            var isSquareLattice = fixedWidget.AllowedBaseSpans.Contains((1, 1))
-                                  || fixedWidget.AllowedBaseSpans.Contains((2, 2));
-            var snapped = isSquareLattice
-                ? fixedWidget.SnapSpan(columns, columns)
-                : fixedWidget.SnapSpan(columns, rows);
+            (int Columns, int Rows) snapped;
+            if (fixedWidget.IsAllowedSpan(columns, rows))
+            {
+                snapped = (columns, rows);
+            }
+            else
+            {
+                var isSquareOnly = fixedWidget.AllowedBaseSpans.Count > 0
+                                   && fixedWidget.AllowedBaseSpans.All(s => s.Columns == s.Rows);
+                snapped = isSquareOnly
+                    ? fixedWidget.SnapSpan(columns, columns)
+                    : fixedWidget.SnapSpan(columns, rows);
+            }
             if (snapped.Columns == currentColumns && snapped.Rows == currentRows) return;
             _ = Resize(snapped.Columns, snapped.Rows, afterInputEvent);
             return;
@@ -1205,7 +1397,13 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         _ = Resize(columns, rows, afterInputEvent);
     }
 
-    public void OpenSettings() => settingsWindow.Invoke().ShowAndActivate();
+    public void OpenSettings()
+    {
+        if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell)
+        {
+            glassShell.OpenAppSettings();
+        }
+    }
 
     /// <summary>
     /// Tray icon visibility. The tray menu can hide the icon, so this widget menu item is the
@@ -1222,9 +1420,39 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         }
     }
 
+    private PixelPoint? clickCheckStartPosition;
+    private bool lockedClickPending;
+
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (lockedClickPending)
+        {
+            lockedClickPending = false;
+            if (!e.Handled) TryOpenLinkedNativeApp();
+        }
         if (moveCommitPending) AfterMove();
+    }
+
+    private void TryOpenLinkedNativeApp()
+    {
+        var viewName = ContentPresenter?.Content?.GetType().Name;
+        var appId = viewName switch
+        {
+            "NotesFolderView" or "NoteSingleView" or "MacOSNotesFolderView" or "MacOSNoteSingleView" => "notes",
+            "RemindersView" or "MacOSRemindersView" => "reminders",
+            "CalendarDayView" or "CalendarMonthView" or "CalendarListView" or "CalendarScheduleView"
+                or "MacOSCalendarDayView" or "MacOSCalendarMonthView" or "MacOSCalendarListView" or "MacOSCalendarScheduleView" => "calendar",
+            "ClockIView" or "ClockIIView" or "ClockIIIView" or "WorldClockView"
+                or "MacOSClockIView" or "MacOSClockIIView" or "MacOSClockIIIView" or "MacOSWorldClockView" => "clock",
+            "WeatherForecastView" or "DailyWeatherView" or "WeatherDetailsView" or "SunriseSunsetView" or "MoonPhaseView"
+                or "MacOSWeatherForecastView" or "MacOSDailyWeatherView" or "MacOSWeatherDetailsView" or "MacOSSunriseSunsetView" or "MacOSMoonPhaseView" => "weather",
+            "ClipboardView" or "MacOSClipboardView" => "clipboard",
+            "Timetable" or "TimetableView" or "MacOSTimetableView" => "schedule",
+            _ => null,
+        };
+        if (appId == null) return;
+        if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell)
+            glassShell.TryOpenNativeApp(appId);
     }
 
     private void Scale()
@@ -1367,6 +1595,11 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
 
         Border.Width = cardW;
         Border.Height = cardH;
+        if (SpecularRimLayer != null)
+        {
+            SpecularRimLayer.Width = cardW;
+            SpecularRimLayer.Height = cardH;
+        }
 
         if (IsStackWidget)
         {
@@ -1547,6 +1780,8 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         // 高光 specular rim…).
         if (oldData?.Dimensions != newData.Dimensions || oldData?.Theme != newData.Theme)
         {
+            if (oldData?.Theme != null)
+                _lastWasColorful = oldData.Theme.IsColorful;
             RefreshThemeVisuals();
         }
     }
@@ -1558,11 +1793,96 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     /// hand re-resolves: the native transparency hint, the card brush, the glass layer,
     /// the specular rim, the overlay placement, the content size and the native window region.
     /// </summary>
+    private bool _lastWasColorful;
+    private bool _holdColorfulBackdrop;
+    private IBrush? _heldColorfulBrush;
+    private DispatcherTimer? _colorfulToGlassHoldTimer;
+
+    public void RefreshFromIpc()
+    {
+        RefreshThemeVisuals();
+        RefreshHostedContentAndVisual();
+    }
+
+    private void RefreshHostedContentAndVisual()
+    {
+        if (ContentPresenter?.Content is IWidgetSelfRefreshing refreshing)
+        {
+            try { refreshing.Refresh(widgetLayoutProvider.Get()); } catch { }
+        }
+        if (ContentPresenter?.Content is Visual contentVisual)
+        {
+            contentVisual.InvalidateVisual();
+        }
+    }
+
+    private void OnColorfulToGlassHoldElapsed(object? sender, EventArgs e)
+    {
+        _colorfulToGlassHoldTimer?.Stop();
+        _holdColorfulBackdrop = false;
+        _heldColorfulBrush = null;
+        Notify(nameof(WidgetCardBackground));
+        RefreshHostedContentAndVisual();
+        SpecularRimLayer?.InvalidateVisual();
+    }
+
     private void RefreshThemeVisuals()
     {
+        var curTheme = GlassMaterial;
+        bool isNowColorful = curTheme.IsColorful;
+        bool isNowGlass = curTheme.UsesRenderedGlass;
+        bool colorfulToGlass = _lastWasColorful && isNowGlass && !isFrameless && !IsStackWidget;
+        _lastWasColorful = isNowColorful;
+
+        if (_colorfulToGlassHoldTimer != null)
+            _colorfulToGlassHoldTimer.Stop();
+
+        if (colorfulToGlass)
+        {
+            // Hold the FullColor backdrop for 80ms while LiquidGlassSurface computes/samples underneath,
+            // preventing a blank/transparent flash during the switch.
+            var variant = ActualThemeVariant;
+            _heldColorfulBrush = variant == Avalonia.Styling.ThemeVariant.Dark
+                ? DefaultColorfulDarkBrush
+                : DefaultColorfulLightBrush;
+            _holdColorfulBackdrop = true;
+
+            ApplyTransparencyHint();
+            ApplyTextRenderingMode();
+            Notify(nameof(GlassMaterial));
+            Notify(nameof(SurfaceGlassMaterial));
+            Notify(nameof(ShowsGlassMaterial));
+            Notify(nameof(WidgetMargin));
+            UpdateOverlayLayout();
+            Notify(nameof(WidgetCardBackground));
+            Notify(nameof(Radius));
+            Notify(nameof(InnerRadius));
+            Notify(nameof(PillRadius));
+            Notify(nameof(SizeMenuTitle));
+            Notify(nameof(ShowsSpecularHighlight));
+            Notify(nameof(HighlightStrength));
+            Notify(nameof(HighlightAngle));
+            UpdateContentSize();
+            ApplyWidgetRegion();
+            Views.Controls.LiquidGlassSurface.RefreshAllImmediate();
+
+            if (_colorfulToGlassHoldTimer == null)
+            {
+                _colorfulToGlassHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+                _colorfulToGlassHoldTimer.Tick += OnColorfulToGlassHoldElapsed;
+            }
+            _colorfulToGlassHoldTimer.Start();
+            SpecularRimLayer?.InvalidateVisual();
+            return;
+        }
+
+        _holdColorfulBackdrop = false;
+        _heldColorfulBrush = null;
+
         ApplyTransparencyHint();
         ApplyTextRenderingMode();
         Notify(nameof(GlassMaterial));
+        Notify(nameof(SurfaceGlassMaterial));
         Notify(nameof(ShowsGlassMaterial));
         Notify(nameof(WidgetMargin));
         UpdateOverlayLayout();
@@ -1576,6 +1896,11 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         Notify(nameof(HighlightAngle));
         UpdateContentSize();
         ApplyWidgetRegion();
+
+        // Immediately re-render / re-sync hosted widget content when switching between
+        // Liquid Glass, Tinted, and FullColor so widgets drawing their own FullColor
+        // background never flash or lose their background surface.
+        RefreshHostedContentAndVisual();
 
         // The rim's geometry can be unchanged across a material swap (all the acrylic/solid
         // materials share one 高光 angle), so the layer may still hold the previous surface's
@@ -1648,6 +1973,20 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         }
     }
 
+    private static void ApplyContextMenuPopupRegion(ContextMenu cm)
+    {
+        if (TopLevel.GetTopLevel(cm) is not WindowBase wb) return;
+        var handle = wb.TryGetPlatformHandle()?.Handle;
+        if (!handle.HasValue || handle.Value == IntPtr.Zero) return;
+        InteropService.DisableWindowBorder(handle.Value);
+        var scaling = wb.DesktopScaling > 0 ? wb.DesktopScaling : 1.0;
+        var w = (int)Math.Ceiling(Math.Max(wb.ClientSize.Width, cm.Bounds.Width) * scaling);
+        var h = (int)Math.Ceiling(Math.Max(wb.ClientSize.Height, cm.Bounds.Height) * scaling);
+        if (w <= 0 || h <= 0) return;
+        var radiusPx = (int)Math.Round(ContextMenuCornerRadius * scaling);
+        InteropService.SetWindowRegion(handle.Value, 0, 0, w, h, radiusPx);
+    }
+
     /// <summary>
     /// Refresh the profile entries of the context menu right before it opens. Wired as a named
     /// handler (not a lambda) so it can be detached on unload — a lambda subscribed to the
@@ -1698,20 +2037,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
                         new Rect(0, 0, cm.Bounds.Width, cm.Bounds.Height),
                         ContextMenuCornerRadius, ContextMenuCornerRadius);
                 }
-
-                if (TopLevel.GetTopLevel(cm) is WindowBase wb)
-                {
-                    var handle = wb.TryGetPlatformHandle()?.Handle;
-                    if (handle.HasValue && handle.Value != IntPtr.Zero)
-                    {
-                        InteropService.DisableWindowBorder(handle.Value);
-                        var scaling = wb.DesktopScaling;
-                        var w = (int)Math.Round(wb.ClientSize.Width * scaling);
-                        var h = (int)Math.Round(wb.ClientSize.Height * scaling);
-                        var radiusPx = (int)Math.Round(ContextMenuCornerRadius * scaling);
-                        InteropService.SetWindowRegion(handle.Value, 0, 0, w, h, radiusPx);
-                    }
-                }
+                ApplyContextMenuPopupRegion(cm);
             }, DispatcherPriority.Render);
         }
     }
@@ -1732,6 +2058,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         Activated -= OnActivated;
         Opened -= OnOpened;
         Unloaded -= OnUnloaded;
+
         if (ContextMenu != null)
             ContextMenu.Opened -= OnContextMenuOpened;
         widgetLayoutProvider.DataChanged -= OnWidgetLayoutUpdated;
@@ -1785,7 +2112,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
             AfterResize();
         }
 
-        if (!Equals(oldLayout?.Settings, newLayout.Settings))
+        if (!JsonSettingsEqual(oldLayout?.Settings, newLayout.Settings))
         {
             // Views that manage their own state (Reminders, Notes) refresh in
             // place so the editing session survives their own saves and the
@@ -1808,6 +2135,15 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
             Scale();
             Notify(nameof(ScaleMenuTitle));
         }
+    }
+
+    private static bool JsonSettingsEqual(System.Text.Json.JsonElement? left, System.Text.Json.JsonElement? right)
+    {
+        bool leftEmpty = left is null || left.Value.ValueKind == System.Text.Json.JsonValueKind.Undefined;
+        bool rightEmpty = right is null || right.Value.ValueKind == System.Text.Json.JsonValueKind.Undefined;
+        if (leftEmpty && rightEmpty) return true;
+        if (leftEmpty || rightEmpty) return false;
+        return string.Equals(left!.Value.GetRawText(), right!.Value.GetRawText(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1844,6 +2180,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         ApplyTextRenderingMode();
 
         Notify(nameof(IsFrameless));
+        Notify(nameof(SurfaceGlassMaterial));
         Notify(nameof(ShowsGlassMaterial));
         Notify(nameof(WidgetMargin));
         UpdateOverlayLayout();
@@ -1925,26 +2262,36 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
     /// </summary>
     private void OnWidgetContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if (ContextMenu is not { } menu) return;
-
         var withControl = contextRequestWithControl || IsControlKeyHeld();
         contextRequestWithControl = false;
-        if (!withControl) return;
+
+        // When Ctrl is NOT held and a child control explicitly defines its own ContextMenu
+        // (e.g. a TextBox edit menu), let the child handle it; otherwise open the Liquid Glass menu.
+        if (!withControl && e.Source is Control src && HasOwnContextMenu(src))
+        {
+            return;
+        }
 
         e.Handled = true;
-        if (menu.IsOpen) return;
+        PixelPoint? anchor = null;
+        if (e.TryGetPosition(this, out var localPos))
+        {
+            anchor = this.PointToScreen(localPos);
+        }
 
-        try
+        LiquidGlassContextMenuWindow.ShowForWidget(this, anchor);
+    }
+
+    private bool HasOwnContextMenu(Control source)
+    {
+        Visual? cur = source;
+        while (cur != null && !ReferenceEquals(cur, this))
         {
-            // PlacementTarget 固定成窗口本身：默认路径会把目标设成 e.Source（内容里的
-            // 某个控件），Pointer 定位下虽无差别，但菜单重开时留着旧锚点会飘。
-            menu.PlacementTarget = this;
-            menu.Open(this);
+            if (cur is Control c && (c.ContextMenu != null || c.ContextFlyout != null))
+                return true;
+            cur = cur.GetVisualParent();
         }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Widget] Ctrl+右键 打开组件菜单失败: {ex.Message}");
-        }
+        return false;
     }
 
     /// <summary>Ctrl 是否按着：优先取指针事件自带的修饰键，其次问系统（Windows）。</summary>
@@ -1962,13 +2309,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
 
     public void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (appSettingsProvider.Get().Layout.LockPosition) return;
-
-        // 重叠组件上中键是"按住+滚轮切换"手势的按住键：绝不能让它进入窗口移动的模态
-        // 循环，否则后续滚轮事件会被移动循环吞掉，切页手势失效。（非重叠组件保持原行为。）
-        if (StackWidget != null && e.GetCurrentPoint(this).Properties.IsMiddleButtonPressed) return;
-
-        // Ignore drag if the click landed in the outer grid margin
+        // Ignore clicks that landed in the outer grid margin
         var margin = WidgetMargin;
         var p = e.GetPosition(this);
         var card = new Rect(margin.Left, margin.Top,
@@ -1977,7 +2318,18 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         if (!card.Contains(p)) return;
 
         ToolTip.SetIsOpen(this, false);
-        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
+        var props = e.GetCurrentPoint(this).Properties;
+        if (props.IsRightButtonPressed) return;
+
+        if (appSettingsProvider.Get().Layout.LockPosition)
+        {
+            if (props.IsLeftButtonPressed) lockedClickPending = true;
+            return;
+        }
+
+        // 重叠组件上中键是"按住+滚轮切换"手势的按住键：绝不能让它进入窗口移动的模态
+        // 循环，否则后续滚轮事件会被移动循环吞掉，切页手势失效。（非重叠组件保持原行为。）
+        if (StackWidget != null && props.IsMiddleButtonPressed) return;
 
         BeginMoveDragWithCommit(e);
     }
@@ -2006,6 +2358,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         // A landing flight that is still running owns Position: let it stop before the native
         // move loop takes the window over, or the next frames would be written under the drag.
         StopPlacementFlight();
+        clickCheckStartPosition = e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ? Position : null;
         moveCommitPending = true;
         BeginMoveDrag(e);
         Dispatcher.UIThread.Post(CommitPendingMoveAfterLoop, DispatcherPriority.Background);
@@ -2158,6 +2511,14 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         }
         var userMove = moveCommitPending;
         moveCommitPending = false;
+        var clickStart = clickCheckStartPosition;
+        clickCheckStartPosition = null;
+        if (userMove && clickStart is { } sp
+            && Math.Abs(Position.X - sp.X) <= 3 && Math.Abs(Position.Y - sp.Y) <= 3)
+        {
+            TryOpenLinkedNativeApp();
+            return;
+        }
         // If a Stack edit window is open, check if this desktop widget was dropped into it
         if (userMove && StackDropCoordinator.IsActive && !IsStackWidget)
         {

@@ -29,6 +29,16 @@ public partial class Setting : UserControl
     public static readonly StyledProperty<string> SubtitleProperty =
         AvaloniaProperty.Register<Setting, string>(nameof(Subtitle));
 
+    /// <summary>When false (default), <see cref="Subtitle"/> is shown inside a hover tooltip on the ⓘ circle next to <see cref="Title"/>.</summary>
+    public static readonly StyledProperty<bool> ShowInlineSubtitleProperty =
+        AvaloniaProperty.Register<Setting, bool>(nameof(ShowInlineSubtitle), false);
+
+    public static readonly DirectProperty<Setting, bool> ShowInfoTooltipProperty =
+        AvaloniaProperty.RegisterDirect<Setting, bool>(nameof(ShowInfoTooltip), o => o.ShowInfoTooltip);
+
+    public static readonly DirectProperty<Setting, bool> ShowInlineSubtitleVisibleProperty =
+        AvaloniaProperty.RegisterDirect<Setting, bool>(nameof(ShowInlineSubtitleVisible), o => o.ShowInlineSubtitleVisible);
+
     public static readonly StyledProperty<bool> AdminRequiredProperty =
         AvaloniaProperty.Register<Setting, bool>(nameof(AdminRequired));
 
@@ -81,6 +91,28 @@ public partial class Setting : UserControl
     {
         get => GetValue(SubtitleProperty);
         set => SetValue(SubtitleProperty, value);
+    }
+
+    public bool ShowInlineSubtitle
+    {
+        get => GetValue(ShowInlineSubtitleProperty);
+        set => SetValue(ShowInlineSubtitleProperty, value);
+    }
+
+    /// <summary>True when a subtitle exists and should be presented via the hoverable ⓘ circle.</summary>
+    public bool ShowInfoTooltip => !ShowInlineSubtitle && !string.IsNullOrWhiteSpace(Subtitle);
+
+    /// <summary>True when the subtitle is explicitly opted into inline display below the title.</summary>
+    public bool ShowInlineSubtitleVisible => ShowInlineSubtitle && !string.IsNullOrWhiteSpace(Subtitle);
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == SubtitleProperty || change.Property == ShowInlineSubtitleProperty)
+        {
+            RaisePropertyChanged(ShowInfoTooltipProperty, !ShowInfoTooltip, ShowInfoTooltip);
+            RaisePropertyChanged(ShowInlineSubtitleVisibleProperty, !ShowInlineSubtitleVisible, ShowInlineSubtitleVisible);
+        }
     }
 
     public bool AdminRequired

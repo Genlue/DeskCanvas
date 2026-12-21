@@ -285,6 +285,35 @@ public class LiquidGlassSurface : GlassSurfaceBase
     public bool IgnoresAncestorTransform { get => GetValue(IgnoresAncestorTransformProperty); set => SetValue(IgnoresAncestorTransformProperty, value); }
     public LiquidGlassShape? Shape { get => GetValue(ShapeProperty); set => SetValue(ShapeProperty, value); }
 
+    private readonly object frozenBackdropGate = new();
+    private WallpaperSnapshot? frozenBackdrop;
+
+    /// <summary>
+    /// Assign a one-shot frozen backdrop snapshot (ownership transfers to this surface).
+    /// When set, the surface refracts this snapshot directly instead of invoking
+    /// <see cref="ScreenSnapshotProvider"/> (which applies <c>WDA_EXCLUDEFROMCAPTURE</c>).
+    /// </summary>
+    internal void SetFrozenBackdrop(WallpaperSnapshot? snapshot)
+    {
+        WallpaperSnapshot? old;
+        lock (frozenBackdropGate)
+        {
+            old = frozenBackdrop;
+            frozenBackdrop = snapshot;
+        }
+        old?.Dispose();
+    }
+
+    private WallpaperSnapshot? AcquireFrozenBackdrop()
+    {
+        lock (frozenBackdropGate)
+        {
+            if (frozenBackdrop == null) return null;
+            frozenBackdrop.AddRef();
+            return frozenBackdrop;
+        }
+    }
+
     private readonly DispatcherTimer debounce;
     private Window? window;
 
@@ -384,6 +413,7 @@ public class LiquidGlassSurface : GlassSurfaceBase
         animationShapeActive = false;
         ClearShaderMemo();
         ReleasePrepared();
+        SetFrozenBackdrop(null);
         GlassInterest.Remove(this);
         LiquidGlassWallpaper.RefreshSamplerState();
         base.OnDetachedFromVisualTree(e);
@@ -690,9 +720,14 @@ public class LiquidGlassSurface : GlassSurfaceBase
             // Read the styled property here: the prepare below runs on a worker thread, and a
             // StyledProperty must not be touched from there.
             var screenSampling = ScreenSampling;
+            var frozen = AcquireFrozenBackdrop();
             // Tell the capture layer where this card is, so the next capture samples its
-            // neighbourhood instead of the whole desktop. UI thread, and before the capture below.
-            ReportSamplingInterest(frame, screenSampling);
+            // neighbourhood instead of the whole desktop. Skip when using a one-shot frozen
+            // backdrop so transient popups never register in GlassInterest.
+            if (frozen == null)
+            {
+                ReportSamplingInterest(frame, screenSampling);
+            }
             // Compiling the runtime shader is a one-off cost, so it is resolved off the UI
             // thread together with the first backdrop.
             var wantGpu = Volatile.Read(ref gpuState) != 2;
@@ -701,13 +736,23 @@ public class LiquidGlassSurface : GlassSurfaceBase
                 // Split the two stages that actually cost: grabbing the desktop, and building the
                 // shared blurred backdrop from it. Both are per capture, not per pixel of the card.
                 var captureStarted = Environment.TickCount64;
-                // The launcher's own pipeline (live screen), with the wallpaper as the fallback so a
-                // refused capture still yields a usable backdrop. Which one answered is recorded in
-                // the trace: "the glass still shows the wallpaper" is otherwise unanswerable from
-                // the outside, and the fallback is silent by design.
-                var screen = screenSampling ? ScreenSnapshotProvider.Get() : null;
-                var snapshot = screen ?? LiquidGlassWallpaper.Get();
-                var sample = screen != null ? "screen" : "wallpaper";
+                WallpaperSnapshot snapshot;
+                string sample;
+                if (frozen != null)
+                {
+                    snapshot = frozen;
+                    sample = "frozen-screen";
+                }
+                else
+                {
+                    // The launcher's own pipeline (live screen), with the wallpaper as the fallback so a
+                    // refused capture still yields a usable backdrop. Which one answered is recorded in
+                    // the trace: "the glass still shows the wallpaper" is otherwise unanswerable from
+                    // the outside, and the fallback is silent by design.
+                    var screen = screenSampling ? ScreenSnapshotProvider.Get() : null;
+                    snapshot = screen ?? LiquidGlassWallpaper.Get();
+                    sample = screen != null ? "screen" : "wallpaper";
+                }
                 var captureMs = (int)(Environment.TickCount64 - captureStarted);
                 // The preview only overrides the wallpaper's placement. The copy takes its own
                 // reference, so exactly one reference leaves this lambda on every path.
@@ -1076,6 +1121,49 @@ public class LiquidGlassSurface : GlassSurfaceBase
 
             using var paint = new SKPaint { Shader = shader, IsAntialias = true };
             lease.SkCanvas.DrawRect(destination, paint);
+
+            if (material.IsTinted)
+                DrawTintedChromaticRim(lease.SkCanvas, destination, frame.Radius, material, frame.Dark);
+        }
+
+        /// <summary>
+        /// Renders a delicate macOS 26/27 chromatic specular rim inside the rounded card boundary
+        /// using Screen blending so tinted glass edges catch the chosen hue cleanly.
+        /// </summary>
+        internal static void DrawTintedChromaticRim(SKCanvas canvas, SKRect destination, float radiusDip, Theme material, bool isDark)
+        {
+            var tint = material.EffectiveTint;
+            var baseTint = ThemeResourceHelper.ResolveEffectiveTintBaseColor(tint.ColorHex, WallpaperThemeService.LatestPalette);
+            var recipe = ThemeResourceHelper.ComputeTintedGlassRecipe(baseTint, tint.Strength, isDark);
+            if (recipe.RimAlpha <= 0.005f) return;
+
+            var r = Math.Clamp(radiusDip, 0f, Math.Min(destination.Width, destination.Height) * 0.5f);
+            var strokeRect = new SKRect(destination.Left + 0.65f, destination.Top + 0.65f,
+                destination.Right - 0.65f, destination.Bottom - 0.65f);
+            if (strokeRect.Width <= 1f || strokeRect.Height <= 1f) return;
+
+            var topAlpha = (byte)Math.Clamp((int)Math.Round(recipe.RimAlpha * 255f), 0, 255);
+            var midAlpha = (byte)Math.Clamp((int)Math.Round(recipe.RimAlpha * 0.42f * 255f), 0, 255);
+            var botAlpha = (byte)Math.Clamp((int)Math.Round(recipe.RimAlpha * 0.68f * 255f), 0, 255);
+            var cTop = new SKColor(recipe.RimColor.R, recipe.RimColor.G, recipe.RimColor.B, topAlpha);
+            var cMid = new SKColor(recipe.RimColor.R, recipe.RimColor.G, recipe.RimColor.B, midAlpha);
+            var cBot = new SKColor(recipe.RimColor.R, recipe.RimColor.G, recipe.RimColor.B, botAlpha);
+
+            using var rimShader = SKShader.CreateLinearGradient(
+                new SKPoint(strokeRect.Left, strokeRect.Top),
+                new SKPoint(strokeRect.Right, strokeRect.Bottom),
+                new[] { cTop, cMid, cBot },
+                new[] { 0f, 0.52f, 1f },
+                SKShaderTileMode.Clamp);
+            using var rimPaint = new SKPaint
+            {
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1.25f,
+                IsAntialias = true,
+                BlendMode = SKBlendMode.Screen,
+                Shader = rimShader,
+            };
+            canvas.DrawRoundRect(strokeRect, Math.Max(0f, r - 0.65f), Math.Max(0f, r - 0.65f), rimPaint);
         }
 
         /// <summary>

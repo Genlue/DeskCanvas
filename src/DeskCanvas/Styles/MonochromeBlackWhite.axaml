@@ -6,14 +6,17 @@
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
-                <!-- 黑白: text and accent are pure black in light mode, white in dark mode. -->
+                <!-- 浅色清透 / 调暗: 偏白通透前景（带极轻微壁纸融合，适配微压暗浅色液态玻璃）。 -->
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="SystemControlForegroundBaseHighBrush" Color="Black" />
-                    <SolidColorBrush x:Key="SystemControlForegroundBaseMediumBrush" Color="Black" Opacity="0.65" />
-                    <SolidColorBrush x:Key="WidgetForeground" Color="Black" />
-                    <!-- The accent itself is black in this variant, so white stays readable on it. -->
-                    <SolidColorBrush x:Key="AccentContrastForegroundBrush" Color="White" />
-                    <Color x:Key="AccentContrastColor">White</Color>
+                    <Color x:Key="MonochromeInkColor">#FFF4F6FA</Color>
+                    <Color x:Key="MonochromeBorderColor">#34FFFFFF</Color>
+                    <Color x:Key="MonochromeDialColor">#FFF4F6FA</Color>
+                    <Color x:Key="MonochromeContrastColor">#FF181C22</Color>
+                    <SolidColorBrush x:Key="SystemControlForegroundBaseHighBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="SystemControlForegroundBaseMediumBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.72" />
+                    <SolidColorBrush x:Key="WidgetForeground" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="AccentContrastForegroundBrush" Color="{DynamicResource MonochromeContrastColor}" />
+                    <Color x:Key="AccentContrastColor">#FF181C22</Color>
                     <!-- Pin slider hover/pressed to the resting accent slot; opacity provides feedback. -->
                     <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.85" />
                     <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.7" />
@@ -22,8 +25,8 @@
                     <SolidColorBrush x:Key="CalendarTodayBrush" Color="{DynamicResource SystemAccentColorDark1}" />
                     <SolidColorBrush x:Key="ClockSecondHandBrush" Color="{DynamicResource SystemAccentColorDark1}" />
                     <SolidColorBrush x:Key="ClockCenterPinBrush" Color="{DynamicResource SystemAccentColorDark1}" />
-                    <SolidColorBrush x:Key="ClockDigitalTimeBrush" Color="Black" />
-                    <SolidColorBrush x:Key="ClockDigitalDateBrush" Color="Black" Opacity="0.6" />
+                    <SolidColorBrush x:Key="ClockDigitalTimeBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="ClockDigitalDateBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.66" />
                     <SolidColorBrush x:Key="RemindersBadgeBrush" Color="{DynamicResource SystemAccentColorDark1}" />
                     <SolidColorBrush x:Key="RemindersCheckBrush" Color="{DynamicResource SystemAccentColorDark1}" />
                     <SolidColorBrush x:Key="NotesAccentBrush" Color="{DynamicResource SystemAccentColorDark1}" />
@@ -61,30 +64,34 @@
                     <SolidColorBrush x:Key="MusicCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="PomodoroCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="HitokotoCardBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="NotesTextBrush" Color="Black" />
-                    <SolidColorBrush x:Key="NotesTitleForegroundBrush" Color="Black" />
-                    <SolidColorBrush x:Key="NotesDividerBrush" Color="Black" />
-                    <SolidColorBrush x:Key="NotesUpdatedBrush" Color="Black" />
-                    <SolidColorBrush x:Key="ClockHandBrush" Color="Black" />
-                    <SolidColorBrush x:Key="WeatherForegroundBrush" Color="Black" />
-                    <SolidColorBrush x:Key="MacosTealBrush" Color="Black" />
-                    <SolidColorBrush x:Key="HitokotoQuoteBrush" Color="Black" />
-                    <SolidColorBrush x:Key="HitokotoAuthorBrush" Color="Black" />
+                    <SolidColorBrush x:Key="NotesTextBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="NotesTitleForegroundBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="NotesDividerBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.28" />
+                    <SolidColorBrush x:Key="NotesUpdatedBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.68" />
+                    <SolidColorBrush x:Key="ClockHandBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="WeatherForegroundBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="MacosTealBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="HitokotoQuoteBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="HitokotoAuthorBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.72" />
                     <SolidColorBrush x:Key="ProgressCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="SearchPillBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="WidgetCardBorderBrush" Color="#15000000" />
-                    <SolidColorBrush x:Key="ClockDialBackgroundBrush" Color="Black" Opacity="0.2" />
+                    <SolidColorBrush x:Key="WidgetCardBorderBrush" Color="{DynamicResource MonochromeBorderColor}" />
+                    <SolidColorBrush x:Key="ClockDialBackgroundBrush" Color="Transparent" />
                     <!-- Opaque dial uses the inverted background color. -->
                     <SolidColorBrush x:Key="ClockOpaqueDialBackgroundBrush" Color="{DynamicResource SolidBackgroundDark}" Opacity="1.0" />
-                    <SolidColorBrush x:Key="ClockStrokesBrush" Color="Black" />
+                    <SolidColorBrush x:Key="ClockStrokesBrush" Color="{DynamicResource MonochromeInkColor}" />
                 </ResourceDictionary>
+                <!-- 深色清透 / 调暗: 烟熏深色玻璃上的通透亮白前景（微带壁纸色温融合）。 -->
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="SystemControlForegroundBaseHighBrush" Color="White" />
-                    <SolidColorBrush x:Key="SystemControlForegroundBaseMediumBrush" Color="White" Opacity="0.65" />
-                    <SolidColorBrush x:Key="WidgetForeground" Color="White" />
-                    <!-- The accent itself is white in this variant, so black is required. -->
-                    <SolidColorBrush x:Key="AccentContrastForegroundBrush" Color="Black" />
-                    <Color x:Key="AccentContrastColor">Black</Color>
+                    <Color x:Key="MonochromeInkColor">#FFF4F6FA</Color>
+                    <Color x:Key="MonochromeBorderColor">#2EFFFFFF</Color>
+                    <Color x:Key="MonochromeDialColor">#FFF4F6FA</Color>
+                    <Color x:Key="MonochromeContrastColor">#FF16181C</Color>
+                    <SolidColorBrush x:Key="SystemControlForegroundBaseHighBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="SystemControlForegroundBaseMediumBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.68" />
+                    <SolidColorBrush x:Key="WidgetForeground" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="AccentContrastForegroundBrush" Color="{DynamicResource MonochromeContrastColor}" />
+                    <Color x:Key="AccentContrastColor">#FF16181C</Color>
                     <!-- Pin slider hover/pressed to the resting accent slot. -->
                     <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.85" />
                     <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.7" />
@@ -93,8 +100,8 @@
                     <SolidColorBrush x:Key="CalendarTodayBrush" Color="{DynamicResource SystemAccentColorLight2}" />
                     <SolidColorBrush x:Key="ClockSecondHandBrush" Color="{DynamicResource SystemAccentColorLight2}" />
                     <SolidColorBrush x:Key="ClockCenterPinBrush" Color="{DynamicResource SystemAccentColorLight2}" />
-                    <SolidColorBrush x:Key="ClockDigitalTimeBrush" Color="White" />
-                    <SolidColorBrush x:Key="ClockDigitalDateBrush" Color="White" Opacity="0.6" />
+                    <SolidColorBrush x:Key="ClockDigitalTimeBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="ClockDigitalDateBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.66" />
                     <SolidColorBrush x:Key="RemindersBadgeBrush" Color="{DynamicResource SystemAccentColorLight2}" />
                     <SolidColorBrush x:Key="RemindersCheckBrush" Color="{DynamicResource SystemAccentColorLight2}" />
                     <SolidColorBrush x:Key="NotesAccentBrush" Color="{DynamicResource SystemAccentColorLight2}" />
@@ -132,22 +139,22 @@
                     <SolidColorBrush x:Key="MusicCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="PomodoroCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="HitokotoCardBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="NotesTextBrush" Color="White" />
-                    <SolidColorBrush x:Key="NotesTitleForegroundBrush" Color="White" />
-                    <SolidColorBrush x:Key="NotesDividerBrush" Color="White" />
-                    <SolidColorBrush x:Key="NotesUpdatedBrush" Color="White" />
-                    <SolidColorBrush x:Key="ClockHandBrush" Color="White" />
-                    <SolidColorBrush x:Key="WeatherForegroundBrush" Color="White" />
-                    <SolidColorBrush x:Key="MacosTealBrush" Color="White" />
-                    <SolidColorBrush x:Key="HitokotoQuoteBrush" Color="White" />
-                    <SolidColorBrush x:Key="HitokotoAuthorBrush" Color="White" />
+                    <SolidColorBrush x:Key="NotesTextBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="NotesTitleForegroundBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="NotesDividerBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.28" />
+                    <SolidColorBrush x:Key="NotesUpdatedBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.68" />
+                    <SolidColorBrush x:Key="ClockHandBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="WeatherForegroundBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="MacosTealBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="HitokotoQuoteBrush" Color="{DynamicResource MonochromeInkColor}" />
+                    <SolidColorBrush x:Key="HitokotoAuthorBrush" Color="{DynamicResource MonochromeInkColor}" Opacity="0.72" />
                     <SolidColorBrush x:Key="ProgressCardBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="SearchPillBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="WidgetCardBorderBrush" Color="#25FFFFFF" />
-                    <SolidColorBrush x:Key="ClockDialBackgroundBrush" Color="White" Opacity="0.2" />
+                    <SolidColorBrush x:Key="WidgetCardBorderBrush" Color="{DynamicResource MonochromeBorderColor}" />
+                    <SolidColorBrush x:Key="ClockDialBackgroundBrush" Color="Transparent" />
                     <!-- 跟随背景 (表盘-1 不透明档) 交叉取值：暗色变体用亮色背景色。 -->
                     <SolidColorBrush x:Key="ClockOpaqueDialBackgroundBrush" Color="{DynamicResource SolidBackgroundLight}" Opacity="1.0" />
-                    <SolidColorBrush x:Key="ClockStrokesBrush" Color="White" />
+                    <SolidColorBrush x:Key="ClockStrokesBrush" Color="{DynamicResource MonochromeInkColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

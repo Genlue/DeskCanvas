@@ -16,76 +16,6 @@
         CanResize="False"
         x:DataType="views:Widget"
         Classes="Widget">
-    <Window.ContextMenu>
-        <ContextMenu Classes="WidgetContextMenu">
-            <MenuItem Header="{Binding EditStackChildTitle}" Command="{Binding EditCurrentStackedWidget}" IsVisible="{Binding CanEditStackedWidgetChild}" />
-            <MenuItem Header="{Binding EditStackTitle}" Command="{Binding EditWidget}" IsVisible="{Binding ShowStackEditButton}" />
-            <MenuItem Header="{Binding Edit}" Command="{Binding EditWidget}" IsVisible="{Binding ShowNormalEditButton}" />
-            <MenuItem Header="{Binding SizeMenuTitle}">
-                <!-- 4:2 ratio fixed widgets (e.g. Aggregate) -->
-                <MenuItem Header="{Binding Preset4x2StdTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="4x2" IsVisible="{Binding IsFixed2x1Widget}" />
-                <MenuItem Header="{Binding Preset6x3ScaleTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="6x3" IsVisible="{Binding IsFixed2x1Widget}" />
-                <MenuItem Header="{Binding Preset8x4ScaleTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="8x4" IsVisible="{Binding IsFixed2x1Widget}" />
-                <!-- 1:1 square fixed widgets (e.g. Single-dial Analog Clock) -->
-                <MenuItem Header="{Binding Preset1x1SmallTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="1x1" IsVisible="{Binding IsFixedSquareWidget}" />
-                <MenuItem Header="{Binding Preset2x2SquareStdTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="2x2" IsVisible="{Binding IsFixedSquareWidget}" />
-                <MenuItem Header="{Binding Preset3x3MediumTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="3x3" IsVisible="{Binding IsFixedSquareWidget}" />
-                <MenuItem Header="{Binding Preset4x4LargeTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="4x4" IsVisible="{Binding IsFixedSquareWidget}" />
-                <!-- 2x2 base square fixed widgets (e.g. FourDayForecast) -->
-                <MenuItem Header="{Binding Preset2x2BaseStdTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="2x2" IsVisible="{Binding IsFixed2x2SquareWidget}" />
-                <MenuItem Header="{Binding Preset3x3ScaleTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="3x3" IsVisible="{Binding IsFixed2x2SquareWidget}" />
-                <MenuItem Header="{Binding Preset4x4ScaleTitle}" Command="{Binding SetFixedSpanPreset}" CommandParameter="4x4" IsVisible="{Binding IsFixed2x2SquareWidget}" />
-                <!-- Map widget quick size presets (2x2, 4x2, 4x4) -->
-                <MenuItem Header="{Binding PresetMap2x2Title}" Command="{Binding SetFixedSpanPreset}" CommandParameter="2x2" IsVisible="{Binding IsMapWidget}" />
-                <MenuItem Header="{Binding PresetMap4x2Title}" Command="{Binding SetFixedSpanPreset}" CommandParameter="4x2" IsVisible="{Binding IsMapWidget}" />
-                <MenuItem Header="{Binding PresetMap4x4Title}" Command="{Binding SetFixedSpanPreset}" CommandParameter="4x4" IsVisible="{Binding IsMapWidget}" />
-                <Separator IsVisible="{Binding IsMapWidget}" />
-                <Separator IsVisible="{Binding IsFixedWidget}" />
-                <!-- 尺寸步进器：− 数值 +
-                     这里刻意不用 NumericUpDown。它内嵌的 TextBox 是菜单弹出层里唯一的可聚焦
-                     文本控件，点一下 +/- 就会把焦点/指针捕获从弹出层夺走，Windows 上菜单随即
-                     自行关闭——「点一下菜单就消失了，得反复重开」。改成纯按钮：没有文本框、
-                     没有焦点转移，每次点击都是普通菜单项点击（StaysOpenOnClick=True 保证
-                     不关闭），可以连着点。数值本身可点，改用输入框精确填写。 -->
-                <MenuItem StaysOpenOnClick="True">
-                    <MenuItem.Header>
-                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" Width="200">
-                            <TextBlock Text="{x:Static locales:Locale.Widget_Size_Columns}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Classes="size-step" Content="−" Focusable="False"
-                                    Click="OnSizeColumnsDecrease" />
-                            <Button Grid.Column="2" Classes="size-step-value" Content="{Binding SizeColumnsLabel}"
-                                    Focusable="False" Click="OnSizeColumnsEdit" />
-                            <Button Grid.Column="3" Classes="size-step" Content="+" Focusable="False"
-                                    Click="OnSizeColumnsIncrease" />
-                        </Grid>
-                    </MenuItem.Header>
-                </MenuItem>
-                <MenuItem StaysOpenOnClick="True">
-                    <MenuItem.Header>
-                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" Width="200">
-                            <TextBlock Text="{x:Static locales:Locale.Widget_Size_Rows}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Classes="size-step" Content="−" Focusable="False"
-                                    Click="OnSizeRowsDecrease" />
-                            <Button Grid.Column="2" Classes="size-step-value" Content="{Binding SizeRowsLabel}"
-                                    Focusable="False" Click="OnSizeRowsEdit" />
-                            <Button Grid.Column="3" Classes="size-step" Content="+" Focusable="False"
-                                    Click="OnSizeRowsIncrease" />
-                        </Grid>
-                    </MenuItem.Header>
-                </MenuItem>
-            </MenuItem>
-            <MenuItem Header="{Binding ScaleMenuTitle}" Command="{Binding OpenScaleDialog}" />
-            <MenuItem Header="{x:Static locales:Locale.Profiles_MenuTitle}" ItemsSource="{Binding ProfileMenuItems}" />
-            <Separator />
-            <MenuItem Header="{x:Static locales:Locale.Widget_Remove}" Command="{Binding Remove}" />
-            <Separator />
-            <!-- Escape hatch for a tray icon hidden from the tray menu itself. -->
-            <MenuItem Header="{x:Static locales:Locale.Tray_ShowIcon}" ToggleType="CheckBox"
-                      IsChecked="{Binding TrayIconVisible, Mode=TwoWay}" />
-            <Separator />
-            <MenuItem Header="{x:Static locales:Locale.Settings}" Command="{Binding OpenSettings}" />
-        </ContextMenu>
-    </Window.ContextMenu> 
     
     <Window.Styles>
         <!-- 右键菜单固定 12px 圆角，不再跟随组件卡片圆角（卡片可达 36+）；外壳与悬停高亮
@@ -93,12 +23,14 @@
              的方角会贴着外壳的弧线，看着是两个互不相干的形状（实机截图比对过）。 -->
         <Style Selector="ContextMenu.WidgetContextMenu">
             <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
-            <Setter Property="Padding" Value="{DynamicResource WidgetContextMenuPadding}" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinWidth" Value="216" />
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
         <Style Selector="ContextMenu.WidgetContextMenu MenuItem">
-            <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
-            <Setter Property="Margin" Value="{DynamicResource WidgetContextMenuItemMargin}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Margin" Value="2,1" />
+            <Setter Property="Padding" Value="10,6,14,6" />
         </Style>
         <!-- 尺寸行里的 − / 数值 / + ：固定尺寸（菜单不会因内容变宽而重排），无键盘焦点，
              半透明中性底色在明暗主题的菜单上都成立。 -->
@@ -161,8 +93,8 @@
          the surface rather than on the Border — scaling the Border alone would leave the glass at
          full size. -->
     <Grid Name="CardRoot">
-        <!-- Rendered glass surface (液态玻璃 / 柔光玻璃: refraction, glow, vibrancy, wallpaper sampling) -->
-        <controls:LiquidGlassSurface Material="{Binding GlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}"
+        <!-- Rendered glass surface (液态玻璃 / 全彩下声明玻璃外框的圆形表盘等) -->
+        <controls:LiquidGlassSurface Material="{Binding SurfaceGlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      CornerRadius="{Binding Radius, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      Margin="{Binding WidgetMargin, RelativeSource={RelativeSource AncestorType=views:Widget}}"
                                      IsVisible="{Binding ShowsGlassMaterial, RelativeSource={RelativeSource AncestorType=views:Widget}}" />

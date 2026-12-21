@@ -1432,6 +1432,7 @@
   <data name="Gallery_NoRoom" xml:space="preserve"><value>当前屏幕空间不足，无法容纳该组件。请移动已有组件或调整网格尺寸。</value></data>
   <data name="Gallery_NoRoom_Ok" xml:space="preserve"><value>确定</value></data>
   <data name="WidgetCategory_All" xml:space="preserve"><value>全部</value></data>
+  <data name="WidgetCategory_macOS" xml:space="preserve"><value>macOS</value></data>
   <data name="WidgetCategory_ClockCalendar" xml:space="preserve"><value>时钟与日历</value></data>
   <data name="WidgetCategory_Weather" xml:space="preserve"><value>天气</value></data>
   <data name="WidgetCategory_SystemStatus" xml:space="preserve"><value>系统状态</value></data>
@@ -1735,28 +1736,28 @@
   <data name="Spotlight_SearchHistory_Header" xml:space="preserve"><value>最近搜索</value></data>
   <data name="Spotlight_Preview_Label_Searched" xml:space="preserve"><value>搜索时间</value></data>
   <data name="Settings_Appearance_Glass_Clarity" xml:space="preserve">
-    <value>通透度</value>
+    <value>填充雾化</value>
   </data>
   <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
-    <value>向左可看清更多背景，向右可增强玻璃表面的色调和内容对比度</value>
+    <value>仅调节 8 DIP 柔和填充雾化层的混合比例，不再改动遮罩浓度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
-    <value>材质不透明度</value>
+    <value>调色强度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
-    <value>材质面层叠在背景上的强度。越低背景透出越多，100 保持原配方</value>
+    <value>仅调节面层饱和度/亮度/对比度调色混合，不再连带改变遮罩浓度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
     <value>面层亮度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
-    <value>材质面层色调的缩放。100 为原值，调低可减少亮面发白</value>
+    <value>仅缩放面层提亮幅度，100% 为基准</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
-    <value>面层填充</value>
+    <value>遮罩浓度</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
-    <value>面层白色填充的强度。只影响填充层，不影响高光与描边</value>
+    <value>独立控制白/灰着色遮罩透明度，0% 为完全无遮罩（深浅模式均独立生效）</value>
   </data>
   <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
     <value>镜面亮边</value>

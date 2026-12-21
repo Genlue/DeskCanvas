@@ -2521,6 +2521,75 @@ public static class DesktopCapturer
         }
     }
 
+    /// <summary>
+    /// Grab a clamped screen region directly without touching <c>SetWindowDisplayAffinity</c>.
+    /// Used by transient surfaces (such as the widget context menu) that capture their backdrop
+    /// while hidden before <c>Show()</c>, so the visible window stays <c>WDA_NONE</c> and remains
+    /// fully capturable by screen recorders and screenshot tools.
+    /// </summary>
+    internal static (SKBitmap Bitmap, int OriginX, int OriginY)? CaptureScreenRegionCapturable(CaptureRect region)
+    {
+        if (region.IsEmpty) return null;
+
+        var previousContext = SetThreadDpiAwarenessContext(DpiAwarenessPerMonitorV2);
+        try
+        {
+            var vx = GetSystemMetrics(SmXVirtualScreen);
+            var vy = GetSystemMetrics(SmYVirtualScreen);
+            var vw = GetSystemMetrics(SmCXVirtualScreen);
+            var vh = GetSystemMetrics(SmCYVirtualScreen);
+            if (vw <= 0 || vh <= 0) return null;
+
+            var left = Math.Clamp(region.Left, vx, vx + vw);
+            var top = Math.Clamp(region.Top, vy, vy + vh);
+            var right = Math.Clamp(region.Right, vx, vx + vw);
+            var bottom = Math.Clamp(region.Bottom, vy, vy + vh);
+            var width = right - left;
+            var height = bottom - top;
+            if (width <= 0 || height <= 0) return null;
+
+            var screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return null;
+
+            var memDc = CreateCompatibleDC(screenDc);
+            var bitmap = CreateCompatibleBitmap(screenDc, width, height);
+            if (memDc == IntPtr.Zero || bitmap == IntPtr.Zero)
+            {
+                if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+                return null;
+            }
+
+            var previous = SelectObject(memDc, bitmap);
+            try
+            {
+                if (!BitBlt(memDc, 0, 0, width, height, screenDc, left, top, SrcCopy))
+                    return null;
+
+                var skBitmap = ReadBitmap(memDc, bitmap, width, height);
+                return skBitmap != null ? (skBitmap, left, top) : null;
+            }
+            finally
+            {
+                SelectObject(memDc, previous);
+                DeleteObject(bitmap);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+        catch (Exception ex)
+        {
+            TraceCapture($"blt:capturable:throw:{ex.GetType().Name}",
+                $"capturable screen region: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            SetThreadDpiAwarenessContext(previousContext);
+        }
+    }
+
     private static SKBitmap? TryScreenCapture(int width, int height, SKBitmap? reuse, IntPtr excludeWindow = default)
     {
         EnsureCaptureVisibilityExclusion(excludeWindow);

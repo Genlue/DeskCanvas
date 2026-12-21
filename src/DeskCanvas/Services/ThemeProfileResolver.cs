@@ -5,46 +5,61 @@ using DeskCanvas.Core.Models.Settings;
 namespace DeskCanvas.Services;
 
 /// <summary>
-/// Pure resolver that derives an immutable <see cref="ResolvedThemeProfile"/> from a raw theme and variant.
-/// Guaranteed single source of truth across application-level chrome, window-level focus coordination,
-/// and unit tests.
+/// Pure resolver that derives an immutable <see cref="ResolvedThemeProfile"/> from a raw theme,
+/// theme variant, and desktop focus state using the unified macOS appearance matrix.
+/// <para>
+/// Widgets never consume <see cref="Theme.AccentColor"/>: FullColor renders native palettes,
+/// Clear / Dimmed renders pure black/white monochrome ink, and Tinted exposes reserved tint tokens.
+/// </para>
 /// </summary>
 public static class ThemeProfileResolver
 {
-    /// <summary>
-    /// Resolves the effective theme profile for the given theme and theme variant.
-    /// Colorful surfaces enforce a fixed color policy that completely ignores user accents and monochrome settings.
-    /// Other surfaces follow the standard accent and monochrome pipeline.
-    /// </summary>
-    public static ResolvedThemeProfile Resolve(Theme rawTheme, ThemeVariant variant, AppSettings? settings = null)
+    public static ResolvedThemeProfile Resolve(
+        Theme rawTheme,
+        ThemeVariant variant,
+        AppSettings? settings = null,
+        bool isDesktopFocused = true)
     {
         var theme = rawTheme.NormalizeForSurface();
+        var isDark = variant == ThemeVariant.Dark;
 
-        if (theme.IsColorful)
+        var mac = MacOsAppearanceResolver.Resolve(
+            widgetStyle: theme.EffectiveWidgetStyle,
+            dimMode: theme.EffectiveDimWidgets,
+            isDesktopFocused: isDesktopFocused,
+            isDark: isDark,
+            tint: theme.EffectiveTint);
+
+        var resolvedTheme = theme with
         {
-            return new ResolvedThemeProfile(
-                Theme: theme,
-                Variant: variant,
-                Surface: theme.EffectiveSurface,
-                ColorPolicy: ThemeColorPolicy.ColorfulFixed,
-                MonochromeVariant: null,
-                AccentColor: null,
-                ScopeSignature: $"ColorfulFixed:{variant.Key}:{theme.EffectiveSurface}:rev1");
-        }
+            Surface = mac.EffectiveSurface,
+            OpacityLevel = mac.BackgroundOpacity,
+            Monochrome = mac.ColorPolicy != ThemeColorPolicy.ColorfulFixed,
+            MonochromeVariant = mac.ColorPolicy == ThemeColorPolicy.ColorfulFixed
+                ? null
+                : MonochromeStyle.BlackWhite,
+        };
 
-        var monochromeVariant = theme.Monochrome ? theme.EffectiveMonochromeVariant : (MonochromeStyle?)null;
-        Color? accentColor = theme.AccentColor != null && Color.TryParse(theme.AccentColor, out var parsed)
-            ? parsed
-            : null;
-        var scopeSignature = $"Normal:{variant.Key}:{theme.EffectiveSurface}:mono={monochromeVariant}:accent={theme.AccentColor ?? "system"}:rev1";
+        var monochromeVariant = mac.ColorPolicy == ThemeColorPolicy.ColorfulFixed
+            ? (MonochromeStyle?)null
+            : MonochromeStyle.BlackWhite;
+
+        var scopeSignature =
+            $"{mac.ColorPolicy}:{variant.Key}:{mac.EffectiveSurface}:style={mac.WidgetStyle}:dim={mac.IsDimmed}:tint={mac.TintColorHex ?? "auto"}:str={mac.TintStrength:F2}:rev3";
 
         return new ResolvedThemeProfile(
-            Theme: theme,
+            Theme: resolvedTheme,
             Variant: variant,
-            Surface: theme.EffectiveSurface,
-            ColorPolicy: ThemeColorPolicy.Normal,
+            Surface: mac.EffectiveSurface,
+            ColorPolicy: mac.ColorPolicy,
             MonochromeVariant: monochromeVariant,
-            AccentColor: accentColor,
-            ScopeSignature: scopeSignature);
+            AccentColor: null, // Accent color is strictly host/settings-only; never applied to widgets.
+            ScopeSignature: scopeSignature,
+            WidgetStyle: mac.WidgetStyle,
+            DimMode: mac.DimMode,
+            IsDimmed: mac.IsDimmed,
+            WidgetTextOpacity: mac.WidgetTextOpacity,
+            TintColorHex: mac.TintColorHex,
+            TintStrength: mac.TintStrength);
     }
 }

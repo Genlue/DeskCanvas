@@ -40,11 +40,15 @@ $ErrorActionPreference = "Stop"
 if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
-# 1. Publish every widget into one flat staging dir (files merge, like the official layout).
-#    Widgets live at src\Widgets\<Category>\<Widget>\<Widget>.csproj, so the scan is recursive;
-#    obj\ is skipped because intermediate folders can hold stale project copies.
+# 1. Publish MacOSWidgets and its 3 runtime service dependency libraries (Music, Toolbox, Folders).
+#    All legacy non-macOS widgets have been removed; those 3 assemblies remain only as service libraries
+#    without WidgetInfo registrations.
+$allowedProjects = @(
+    'DeskWidgets.csproj'
+)
+
 Get-ChildItem $WidgetsSourceDir -Filter *.csproj -Recurse -File |
-    Where-Object { $_.FullName -notmatch '[\\/]obj[\\/]' } |
+    Where-Object { $_.FullName -notmatch '[\\/]obj[\\/]' -and ($allowedProjects -contains $_.Name) } |
     Sort-Object FullName |
     ForEach-Object {
     $csproj = $_.FullName
@@ -55,6 +59,7 @@ Get-ChildItem $WidgetsSourceDir -Filter *.csproj -Recurse -File |
         --self-contained false `
         -o $StageDir `
         --nologo -v:q `
+        -nr:false `
         /p:BuildingWidgetBundle=true
 
     if ($LASTEXITCODE -ne 0) { throw "Widget publish failed: $($_.Directory.Name)" }

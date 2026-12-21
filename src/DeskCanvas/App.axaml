@@ -24,13 +24,8 @@
         <StyleInclude Source="avares://DeskCanvas/Styles/Controls/SecondaryPanelShell.axaml" />
         <!-- Shared dialog shell: the surface contract for every WindowRole.Dialog window. -->
         <StyleInclude Source="avares://DeskCanvas/Styles/Controls/DialogShell.axaml" />
-        <Style Selector="TextBox">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <!-- Text selection moved to Styles/Controls/Input.axaml: the raw accent + fixed
-                 white foreground pair broke on high-luminance accents (yellow/light cyan);
-                 the shared rule now consumes the computed contrast pair instead. -->
-        </Style>
+        <!-- TextBox visual chrome now lives in DeskCanvas.UI/Styles/Controls/InputField.axaml
+             (default rounded field + TextBox.GlassInput for embedded desktop widgets). -->
         <Style Selector="NumericUpDown">
             <Setter Property="MinWidth" Value="{DynamicResource ControlNumericMinWidth}" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -103,12 +98,14 @@
              which wins there) — keep the two in sync. -->
         <Style Selector="ContextMenu.WidgetContextMenu">
             <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
-            <Setter Property="Padding" Value="{DynamicResource WidgetContextMenuPadding}" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinWidth" Value="216" />
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
         <Style Selector="ContextMenu.WidgetContextMenu MenuItem">
-            <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
-            <Setter Property="Margin" Value="{DynamicResource WidgetContextMenuItemMargin}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Margin" Value="2,1" />
+            <Setter Property="Padding" Value="10,6,14,6" />
         </Style>
         <Style Selector="MenuFlyoutPresenter">
             <Setter Property="FontFamily" Value="{DynamicResource FontFamily}" />
@@ -119,6 +116,14 @@
         </Style>
         <Style Selector="MenuItem">
             <Setter Property="FontFamily" Value="{DynamicResource FontFamily}" />
+        </Style>
+        <!-- Submenu popups (e.g. 尺寸 / 配置方案) share the same Acrylic translucent surface & radius -->
+        <Style Selector="MenuItem /template/ Popup Border">
+            <Setter Property="Background" Value="{DynamicResource MenuSurfaceBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MenuSurfaceBorder}" />
+            <Setter Property="BorderThickness" Value="{DynamicResource HostSurfaceBorderThickness}" />
+            <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
+            <Setter Property="Padding" Value="4" />
         </Style>
         <!-- Real frosted blur behind the menus: context menus live in a PopupRoot
              (a WindowBase subclass the plain "Window" selectors never match) —
@@ -190,8 +195,10 @@
                     <SolidColorBrush x:Key="SettingsFloatingCardBorder" Color="#000000" Opacity="0.10" />
                     <SolidColorBrush x:Key="SettingsFloatingCardHoverBackground" Color="#F6F6F8" Opacity="1.0" />
                     <SolidColorBrush x:Key="SettingsFloatingCardPressedBackground" Color="#EDEDF0" Opacity="1.0" />
-                    <SolidColorBrush x:Key="MenuSurfaceBackground" Color="#FFFFFF" Opacity="0.88" />
-                    <SolidColorBrush x:Key="MenuSurfaceBorder" Color="#E5E5EA" Opacity="0.8" />
+                    <SolidColorBrush x:Key="MenuSurfaceBackground" Color="#F5F7FA" Opacity="0.62" />
+                    <SolidColorBrush x:Key="MenuSurfaceBorder" Color="#FFFFFF" Opacity="0.55" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F5F7FA" Opacity="0.62" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#FFFFFF" Opacity="0.55" />
                     <SolidColorBrush x:Key="TrayMenuSurfaceBackground" Color="#FFFFFF" Opacity="1.0" />
                     <SolidColorBrush x:Key="TrayMenuSurfaceBorder" Color="#E5E5EA" Opacity="1.0" />
                 </ResourceDictionary>
@@ -205,8 +212,10 @@
                     <SolidColorBrush x:Key="SettingsFloatingCardBorder" Color="#FFFFFF" Opacity="0.10" />
                     <SolidColorBrush x:Key="SettingsFloatingCardHoverBackground" Color="#323234" Opacity="1.0" />
                     <SolidColorBrush x:Key="SettingsFloatingCardPressedBackground" Color="#3A3A3C" Opacity="1.0" />
-                    <SolidColorBrush x:Key="MenuSurfaceBackground" Color="#1C1C1E" Opacity="0.88" />
-                    <SolidColorBrush x:Key="MenuSurfaceBorder" Color="#38383A" Opacity="0.8" />
+                    <SolidColorBrush x:Key="MenuSurfaceBackground" Color="#1E2024" Opacity="0.64" />
+                    <SolidColorBrush x:Key="MenuSurfaceBorder" Color="#FFFFFF" Opacity="0.14" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#1E2024" Opacity="0.64" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#FFFFFF" Opacity="0.14" />
                     <SolidColorBrush x:Key="TrayMenuSurfaceBackground" Color="#1C1C1E" Opacity="1.0" />
                     <SolidColorBrush x:Key="TrayMenuSurfaceBorder" Color="#38383A" Opacity="1.0" />
                 </ResourceDictionary>

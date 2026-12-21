@@ -90,7 +90,7 @@
     <PropertyGroup>
       <WidgetsBundleDir>$(MSBuildProjectDirectory)\obj\widgets-bundle</WidgetsBundleDir>
       <WidgetsBundleZip>$(WidgetsBundleDir)\widgets.zip</WidgetsBundleZip>
-      <WidgetsSourceDir>$(MSBuildProjectDirectory)\..\Widgets</WidgetsSourceDir>
+      <WidgetsSourceDir>$(MSBuildProjectDirectory)\..\DeskWidgets</WidgetsSourceDir>
     </PropertyGroup>
 
     <Target Name="BuildWidgetsBundle" BeforeTargets="AssignTargetPaths"

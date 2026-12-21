@@ -283,16 +283,15 @@ public class SpotlightSettingsViewModel : ReactiveObject, IDisposable
         opacityDraft = launcher.OpacityLevel ?? settings.Get().Theme.OpacityLevel;
         clipboardRetentionDraft = launcher.ClipboardRetentionDays;
         spaceRecentLaunchesCountDraft = launcher.SpaceRecentLaunchesCount;
-        spaceRecentLaunchesCountDraft = launcher.SpaceRecentLaunchesCount;
         ResetSearchPlaceholderCommand = ReactiveCommand.Create(ResetSearchPlaceholder);
         SeedGlassDrafts(launcher);
 
         SurfaceOptions =
         [
             new LauncherSurfaceOption(Locale.Settings_Spotlight_Appearance_FollowGlobal, null),
-            new LauncherSurfaceOption(Locale.Settings_Spotlight_Appearance_Acrylic, SurfaceStyle.Acrylic),
             new LauncherSurfaceOption(Locale.Settings_Spotlight_Appearance_LiquidGlass, SurfaceStyle.LiquidGlass),
             new LauncherSurfaceOption(Locale.Settings_Spotlight_Appearance_FullColor, SurfaceStyle.FullColor),
+            new LauncherSurfaceOption("色调", SurfaceStyle.Tinted),
         ];
         selectedSurface = SurfaceOptions.FirstOrDefault(o => o.Surface == launcher.Surface) ?? SurfaceOptions[0];
 

@@ -25,14 +25,20 @@ public class ThemeService : IThemeService
     {
         this.appSettingsProvider = appSettingsProvider;
         this.wallpaperThemeService = wallpaperThemeService;
+        this.wallpaperThemeService.GetPalette();
         appSettingsProvider.DataChanged += (_, _, newSettings) =>
             Apply(newSettings);
-        // Wallpaper changed while in auto mode: re-resolve the variant. With 失焦自动切换
-        // enabled the app-level pair is the "聚焦时" pair, so that is what decides here.
+        // Wallpaper changed: re-resolve both AutoTheme light/dark polarity and unified
+        // wallpaper-tinted adaptive monochrome ink for Clear/Dimmed glass.
         this.wallpaperThemeService.DarkFlagChanged += _ =>
         {
             var settings = appSettingsProvider.Get();
             if (EffectiveAppMode(settings).AutoTheme) Apply(settings);
+        };
+        this.wallpaperThemeService.PaletteChanged += _ =>
+        {
+            lastGlobalScope = default;
+            Apply(appSettingsProvider.Get());
         };
         // 跟随系统亮暗（DarkMode == null）时，系统切换深浅色既不走 DataChanged 也没有
         // 壁纸事件，但 ApplyAccent 写入的 SystemAccentColor 及整个 ramp 是按"当时的
@@ -134,12 +140,7 @@ public class ThemeService : IThemeService
     /// </summary>
     public static Theme ResolveApplicationTheme(AppSettings settings)
     {
-        if (settings.FocusLink is not { Enabled: true } link)
-        {
-            return settings.Theme.NormalizeForSurface();
-        }
-
-        return FocusThemeCoordinator.ResolveStateTheme(link, focused: true, settings).NormalizeForSurface();
+        return settings.Theme.NormalizeForSurface();
     }
 
     /// <summary>
@@ -244,84 +245,67 @@ public class ThemeService : IThemeService
     /// </param>
     public bool ApplyFocusState(AppSettings settings, bool focused, bool force = false)
     {
-        var scopeTheme = settings.FocusLink is { Enabled: true } link
-            ? FocusThemeCoordinator.ResolveStateTheme(link, focused, settings)
-            : null;
-        return ApplyCoreWithTheme(settings, scopeTheme, force);
+        return ApplyCoreWithTheme(settings, scopeTheme: null, force: force, explicitFocused: focused);
     }
 
     /// <summary>What the last <see cref="ApplyCoreWithTheme"/> actually applied — an unchanged
     /// tuple skips the run entirely (focus flips, settings saves and wallpaper events all land here).</summary>
-    private (AppSettings? Settings, ThemeVariant Variant, Theme? ScopeTheme) lastGlobalScope;
+    private (AppSettings? Settings, ThemeVariant Variant, Theme? ScopeTheme, bool IsDesktopFocused) lastGlobalScope;
 
     private void ApplyCore(AppSettings settings)
     {
-        var lens = FocusLensResolver?.Invoke(settings);
-        var scopeTheme = lens is { } focused && settings.FocusLink is { Enabled: true } link
-            ? FocusThemeCoordinator.ResolveStateTheme(link, focused, settings)
-            : null;
-        ApplyCoreWithTheme(settings, scopeTheme);
+        var isFocused = FocusLensResolver?.Invoke(settings)
+            ?? (settings.Theme.EffectiveDimWidgets != DimWidgetsMode.Always);
+        ApplyCoreWithTheme(settings, scopeTheme: null, force: false, explicitFocused: isFocused);
     }
 
-    private bool ApplyCoreWithTheme(AppSettings settings, Theme? scopeTheme, bool force = false)
+    private bool ApplyCoreWithTheme(AppSettings settings, Theme? scopeTheme, bool force = false, bool? explicitFocused = null)
     {
-        // 跟随强调色 is baked once here, at the boundary where the app decides which theme it
-        // renders with. Everything downstream — the card resources below, the accent ramp, the
-        // glass coating, the launcher's own resolver — then reads one value, so a glass card and
-        // a solid card can not paint two different "backgrounds".
         var appTheme = AccentPalette.ApplyDerivedBackgrounds(
             (scopeTheme ?? ResolveApplicationTheme(settings)).NormalizeForSurface(),
             AccentPalette.TryGetSystemAccent());
         var mode = new FocusMode(appTheme.DarkMode, appTheme.AutoTheme);
-        var darkMode = mode.AutoTheme ? wallpaperThemeService.IsWallpaperDark() : mode.DarkMode;
+        var wallpaperPalette = wallpaperThemeService.GetPalette();
+        var darkMode = mode.AutoTheme ? wallpaperPalette.IsDark : mode.DarkMode;
         var appVariant = darkMode switch
         {
             null => ThemeVariant.Default,
             false => ThemeVariant.Light,
             _ => ThemeVariant.Dark,
         };
+        var isDesktopFocused = explicitFocused
+            ?? FocusLensResolver?.Invoke(settings)
+            ?? (settings.Theme.EffectiveDimWidgets != DimWidgetsMode.Always);
 
         if (!force
             && lastGlobalScope.Settings?.Equals(settings) == true
             && lastGlobalScope.Variant == appVariant
-            && lastGlobalScope.ScopeTheme == appTheme)
+            && lastGlobalScope.ScopeTheme == appTheme
+            && lastGlobalScope.IsDesktopFocused == isDesktopFocused)
         {
             return false;
         }
-        lastGlobalScope = (settings, appVariant, appTheme);
+        lastGlobalScope = (settings, appVariant, appTheme, isDesktopFocused);
 
         Application.Current!.RequestedThemeVariant = appVariant;
 
-        var appProfile = ThemeProfileResolver.Resolve(appTheme, appVariant, settings);
+        var isDarkVariant = darkMode ?? Application.Current.ActualThemeVariant == ThemeVariant.Dark;
+        var appProfile = ThemeProfileResolver.Resolve(appTheme, isDarkVariant ? ThemeVariant.Dark : ThemeVariant.Light, settings, isDesktopFocused);
+        var effectiveTheme = appProfile.Theme;
 
-        // Uniform switching: one state is live at a time, so exactly one surface material
-        // is in play — the live theme's own. (Before the uniform switch this was the union
-        // of the two states' materials, mounted to serve per-screen windows.)
-        var surfaces = new HashSet<SurfaceStyle> { appTheme.EffectiveSurface };
-        
         Application.Current.Resources["FontFamily"] = settings.Theme.FontFamily == "Inter"
             ? new FontFamily("avares://Avalonia.Fonts.Inter#Inter")
             : new FontFamily(settings.Theme.FontFamily);
 
-        // 全局元素阴影 (设置 → 外观): a soft drop shadow behind widget text and elem-shadow-marked
-        // template parts (progress pills, metric rings), so content stays readable over busy
-        // wallpapers. The effect is pushed to the live widget windows by WidgetTextShadow (see its
-        // remarks for why the application happens in code instead of a style).
         WidgetTextShadow.Update(settings.Theme);
 
-        // OS-level acrylic (the Transparent style sets the AcrylicBlur hint on the
-        // windows): the desktop composer samples the live desktop every frame, so
-        // dynamic wallpapers stay live behind the widgets. OpacityLevel is the
-        // coating alpha. In Colorful mode, opacity is strictly 1.0 (opaque cards).
-        Application.Current.Resources["BackgroundOpacity"] = appTheme.IsColorful ? 1.0 : appTheme.OpacityLevel;
+        Application.Current.Resources["BackgroundOpacity"] = effectiveTheme.IsColorful ? 1.0 : effectiveTheme.OpacityLevel;
+        Application.Current.Resources["WidgetTextOpacity"] = appProfile.WidgetTextOpacity;
+        Application.Current.Resources["WidgetIsDimmed"] = appProfile.IsDimmed;
 
-        // Animated wallpapers are sampled periodically. Turning this off keeps the
-        // last captured frame and makes liquid glass deterministic/static. Both
-        // rendered materials carry their own sampling settings — the live theme's
-        // own optics drive the pipeline, exactly like a manual theme switch.
-        if (appTheme.UsesRenderedGlass)
+        if (effectiveTheme.UsesRenderedGlass)
         {
-            var glass = appTheme.EffectiveGlass;
+            var glass = effectiveTheme.EffectiveGlass;
             LiquidGlassWallpaper.ConfigureLiveSampling(glass.LiveSampling, glass.LiveSamplingInterval);
         }
         else
@@ -330,29 +314,18 @@ public class ThemeService : IThemeService
             LiquidGlassSourceCache.Clear();
         }
 
-        // 纯色 surface: the card color (per dark/light variant) and the coating
-        // opacity — Solid.axaml's WidgetBackground brush picks these up. In Colorful
-        // mode, fixed authentic Apple card backgrounds are strictly enforced.
-        // Shared with the focus path's window-scope writes (single source of truth).
-        ThemeResourceHelper.WriteScopeCardResources(Application.Current.Resources, appTheme);
-
-        // Base accent fallback (generic icons / title fallback) is always on
+        ThemeResourceHelper.WriteScopeCardResources(Application.Current.Resources, effectiveTheme);
         ThemeResourceHelper.SwitchStyle(accentStyle, true);
-
-        var isDarkVariant = darkMode ?? Application.Current.ActualThemeVariant == ThemeVariant.Dark;
 
         if (appProfile.ColorPolicy == ThemeColorPolicy.ColorfulFixed)
         {
-            // 卸载普通单色样式
             ThemeResourceHelper.SwitchStyle(monochromeBlackWhiteStyle, false);
             ThemeResourceHelper.SwitchStyle(monochromeBackgroundStyle, false);
             ThemeResourceHelper.SwitchStyle(monochromeStyle, false);
 
-            // 清理普通强调色 ramp 和直接覆盖键
             ThemeResourceHelper.ClearAccentOverrides(Application.Current.Resources);
             ThemeResourceHelper.ClearDirectComponentColorOverrides(Application.Current.Resources);
 
-            // 挂载多彩样式与资源字典
             ThemeResourceHelper.SwitchStyle(colorfulStyle, true);
             AttachApplicationColorfulResources();
 
@@ -361,30 +334,26 @@ public class ThemeService : IThemeService
         }
         else
         {
-            // 卸载多彩样式与资源字典
             ThemeResourceHelper.SwitchStyle(colorfulStyle, false);
             RemoveApplicationColorfulResources();
             Application.Current.Resources.Remove("ColorfulActive");
             ThemeResourceHelper.ClearDirectComponentColorOverrides(Application.Current.Resources);
             ThemeResourceHelper.ClearAccentOverrides(Application.Current.Resources);
 
-            // 应用普通强调色 ramp
+            // Pure black/white monochrome ink (and reserved Tinted tokens); never widget accent color.
             ThemeResourceHelper.ApplyAccentRamp(Application.Current.Resources, appProfile, isDarkVariant);
 
-            // 挂载对应单色样式
-            ThemeResourceHelper.SwitchStyle(monochromeBlackWhiteStyle, appProfile.MonochromeVariant == MonochromeStyle.BlackWhite);
-            ThemeResourceHelper.SwitchStyle(monochromeBackgroundStyle, appProfile.MonochromeVariant == MonochromeStyle.BackgroundColor);
-            ThemeResourceHelper.SwitchStyle(monochromeStyle, appProfile.MonochromeVariant == MonochromeStyle.Accent);
+            ThemeResourceHelper.SwitchStyle(monochromeBlackWhiteStyle, true);
+            ThemeResourceHelper.SwitchStyle(monochromeBackgroundStyle, false);
+            ThemeResourceHelper.SwitchStyle(monochromeStyle, false);
 
-            Application.Current.Resources["ThemeScopePolicy"] = ThemeColorPolicy.Normal;
+            Application.Current.Resources["ThemeScopePolicy"] = appProfile.ColorPolicy;
         }
 
-        // Surface material background styles.
-        ThemeResourceHelper.SwitchStyle(transparentStyle, surfaces.Contains(SurfaceStyle.Acrylic) && !appTheme.IsColorful);
-        ThemeResourceHelper.SwitchStyle(liquidGlassStyle, surfaces.Contains(SurfaceStyle.LiquidGlass));
+        // Acrylic / Transparent native blur style is permanently disabled.
+        ThemeResourceHelper.SwitchStyle(transparentStyle, false);
+        ThemeResourceHelper.SwitchStyle(liquidGlassStyle, effectiveTheme.UsesRenderedGlass);
 
-        // Text selection pair (W1): refresh only after every style switch above has landed, so
-        // the resolver reads the FINAL accent brush of each variant rather than a mid-switch one.
         RefreshTextSelectionPalette();
         return true;
     }

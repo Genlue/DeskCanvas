@@ -36,7 +36,8 @@ public static class LiquidGlassEffect
         float LuminanceRollOff, float MaterialOpacity, float KeyThreshold,
         float RimScale, float HighlightScale, float RingScale, float EdgeBias, float ArcSpread,
         float TopHighlightStrength = 1f, float TopHighlightAngle = 0f, float EdgeAlpha = 1f,
-        float ClearFraction = 0f);
+        float ClearFraction = 0f,
+        float RefractionStrength = 1f, float LensHeight = 1f, float ChromaticDispersion = 0f, float EdgeBlurScale = 1f);
 
     /// <summary>
     /// Mirror of the GPU uniform block for one frame. <paramref name="sourceScale"/> converts render
@@ -57,6 +58,29 @@ public static class LiquidGlassEffect
         var minSide = Math.Min(width, height);
         var radius = Math.Clamp(frame.Radius * frame.Scale, 0f, minSide * 0.5f);
         var core = LiquidGlassParams.FromSettings(frame.Theme.EffectiveLiquidGlass, frame.Scale, frame.Dark).Normalized();
+
+        if (frame.Theme.IsTinted)
+        {
+            var tint = frame.Theme.EffectiveTint;
+            var baseTint = ThemeResourceHelper.ResolveEffectiveTintBaseColor(tint.ColorHex, WallpaperThemeService.LatestPalette);
+            var recipe = ThemeResourceHelper.ComputeTintedGlassRecipe(baseTint, tint.Strength, frame.Dark);
+            var tr = recipe.SurfaceTint.R / 255f;
+            var tg = recipe.SurfaceTint.G / 255f;
+            var tb = recipe.SurfaceTint.B / 255f;
+
+            // Blend the tinted wash directly into the HyperAppleGlass face fill so both GPU SkSL and CPU
+            // fallback render genuine colored optical glass while preserving refraction and specular highlights.
+            var fillAlpha = Math.Clamp(Math.Max(core.FaceFillAlpha, recipe.SurfaceTintAlpha), 0f, 0.62f);
+            var colorWeight = Math.Clamp(0.55f + (float)tint.Strength * 0.40f, 0.55f, 0.95f);
+            core = (core with
+            {
+                FaceSaturation = core.FaceSaturation * recipe.SaturationScale,
+                FaceFillAlpha = fillAlpha,
+                FaceFillR = core.FaceFillR + (tr - core.FaceFillR) * colorWeight,
+                FaceFillG = core.FaceFillG + (tg - core.FaceFillG) * colorWeight,
+                FaceFillB = core.FaceFillB + (tb - core.FaceFillB) * colorWeight,
+            }).Normalized();
+        }
 
         return new Params(
             Width: width, Height: height, Radius: radius,
@@ -86,7 +110,11 @@ public static class LiquidGlassEffect
             TopHighlightStrength: core.TopHighlightStrength,
             TopHighlightAngle: core.TopHighlightAngle,
             EdgeAlpha: core.EdgeAlpha,
-            ClearFraction: core.ClearFraction);
+            ClearFraction: core.ClearFraction,
+            RefractionStrength: core.RefractionStrength,
+            LensHeight: core.LensHeight,
+            ChromaticDispersion: core.ChromaticDispersion,
+            EdgeBlurScale: core.EdgeBlurScale);
     }
 
     /// <summary>The core parameters this frame's optics describe.</summary>
@@ -114,7 +142,11 @@ public static class LiquidGlassEffect
         TopHighlightStrength = p.TopHighlightStrength,
         TopHighlightAngle = p.TopHighlightAngle,
         EdgeAlpha = p.EdgeAlpha,
-        ClearFraction = p.ClearFraction
+        ClearFraction = p.ClearFraction,
+        RefractionStrength = p.RefractionStrength,
+        LensHeight = p.LensHeight,
+        ChromaticDispersion = p.ChromaticDispersion,
+        EdgeBlurScale = p.EdgeBlurScale
     }.Normalized();
 
     /// <summary>The single-level backdrop this frame's sampling describes.</summary>

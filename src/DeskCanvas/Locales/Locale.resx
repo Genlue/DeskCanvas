@@ -1333,6 +1333,7 @@ Copy current data to default folder? Choosing "Switch without migrating" starts 
   <data name="Gallery_NoRoom" xml:space="preserve"><value>Not enough space on current screen for this widget. Move existing widgets or adjust grid size.</value></data>
   <data name="Gallery_NoRoom_Ok" xml:space="preserve"><value>OK</value></data>
   <data name="WidgetCategory_All" xml:space="preserve"><value>All</value></data>
+  <data name="WidgetCategory_macOS" xml:space="preserve"><value>macOS</value></data>
   <data name="WidgetCategory_ClockCalendar" xml:space="preserve"><value>Clocks &amp; Calendar</value></data>
   <data name="WidgetCategory_Weather" xml:space="preserve"><value>Weather</value></data>
   <data name="WidgetCategory_SystemStatus" xml:space="preserve"><value>System</value></data>
@@ -1636,28 +1637,28 @@ Copy current data to default folder? Choosing "Switch without migrating" starts 
   <data name="Spotlight_SearchHistory_Header" xml:space="preserve"><value>Recent Searches</value></data>
   <data name="Spotlight_Preview_Label_Searched" xml:space="preserve"><value>Searched</value></data>
   <data name="Settings_Appearance_Glass_Clarity" xml:space="preserve">
-    <value>Clarity</value>
+    <value>Fill blur</value>
   </data>
   <data name="Settings_Appearance_Glass_ClarityHint" xml:space="preserve">
-    <value>Drag left to see more background clearly; drag right to strengthen the glass surface's tint and content contrast</value>
+    <value>Controls only the 8 DIP soft fill-blur blend without changing the mask veil</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacity" xml:space="preserve">
-    <value>Face opacity</value>
+    <value>Tone strength</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceOpacityHint" xml:space="preserve">
-    <value>Strength of the material face over the backdrop; lower lets more background through, 100 keeps the original recipe</value>
+    <value>Controls only saturation/brightness/contrast grading without scaling the mask veil</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGain" xml:space="preserve">
     <value>Face brightness</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceGainHint" xml:space="preserve">
-    <value>Scales the material face tone; 100% is the original value, lower reduces bright wash</value>
+    <value>Scales only the face brightness lift; 100% is the baseline</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFill" xml:space="preserve">
-    <value>Face fill</value>
+    <value>Mask density</value>
   </data>
   <data name="Settings_Appearance_Glass_FaceFillHint" xml:space="preserve">
-    <value>Strength of the face's white fill; affects the fill layer only, not highlights or rim</value>
+    <value>Independently controls the light/dark tint veil opacity (0% = none, active in both light and dark modes)</value>
   </data>
   <data name="Settings_Appearance_Glass_RimScale" xml:space="preserve">
     <value>Specular rim</value>

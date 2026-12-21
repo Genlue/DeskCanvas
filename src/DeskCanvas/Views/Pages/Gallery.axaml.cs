@@ -37,6 +37,7 @@ public partial class Gallery : UserControl, INotifyPropertyChanged
     /// <c>WidgetInfoAttribute.Category</c> values resolved against the main app locale.</summary>
     private static readonly string[] CategoryOrder =
     [
+        "WidgetCategory_macOS",
         "WidgetCategory_ClockCalendar",
         "WidgetCategory_Weather",
         "WidgetCategory_SystemStatus",
@@ -54,6 +55,7 @@ public partial class Gallery : UserControl, INotifyPropertyChanged
     /// </summary>
     private static readonly IReadOnlyDictionary<string, Geometry> CategoryIcons = new Dictionary<string, Geometry>
     {
+        ["WidgetCategory_macOS"] = CommonGlyphs.Apps,
         ["WidgetCategory_ClockCalendar"] = CommonGlyphs.Clock,
         ["WidgetCategory_Weather"] = CommonGlyphs.Sun,
         ["WidgetCategory_SystemStatus"] = CommonGlyphs.Chart,

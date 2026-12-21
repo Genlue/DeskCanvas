@@ -1,130 +1,102 @@
 namespace DeskCanvas.Core.Models.Settings;
 
 /// <summary>
-/// Application theme settings.
+/// Application theme settings (unified macOS-aligned model).
+/// <para>
+/// Acrylic has been removed. Widget appearance is driven by <see cref="WidgetStyle"/>,
+/// <see cref="DimWidgets"/>, and system Light/Dark mode (<see cref="DarkMode"/> / <see cref="AutoTheme"/>).
+/// <see cref="AccentColor"/> affects only non-widget host UI (e.g. GlassDesign settings window),
+/// never desktop widgets.
+/// </para>
 /// </summary>
-/// <param name="DarkMode">
-/// Should the application use the dark mode
-/// <para><c>null</c> to use system settings</para>
-/// </param>
-/// <param name="AccentColor">
-/// Accent color in HEX format
-/// <para><c>null</c> to use system accent color</para>
-/// </param>
-/// <param name="OpacityLevel">
-/// Widget's background opacity level
-/// </param>
-/// <param name="Monochrome">
-/// Should the application use monochrome theme
-/// </param>
-/// <param name="UseNativeFrame">
-/// Should the application use native window frame
-/// </param>
-/// <param name="FontFamily">
-/// Font family to use
-/// </param>
-/// <param name="Surface">
-/// Widget surface material. Null means "not explicitly set"; the effective
-/// material is then derived from <see cref="OpacityLevel"/>. Preferred over the
-/// raw <see cref="OpacityLevel"/>&gt;1 heuristic once liquid glass is added.
-/// </param>
-/// <param name="AutoTheme">
-/// Should the light/dark mode be chosen automatically from the desktop wallpaper
-/// (dark wallpaper → dark mode, light wallpaper → light mode). When enabled,
-/// <see cref="DarkMode"/> is ignored.
-/// </param>
-/// <param name="SolidBackgroundDark">
-/// 纯色 surface background color in dark mode, HEX format. <c>null</c> uses
-/// <see cref="DefaultSolidBackgroundDark"/>.
-/// </param>
-/// <param name="SolidBackgroundLight">
-/// 纯色 surface background color in light mode, HEX format. <c>null</c> uses
-/// <see cref="DefaultSolidBackgroundLight"/>.
-/// </param>
-/// <param name="MonochromeVariant">
-/// Monochrome color source when <see cref="Monochrome"/> is enabled.
-/// <c>null</c> uses <see cref="DefaultMonochromeVariant"/> (强调色, the historic
-/// behavior, so old configurations keep their look).
-/// </param>
-    /// <param name="LiquidGlass">Static glass optics of 液态玻璃; null uses the default parameters.</param>
-    /// <param name="TextShadowEnabled">
-    /// 全局文字阴影: when on, every <c>TextBlock</c> inside a desktop widget window gets a soft
-    /// drop shadow so text stays readable over busy wallpapers. Default off.
-    /// </param>
-    /// <param name="TextShadowStrength">
-    /// 全局文字阴影 strength, 0-100. Scales the shadow's blur radius, depth and opacity; the
-    /// whole effect is off while <see cref="TextShadowEnabled"/> is false.
-    /// </param>
-    /// <param name="AccentShift">
-    /// 强调色偏移, 0-100 (%): how far the effective accent (the manual <see cref="AccentColor"/>
-    /// when set, otherwise the OS accent) is pushed toward white in dark mode or toward black in
-    /// light mode. 0 leaves the accent byte-identical to what the theme painted before the
-    /// feature existed, which is why it is the default — old settings files keep their exact look.
-    /// </param>
-    /// <param name="FollowAccentBackground">
-    /// 跟随强调色: the 纯色 background pair becomes the same base accent, shifted the <b>opposite</b>
-    /// way (light mode → toward white, dark mode → toward black) so the card recedes behind its
-    /// text instead of competing with the accent that stands on it. The stored
-    /// <see cref="SolidBackgroundDark"/> / <see cref="SolidBackgroundLight"/> are never rewritten,
-    /// so switching this off restores exactly what the user had picked.
-    /// </param>
-    public record Theme(
-        bool? DarkMode, 
-        string? AccentColor, 
-        double OpacityLevel, 
-        bool Monochrome, 
-        bool UseNativeFrame, 
-        string FontFamily,
-        SurfaceStyle? Surface = null,
-        string? SolidBackgroundDark = null,
-        string? SolidBackgroundLight = null,
-        MonochromeStyle? MonochromeVariant = null,
-        bool AutoTheme = false,
-        LiquidGlassSettings? LiquidGlass = null,
-        bool TextShadowEnabled = false,
-        double TextShadowStrength = 50,
-        double AccentShift = 0,
-        bool FollowAccentBackground = false)
+public record Theme(
+    bool? DarkMode,
+    string? AccentColor,
+    double OpacityLevel,
+    bool Monochrome,
+    bool UseNativeFrame,
+    string FontFamily,
+    SurfaceStyle? Surface = null,
+    string? SolidBackgroundDark = null,
+    string? SolidBackgroundLight = null,
+    MonochromeStyle? MonochromeVariant = null,
+    bool AutoTheme = false,
+    LiquidGlassSettings? LiquidGlass = null,
+    bool TextShadowEnabled = false,
+    double TextShadowStrength = 50,
+    double AccentShift = 0,
+    bool FollowAccentBackground = false,
+    WidgetStyle? WidgetStyle = null,
+    DimWidgetsMode? DimWidgets = null,
+    TintSettings? Tint = null,
+    double FullColorHighlight = 100)
 {
-    /// <summary>Default 纯色 background in dark mode (dark gray, the historic look).</summary>
-    public const string DefaultSolidBackgroundDark = "#2E2E2E";
+    /// <summary>Default card background in dark mode (macOS dark card).</summary>
+    public const string DefaultSolidBackgroundDark = "#1C1C1E";
 
-    /// <summary>Default 纯色 background in light mode (white, the historic look).</summary>
+    /// <summary>Default card background in light mode (macOS light card).</summary>
     public const string DefaultSolidBackgroundLight = "#FFFFFF";
 
-    /// <summary>Default monochrome color source (强调色, the historic look).</summary>
-    public const MonochromeStyle DefaultMonochromeVariant = MonochromeStyle.Accent;
-
-    /// <summary>Default 柔光玻璃 coating opacity (a touch lighter than 液态玻璃, whose glow adds its own light).</summary>
-    public const double DefaultSoftGlowOpacity = 0.14;
+    /// <summary>Monochrome ink for Liquid Glass / Dimmed widgets is strictly Black/White.</summary>
+    public const MonochromeStyle DefaultMonochromeVariant = MonochromeStyle.BlackWhite;
 
     /// <summary>
-    /// The effective surface material.
+    /// Effective macOS-aligned widget style. If <see cref="WidgetStyle"/> is unset, derives cleanly
+    /// from <see cref="Surface"/> (LiquidGlass → Clear, Tinted → Tinted, otherwise FullColor).
     /// </summary>
-    public SurfaceStyle EffectiveSurface => Surface ?? SurfaceStyle.Acrylic;
+    public WidgetStyle EffectiveWidgetStyle => WidgetStyle ?? Surface switch
+    {
+        SurfaceStyle.LiquidGlass => Settings.WidgetStyle.Clear,
+        SurfaceStyle.Tinted => Settings.WidgetStyle.Tinted,
+        _ => Settings.WidgetStyle.FullColor,
+    };
+
+    /// <summary>Effective macOS "Dim widgets on desktop" mode (defaults to Automatically).</summary>
+    public DimWidgetsMode EffectiveDimWidgets => DimWidgets ?? DimWidgetsMode.Automatically;
+
+    /// <summary>Effective reserved Tinted interface settings.</summary>
+    public TintSettings EffectiveTint => (Tint ?? new TintSettings()).Normalize();
+
+    /// <summary>Independent FullColor top/bottom edge glow strength (0–200%, default 100% = 1.0× reference).</summary>
+    public double EffectiveFullColorHighlight => double.IsFinite(FullColorHighlight) ? Math.Clamp(FullColorHighlight, 0.0, 200.0) : 100.0;
 
     /// <summary>
-    /// True for surfaces that use a translucent, blur-capable backdrop
-    /// (acrylic or liquid glass); false for <see cref="SurfaceStyle.FullColor"/>.
+    /// The effective surface material. Legacy invalid values (such as removed Acrylic = 0)
+    /// normalize cleanly to <see cref="SurfaceStyle.FullColor"/>.
     /// </summary>
-    public bool IsGlass => EffectiveSurface is SurfaceStyle.Acrylic or SurfaceStyle.LiquidGlass;
+    public SurfaceStyle EffectiveSurface => Surface switch
+    {
+        SurfaceStyle.LiquidGlass => SurfaceStyle.LiquidGlass,
+        SurfaceStyle.FullColor => SurfaceStyle.FullColor,
+        SurfaceStyle.Tinted => SurfaceStyle.Tinted,
+        _ => EffectiveWidgetStyle switch
+        {
+            Settings.WidgetStyle.Clear => SurfaceStyle.LiquidGlass,
+            Settings.WidgetStyle.Tinted => SurfaceStyle.Tinted,
+            _ => SurfaceStyle.FullColor,
+        },
+    };
 
-    /// <summary>Static refractive wallpaper material (Kyant0 optical model).</summary>
-    public bool IsLiquidGlass => EffectiveSurface == SurfaceStyle.LiquidGlass;
+    /// <summary>True for translucent refractive glass surfaces (LiquidGlass or Tinted).</summary>
+    public bool IsGlass => EffectiveSurface is SurfaceStyle.LiquidGlass or SurfaceStyle.Tinted;
 
-    /// <summary>SoftGlow legacy flag, always false after P11.</summary>
+    /// <summary>Static refractive wallpaper material (LiquidGlass or Tinted glass pipeline).</summary>
+    public bool IsLiquidGlass => EffectiveSurface is SurfaceStyle.LiquidGlass or SurfaceStyle.Tinted;
+
+    /// <summary>True when the reserved Tinted surface mode is selected.</summary>
+    public bool IsTinted => EffectiveSurface == SurfaceStyle.Tinted;
+
+    /// <summary>SoftGlow legacy flag, always false.</summary>
     public bool IsSoftGlow => false;
 
-    /// <summary>
-    /// True for the materials drawn by the app from a desktop snapshot (<see cref="SurfaceStyle.LiquidGlass"/>).
-    /// </summary>
-    public bool UsesRenderedGlass => EffectiveSurface == SurfaceStyle.LiquidGlass;
+    /// <summary>True for wallpaper-sampled glass materials.</summary>
+    public bool UsesRenderedGlass => EffectiveSurface is SurfaceStyle.LiquidGlass or SurfaceStyle.Tinted;
 
-    /// <summary>Only acrylic uses the native, fixed-radius acrylic backdrop.</summary>
-    public bool UsesNativeBlur => EffectiveSurface == SurfaceStyle.Acrylic;
+    /// <summary>Acrylic / native OS blur has been completely removed.</summary>
+    public bool UsesNativeBlur => false;
 
-    /// <summary>True for the 全彩 / FullColor theme.</summary>
-    public bool IsFullColor => EffectiveSurface is SurfaceStyle.FullColor or SurfaceStyle.Colorful;
+    /// <summary>True for the 全彩 / FullColor surface.</summary>
+    public bool IsFullColor => EffectiveSurface == SurfaceStyle.FullColor;
 
     /// <summary>Alias for IsFullColor.</summary>
     public bool IsColorful => IsFullColor;
@@ -133,66 +105,67 @@ namespace DeskCanvas.Core.Models.Settings;
     public LiquidGlassSettings EffectiveLiquidGlass =>
         (LiquidGlass ?? new LiquidGlassSettings()).Normalize();
 
-    /// <summary>
-    /// The sampling-pipeline settings of the active wallpaper-sampled material.
-    /// </summary>
+    /// <summary>The sampling-pipeline settings of the active wallpaper-sampled material.</summary>
     public IRenderedGlassSettings EffectiveGlass => EffectiveLiquidGlass;
 
-    /// <summary>Normalize material.</summary>
-    public Theme NormalizeMaterial() => this;
+    /// <summary>Normalize material, stripping removed Acrylic values.</summary>
+    public Theme NormalizeMaterial() => this with
+    {
+        Surface = EffectiveSurface,
+        WidgetStyle = EffectiveWidgetStyle,
+        DimWidgets = EffectiveDimWidgets,
+        Tint = EffectiveTint,
+    };
 
     /// <summary>
     /// Normalizes theme settings for its effective surface material.
-    /// FullColor enforces fixed colors (AccentColor=null, Monochrome=false, MonochromeVariant=null, OpacityLevel=1.0).
-    /// Other surfaces preserve accent color and monochrome customizations.
-    /// <para>
-    /// 强调色偏移 is clamped here as well: the slider can only emit 0-100, but a hand-edited
-    /// settings file must not smuggle in 500% (which would turn every shift into a hard white /
-    /// black snap) or a NaN (which would poison every channel of the derived background). The
-    /// clamp is what keeps the persisted number meaning what the settings page shows.
-    /// </para>
+    /// <see cref="AccentColor"/> is preserved strictly for non-widget host UI; widget monochrome
+    /// and surface properties are locked to the macOS appearance contract.
     /// </summary>
     public Theme NormalizeForSurface()
     {
-        var theme = NormalizeMaterial() with { AccentShift = EffectiveAccentShift };
-        return theme.IsFullColor
-            ? theme with
+        var theme = NormalizeMaterial() with
+        {
+            AccentShift = 0,
+            FollowAccentBackground = false,
+            UseNativeFrame = false,
+        };
+
+        return theme.EffectiveSurface switch
+        {
+            SurfaceStyle.FullColor => theme with
             {
-                AccentColor = null,
                 Monochrome = false,
                 MonochromeVariant = null,
-                OpacityLevel = 1.0
-            }
-            : theme;
+                OpacityLevel = 1.0,
+            },
+            SurfaceStyle.Tinted => theme with
+            {
+                Monochrome = true,
+                MonochromeVariant = MonochromeStyle.BlackWhite,
+                OpacityLevel = double.IsFinite(theme.OpacityLevel) ? Math.Clamp(theme.OpacityLevel, 0.08, 0.65) : 0.22,
+            },
+            _ => theme with
+            {
+                Monochrome = true,
+                MonochromeVariant = MonochromeStyle.BlackWhite,
+                OpacityLevel = double.IsFinite(theme.OpacityLevel) ? Math.Clamp(theme.OpacityLevel, 0.08, 0.65) : 0.20,
+            },
+        };
     }
 
-    /// <summary>
-    /// The 纯色 background color in dark mode; falls back to
-    /// <see cref="DefaultSolidBackgroundDark"/> when <see cref="SolidBackgroundDark"/>
-    /// is not set.
-    /// </summary>
+    /// <summary>Effective dark-mode solid background hex.</summary>
     public string EffectiveSolidBackgroundDark => SolidBackgroundDark ?? DefaultSolidBackgroundDark;
 
-    /// <summary>
-    /// The 纯色 background color in light mode; falls back to
-    /// <see cref="DefaultSolidBackgroundLight"/> when <see cref="SolidBackgroundLight"/>
-    /// is not set.
-    /// </summary>
+    /// <summary>Effective light-mode solid background hex.</summary>
     public string EffectiveSolidBackgroundLight => SolidBackgroundLight ?? DefaultSolidBackgroundLight;
 
-    /// <summary>
-    /// The monochrome color source; falls back to <see cref="DefaultMonochromeVariant"/>
-    /// when <see cref="MonochromeVariant"/> is not set.
-    /// </summary>
-    public MonochromeStyle EffectiveMonochromeVariant => MonochromeVariant ?? DefaultMonochromeVariant;
+    /// <summary>Effective monochrome variant (strictly BlackWhite under macOS alignment).</summary>
+    public MonochromeStyle EffectiveMonochromeVariant => MonochromeStyle.BlackWhite;
 
-    /// <summary>Clamped 0-1 strength of the global widget text shadow (0 = faintest, 1 = strongest).</summary>
+    /// <summary>Normalized text shadow strength in the range [0, 1].</summary>
     public double EffectiveTextShadowStrength => Math.Clamp(TextShadowStrength, 0, 100) / 100.0;
 
-    /// <summary>
-    /// Clamped 0-100 强调色偏移. The single reading every resolver uses, so a stored value that
-    /// is out of range (or not finite) can never make one consumer shift differently from another.
-    /// </summary>
-    public double EffectiveAccentShift =>
-        double.IsFinite(AccentShift) ? Math.Clamp(AccentShift, 0, 100) : 0;
+    /// <summary>Legacy accent shift (always 0 since widget accent color is removed).</summary>
+    public double EffectiveAccentShift => 0;
 }

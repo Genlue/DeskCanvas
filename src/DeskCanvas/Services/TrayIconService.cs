@@ -157,8 +157,10 @@ public sealed class TrayIconService : IDisposable
 
     private void OpenSettings()
     {
-        var window = settingsWindow();
-        window.ShowAndActivate();
+        if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell)
+        {
+            glassShell.OpenAppSettings();
+        }
     }
 
     private void ToggleWidgets()

@@ -158,11 +158,11 @@ public static class PanelAppearanceResolver
         try
         {
             var appSettings = settings.Get();
-            if (appSettings.FocusLink is not { Enabled: true })
-                return AccentPalette.ApplyDerivedBackgrounds(appSettings.Theme, AccentPalette.TryGetSystemAccent());
             var coordinator = App.Services?.GetService(typeof(FocusThemeCoordinator)) as FocusThemeCoordinator;
             if (coordinator is null)
-                return AccentPalette.ApplyDerivedBackgrounds(appSettings.Theme, AccentPalette.TryGetSystemAccent());
+                return AccentPalette.ApplyDerivedBackgrounds(
+                    FocusThemeCoordinator.ResolveWindowTheme(appSettings, FocusStateSnapshot.Focused, null),
+                    AccentPalette.TryGetSystemAccent());
             return window is { } w
                 ? coordinator.ResolveWindowTheme(appSettings, w)
                 : coordinator.ResolveWindowTheme(appSettings);
@@ -204,25 +204,21 @@ public static class PanelAppearanceResolver
         return fallback;
     }
 
-    /// <summary>Pure resolution of the shell appearance. No Avalonia object is touched.</summary>
+    /// <summary>Pure resolution of the shell appearance. Acrylic has been removed.</summary>
     public static PanelAppearance Resolve(Theme theme, bool isDark, double cornerRadius)
     {
         var surface = theme.EffectiveSurface;
 
         if (theme.UsesRenderedGlass)
             return Glass(theme, isDark, cornerRadius, surface);
-        if (theme.IsColorful)
-            return Colorful(theme, isDark, cornerRadius);
 
-        return Acrylic(theme, isDark, cornerRadius);
+        return Colorful(theme, isDark, cornerRadius);
     }
 
     // ---- the material branches -------------------
 
     /// <summary>
-    /// 液态玻璃: the card itself stays transparent and the live surface paints it.
-    /// The surface is fed the zoom's interpolated scale by SecondaryPanelWindow, so the animation
-    /// shows real glass per tick.
+    /// 液态玻璃 / 色调: the card itself stays transparent and the live surface paints it.
     /// </summary>
     private static PanelAppearance Glass(Theme theme, bool isDark, double cornerRadius, SurfaceStyle surface)
         => new(
@@ -241,7 +237,7 @@ public static class PanelAppearanceResolver
     /// <summary>全彩: the flat opaque macOS-style card.</summary>
     private static PanelAppearance Colorful(Theme theme, bool isDark, double cornerRadius)
         => new(
-            Surface: SurfaceStyle.Colorful,
+            Surface: SurfaceStyle.FullColor,
             IsDark: isDark,
             TransparencyLevels: [WindowTransparencyLevel.Transparent, WindowTransparencyLevel.None],
             CardBackground: new SolidColorBrush(isDark ? ColorfulCardBackgroundDark : ColorfulCardBackgroundLight),
@@ -252,27 +248,6 @@ public static class PanelAppearanceResolver
             SubtitleBrush: SubTextBrush(isDark),
             IconBrush: SubTextBrush(isDark),
             CornerRadius: cornerRadius);
-
-    /// <summary>毛玻璃: the native acrylic backdrop under a translucent fill (alpha 40–240).</summary>
-    private static PanelAppearance Acrylic(Theme theme, bool isDark, double cornerRadius)
-    {
-        byte alpha = (byte)Math.Clamp(Math.Round(theme.OpacityLevel * 220), 40, 240);
-
-        return new PanelAppearance(
-            Surface: SurfaceStyle.Acrylic,
-            IsDark: isDark,
-            TransparencyLevels: [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None],
-            CardBackground: new SolidColorBrush(isDark
-                ? Color.FromArgb(alpha, 28, 28, 32)
-                : Color.FromArgb(alpha, 245, 245, 248)),
-            CardBorderBrush: new SolidColorBrush(isDark ? Color.FromArgb(55, 255, 255, 255) : Color.FromArgb(35, 0, 0, 0)),
-            UseRenderedGlass: false,
-            GlassMaterial: null,
-            TitleBrush: TextBrush(isDark),
-            SubtitleBrush: SubTextBrush(isDark),
-            IconBrush: SubTextBrush(isDark),
-            CornerRadius: cornerRadius);
-    }
 
     /// <summary>Header/body text: what every popup assigned to its title boxes.</summary>
     private static IBrush TextBrush(bool isDark)
@@ -304,7 +279,7 @@ public static class PanelAppearanceResolver
 
     /// <summary>The resolved-shell entry: same rule keyed on the <see cref="PanelAppearance"/>.</summary>
     public static TextRenderingMode ResolveTextRenderingMode(PanelAppearance appearance)
-        => !appearance.UseRenderedGlass && appearance.Surface == SurfaceStyle.Colorful
+        => !appearance.UseRenderedGlass && appearance.Surface == SurfaceStyle.FullColor
             ? TextRenderingMode.SubpixelAntialias
             : TextRenderingMode.Antialias;
 }

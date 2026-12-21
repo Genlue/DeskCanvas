@@ -129,7 +129,7 @@ public static class WidgetZOrder
             widgetHandles[hwnd] = window;
         }
 
-        AttachZOrderHook(window, () => HwndBottom);
+        AttachZOrderHook(window, () => ResolveWidgetInsertAfter(hwnd));
         EnsureDesktopBarrierWatch();
     }
 
@@ -249,7 +249,7 @@ public static class WidgetZOrder
     private static IntPtr ResolvePanelInsertAfter(IntPtr self)
     {
         var topmost = TopmostWidgetHandle();
-        if (topmost == null) return HwndBottom;
+        if (topmost == null) return ResolveWidgetInsertAfter(self);
 
         for (var prev = GetWindow(topmost.Value, GW_HWNDPREV);
              prev != IntPtr.Zero;
@@ -257,7 +257,7 @@ public static class WidgetZOrder
         {
             if (prev == self) continue;
             if (!IsWindowVisible(prev)) continue;
-            if (!IsTopmostWindow(prev)) return prev;
+            if (!IsTopmostWindow(prev) && !IsDesktopBackdrop(prev) && !IsDesktopShell(prev)) return prev;
         }
 
         return HwndTop;
@@ -392,7 +392,7 @@ public static class WidgetZOrder
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             }
             else if (wasRaised || IsTopmostWindow(hwnd))
-                SetWindowPos(hwnd, HwndBottom, 0, 0, 0, 0,
+                SetWindowPos(hwnd, ResolveWidgetInsertAfter(hwnd), 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
 
@@ -422,6 +422,79 @@ public static class WidgetZOrder
         var name = new System.Text.StringBuilder(32);
         _ = GetClassName(hwnd, name, 32);
         return name.ToString() is "Progman" or "WorkerW";
+    }
+
+    /// <summary>
+    /// Third-party desktop backdrop windows that sit immediately above the desktop shell
+    /// (<c>Progman</c>/<c>WorkerW</c>) and below ordinary applications — e.g. MyDockFinder's
+    /// <c>MyFinderAppDesktopBg</c>, which draws the top menu-bar backdrop across a band
+    /// extending below the bar height.
+    /// <para>
+    /// Lowering a widget with raw <c>HWND_BOTTOM</c> puts it <i>below</i> such a backdrop,
+    /// cleanly slicing off the top of any widget overlapping that band; keeping the widget
+    /// above the contiguous desktop backdrop prevents the cut while leaving the widget below
+    /// every ordinary window and secondary panel.
+    /// </para>
+    /// </summary>
+    private static bool IsDesktopBackdrop(IntPtr hwnd)
+    {
+        if (IsTopmostWindow(hwnd) || GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return false;
+        var name = new System.Text.StringBuilder(32);
+        _ = GetClassName(hwnd, name, 32);
+        return name.ToString() is "MyFinderAppDesktopBg";
+    }
+
+    /// <summary>
+    /// The highest visible <see cref="IsDesktopBackdrop"/> window contiguous with the shell
+    /// window (<c>Progman</c>/<c>WorkerW</c>), or <see cref="IntPtr.Zero"/> when none is present.
+    /// Invisible windows, desktop-shell windows and widget-band windows are skipped so a widget
+    /// already trapped below the backdrop still finds it and lifts back above it.
+    /// </summary>
+    private static IntPtr TopDesktopBackdrop()
+    {
+        var shell = GetShellWindow();
+        if (shell == IntPtr.Zero) return IntPtr.Zero;
+
+        var top = IntPtr.Zero;
+        for (var cur = GetWindow(shell, GW_HWNDPREV);
+             cur != IntPtr.Zero;
+             cur = GetWindow(cur, GW_HWNDPREV))
+        {
+            if (!IsWindowVisible(cur) || IsDesktopShell(cur)) continue;
+            bool isBandMember;
+            lock (gate) isBandMember = widgetHandles.ContainsKey(cur);
+            if (isBandMember) continue;
+            if (IsDesktopBackdrop(cur))
+            {
+                top = cur;
+                continue;
+            }
+            break;
+        }
+        return top;
+    }
+
+    /// <summary>
+    /// Insert-after handle that puts a widget at the bottom of the widget band while staying
+    /// above any contiguous desktop backdrop (<see cref="TopDesktopBackdrop"/>). Falls back to
+    /// <c>HWND_BOTTOM</c> when no such backdrop exists.
+    /// </summary>
+    private static IntPtr ResolveWidgetInsertAfter(IntPtr self)
+    {
+        var backdrop = TopDesktopBackdrop();
+        if (backdrop == IntPtr.Zero) return HwndBottom;
+
+        for (var prev = GetWindow(backdrop, GW_HWNDPREV);
+             prev != IntPtr.Zero;
+             prev = GetWindow(prev, GW_HWNDPREV))
+        {
+            if (prev == self) continue;
+            if (!IsWindowVisible(prev)) continue;
+            if (IsTopmostWindow(prev) || IsDesktopBackdrop(prev) || IsDesktopShell(prev)) continue;
+            return prev;
+        }
+
+        return HwndTop;
     }
 
     /// <summary>
@@ -461,16 +534,27 @@ public static class WidgetZOrder
             }
         }
 
-        /// <summary>True while the window sits in its band: only widget-band windows may be visible below it.</summary>
+        /// <summary>
+        /// True while the window sits in its band: only widget-band windows, the desktop shell
+        /// and contiguous desktop backdrops may be visible below it, and when a contiguous desktop
+        /// backdrop is present the window must sit above it.
+        /// </summary>
         bool InBand()
         {
             lock (gate) PruneDeadHandles();
 
+            var backdrop = TopDesktopBackdrop();
+            var seenBackdropBelow = false;
             for (var below = GetWindow(hwnd, GW_HWNDNEXT);
                  below != IntPtr.Zero;
                  below = GetWindow(below, GW_HWNDNEXT))
             {
                 if (!IsWindowVisible(below)) continue;
+                if (below == backdrop)
+                {
+                    seenBackdropBelow = true;
+                    continue;
+                }
                 bool isBandMember;
                 lock (gate) isBandMember = widgetHandles.ContainsKey(below);
                 // The desktop itself (Progman / the wallpaper WorkerW) legitimately sits below
@@ -480,9 +564,9 @@ public static class WidgetZOrder
                 // could never settle, and a display-change placement storm turned that into
                 // an endless correction cycle that spun the UI thread (the topology-change
                 // hang). Exempting the desktop makes the predicate converge at the bottom.
-                if (!isBandMember && !IsDesktopShell(below)) return false;
+                if (!isBandMember && !IsDesktopShell(below) && !IsDesktopBackdrop(below)) return false;
             }
-            return true;
+            return backdrop == IntPtr.Zero || seenBackdropBelow;
         }
 
         IntPtr Hook(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled)

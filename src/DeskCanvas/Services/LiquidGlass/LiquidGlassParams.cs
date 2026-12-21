@@ -64,6 +64,18 @@ public readonly record struct LiquidGlassParams
     /// <summary>Clear fraction subtracted from the lens fill (0 for the standard material).</summary>
     public float ClearFraction { get; init; }
 
+    /// <summary>Inner/outer lens refraction displacement multiplier (1.0 = baseline).</summary>
+    public float RefractionStrength { get; init; }
+
+    /// <summary>Inner/outer lens bezel width multiplier (1.0 = baseline).</summary>
+    public float LensHeight { get; init; }
+
+    /// <summary>RGB chromatic dispersion strength along refracted ray (0.0 = off).</summary>
+    public float ChromaticDispersion { get; init; }
+
+    /// <summary>Edge refraction blur radius multiplier (1.0 = baseline).</summary>
+    public float EdgeBlurScale { get; init; }
+
     /// <summary>Native baseline recipe (light, DPR 1).</summary>
     public static LiquidGlassParams Default => FromSettings(new LiquidGlassSettings(), 1f, false);
 
@@ -96,7 +108,11 @@ public readonly record struct LiquidGlassParams
             TopHighlightStrength = 1f,
             TopHighlightAngle = 0f,
             EdgeAlpha = 1f,
-            ClearFraction = 0f
+            ClearFraction = 0f,
+            RefractionStrength = (float)s.RefractionStrength01,
+            LensHeight = (float)s.LensHeight01,
+            ChromaticDispersion = (float)s.ChromaticDispersion01,
+            EdgeBlurScale = (float)s.EdgeBlurScale01
         };
     }
 
@@ -125,7 +141,11 @@ public readonly record struct LiquidGlassParams
         TopHighlightStrength = Finite(TopHighlightStrength, 0f, 2f, 1f),
         TopHighlightAngle = float.IsFinite(TopHighlightAngle) ? TopHighlightAngle : 0f,
         EdgeAlpha = Finite(EdgeAlpha, 0f, 1f, 1f),
-        ClearFraction = Finite(ClearFraction, 0f, 1f, 0f)
+        ClearFraction = Finite(ClearFraction, 0f, 1f, 0f),
+        RefractionStrength = Finite(RefractionStrength, 0f, 2f, 1f),
+        LensHeight = Finite(LensHeight, 0.4f, 2f, 1f),
+        ChromaticDispersion = Finite(ChromaticDispersion, 0f, 2f, 0f),
+        EdgeBlurScale = Finite(EdgeBlurScale, 0f, 2f, 1f)
     };
 
     private static float Finite(float value, float min, float max, float fallback) =>

@@ -7,6 +7,9 @@
             <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
             <Setter Property="CornerRadius" Value="{DynamicResource HostSurfaceCornerRadius}" />
         </Style>
+        <Style Selector="Border.dc-info-dot:pointerover">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
     </UserControl.Styles>
     <UserControl.Template>
         <ControlTemplate>
@@ -31,11 +34,48 @@
                               IsVisible="{TemplateBinding Icon, Converter={x:Static ObjectConverters.IsNotNull}}"
                               Data="{TemplateBinding Icon}" />
                     <StackPanel controls:SettingLayoutPanel.Slot="Label" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock VerticalAlignment="Center"
-                                   TextWrapping="Wrap"
-                                   TextTrimming="None"
-                                   Text="{TemplateBinding Title}" />
-                        <TextBlock IsVisible="{TemplateBinding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                            <TextBlock Grid.Column="0"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       TextTrimming="None"
+                                       Text="{TemplateBinding Title}" />
+                            <!-- Compact pure-circle info button: detailed descriptions appear in a hover
+                                 tooltip instead of cluttering the row with multi-line small print. -->
+                            <Border Grid.Column="1"
+                                    Classes="dc-info-dot"
+                                    Width="16" Height="16"
+                                    Margin="6,0,0,0"
+                                    CornerRadius="8"
+                                    VerticalAlignment="Center"
+                                    Background="Transparent"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SecondaryTextBrush}"
+                                    Opacity="0.62"
+                                    Cursor="Help"
+                                    IsVisible="{TemplateBinding ShowInfoTooltip}"
+                                    ToolTip.ShowDelay="120"
+                                    ToolTip.Placement="Top"
+                                    AutomationProperties.Name="{TemplateBinding Subtitle}">
+                                <ToolTip.Tip>
+                                    <ToolTip Background="{DynamicResource SettingsBackground}"
+                                             BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                                             BorderThickness="1"
+                                             CornerRadius="8"
+                                             Padding="10,6"
+                                             MaxWidth="280"
+                                             FontSize="12"
+                                             Content="{TemplateBinding Subtitle}" />
+                                </ToolTip.Tip>
+                                <TextBlock Text="i"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                            </Border>
+                        </Grid>
+                        <TextBlock IsVisible="{TemplateBinding ShowInlineSubtitleVisible}"
                                    Opacity="0.6" FontSize="{DynamicResource FontSizeCaption}"
                                    TextWrapping="Wrap"
                                    Text="{TemplateBinding Subtitle}" />

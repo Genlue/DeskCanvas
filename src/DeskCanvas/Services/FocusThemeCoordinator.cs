@@ -60,6 +60,9 @@ public sealed class FocusThemeCoordinator : IDisposable
     /// themes still need a poke; comparing against this catches exactly those reshuffles.
     /// </summary>
     private FocusStateSnapshot? lastPokedSnapshot;
+    private Theme? lastPokedTheme;
+    private bool? lastPokedWallpaperDark;
+    private WallpaperPalette? lastPokedPalette;
 
     /// <summary>
     /// The master switch as the last pass saw it. Flipping it is the one settings change that
@@ -84,7 +87,7 @@ public sealed class FocusThemeCoordinator : IDisposable
         fullscreenSuspended = fullscreenWatcher.IsFullscreen && ShouldHoldForFullscreen();
         // Seed the switch from the saved configuration: the settle pass below must not read as a
         // toggle (nothing to refresh — the session just started).
-        featureEnabled = appSettingsProvider.Get().FocusLink is { Enabled: true };
+        featureEnabled = appSettingsProvider.Get().Theme.EffectiveDimWidgets == DimWidgetsMode.Automatically;
 
         focusWatch.StateChanged += (_, snapshot) =>
         {
@@ -95,8 +98,9 @@ public sealed class FocusThemeCoordinator : IDisposable
         // shared theme — one reapply covers all of them (an unchanged state short-circuits
         // inside the theme service at zero cost).
         appSettingsProvider.DataChanged += (_, _, _) => Reapply();
-        // "自动（跟壁纸）" in either state: the wallpaper's brightness is the mode source.
+        // "自动（跟壁纸）" polarity + unified wallpaper-tinted adaptive monochrome ink.
         wallpaperTheme.DarkFlagChanged += _ => Reapply();
+        wallpaperTheme.PaletteChanged += _ => Reapply();
         // While the desktop is covered, applying would only re-render glass — but that is true
         // only under the 隐藏 behaviour of 最大化或全屏时: 暂停 keeps the widgets visible
         // (frozen) and 无处理 keeps them running, so the state still has to settle. Hold and
@@ -110,8 +114,13 @@ public sealed class FocusThemeCoordinator : IDisposable
         // wallpaper flip lands on the LIVE state's theme in a single pass — the settings
         // page's own saves included, so a colour drag costs one global application, exactly
         // like the pre-feature path.
-        themeService.FocusLensResolver = settings =>
-            settings.FocusLink is { Enabled: true } ? ResolveFocused(state) : null;
+        themeService.FocusLensResolver = settings => settings.Theme.EffectiveDimWidgets switch
+        {
+            DimWidgetsMode.Automatically => ResolveFocused(state),
+            DimWidgetsMode.Always => false,
+            DimWidgetsMode.Never => true,
+            _ => ResolveFocused(state),
+        };
 
         // One settle pass once the UI is up: a session that starts with an application
         // already open must land on the unfocused state's theme, not the shared one.
@@ -157,42 +166,42 @@ public sealed class FocusThemeCoordinator : IDisposable
         windows.RemoveAll(reference => !reference.TryGetTarget(out _));
 
         var settings = appSettingsProvider.Get();
-        var enabled = settings.FocusLink is { Enabled: true };
+        var enabled = settings.Theme.EffectiveDimWidgets == DimWidgetsMode.Automatically;
 
-        // A fullscreen application owns the desktop (and, under the 隐藏 behaviour of
-        // 最大化或全屏时, the widgets nobody can see): hold everything — the toggle refresh
-        // included — and settle once when the desktop is back. 暂停/无处理 keep the widgets
-        // on screen, so there is nothing to hold and theme changes keep applying.
         if ((fullscreenSuspended || fullscreenWatcher.IsFullscreen) && ShouldHoldForFullscreen()) return;
 
         var toggled = enabled != featureEnabled;
         featureEnabled = enabled;
+        var normalizedTheme = settings.Theme.NormalizeForSurface();
+        var wallpaperPalette = wallpaperTheme.GetPalette();
+        var wallpaperDark = wallpaperPalette.IsDark;
+        var paletteMoved = lastPokedPalette != wallpaperPalette;
+        var themeMoved = !Equals(lastPokedTheme, normalizedTheme)
+            || (normalizedTheme.AutoTheme && lastPokedWallpaperDark != wallpaperDark)
+            || paletteMoved;
 
         if (!enabled)
         {
-            // Switched off: the shared theme drives the app again, and every window has to drop
-            // the state theme it was painting (its material may differ from the shared one).
-            if (!toggled) return;
-            themeService.ApplyFocusState(settings, focused: true, force: true);
+            var fixedFocused = settings.Theme.EffectiveDimWidgets != DimWidgetsMode.Always;
+            var applied = themeService.ApplyFocusState(settings, focused: fixedFocused, force: toggled || themeMoved);
+            if (!toggled && !themeMoved && !applied) return;
             lastPokedSnapshot = state;
+            lastPokedTheme = normalizedTheme;
+            lastPokedWallpaperDark = wallpaperDark;
+            lastPokedPalette = wallpaperPalette;
             PokeAll();
             return;
         }
 
-        // Per-screen: a snapshot that reshuffles which screens are unfocused ({"A"} → {"B"})
-        // leaves the uniform focused-bool alone — the global application short-circuits — but
-        // the windows on those screens really did move between the two state themes. Poke
-        // whenever the snapshot actually changed, not only when the uniform theme flipped.
         var snapshotMoved = lastPokedSnapshot is not { } last || !state.SameAs(last);
 
-        // A variant change reaches the windows through ActualThemeVariantChanged on its own;
-        // the poke covers the material-swap cases where the variant stays put — and runs only
-        // when the global application really happened (or the switch just moved, or the
-        // per-screen occupancy reshuffled), never on a no-op save.
-        if (!themeService.ApplyFocusState(settings, ResolveFocused(state), force: toggled)
-            && !toggled && !snapshotMoved) return;
+        if (!themeService.ApplyFocusState(settings, ResolveFocused(state), force: toggled || themeMoved)
+            && !toggled && !themeMoved && !snapshotMoved) return;
 
         lastPokedSnapshot = state;
+        lastPokedTheme = normalizedTheme;
+        lastPokedWallpaperDark = wallpaperDark;
+        lastPokedPalette = wallpaperPalette;
         PokeAll();
     }
 
@@ -229,44 +238,30 @@ public sealed class FocusThemeCoordinator : IDisposable
     private void ApplyWindowTheme(Window window)
     {
         var settings = appSettingsProvider.Get();
-        if (settings.FocusLink is not { Enabled: true })
-        {
-            // Feature off = the uniform fallback: drop everything this class put on the window
-            // so it follows the application resources again, exactly like the pre-feature code.
-            ThemeResourceHelper.ClearAccentOverrides(window.Resources);
-            ThemeResourceHelper.RemoveColorfulResourcesInclude(window);
-            window.Resources.Remove("ColorfulActive");
-            window.RequestedThemeVariant = ThemeVariant.Default;
-            return;
-        }
-
-        var theme = ResolveWindowTheme(settings, window);
-        var variant = ResolveVariant(new FocusMode(theme.DarkMode, theme.AutoTheme), wallpaperTheme.IsWallpaperDark());
+        var screen = ResolveWindowScreen(window);
+        var isFocused = ResolveEffectiveFocused(settings, state, screen);
+        var baseTheme = settings.Theme.NormalizeForSurface();
+        var variant = ResolveVariant(new FocusMode(baseTheme.DarkMode, baseTheme.AutoTheme), wallpaperTheme.IsWallpaperDark());
         window.RequestedThemeVariant = variant;
 
-        if (theme.IsColorful)
+        var isDarkVariant = variant == ThemeVariant.Dark
+            ? true
+            : variant == ThemeVariant.Light
+                ? false
+                : window.ActualThemeVariant == ThemeVariant.Dark;
+        var profile = ThemeProfileResolver.Resolve(
+            baseTheme,
+            isDarkVariant ? ThemeVariant.Dark : ThemeVariant.Light,
+            settings,
+            isDesktopFocused: isFocused);
+
+        if (profile.ColorPolicy == ThemeColorPolicy.ColorfulFixed)
         {
-            // 多彩: merge the closed colorful dictionary into the window — the Fluent keys
-            // resolve colorfully inside THIS window without moving the app-wide policy, and
-            // the accent ramp is strictly cleared (ColorfulFixed forbids user accents).
-            ThemeResourceHelper.AttachColorfulResourcesInclude(window);
-            window.Resources["ColorfulActive"] = true;
-            ThemeResourceHelper.ClearAccentOverrides(window.Resources);
+            ThemeResourceHelper.ApplyColorfulColorScope(window, profile);
         }
         else
         {
-            ThemeResourceHelper.RemoveColorfulResourcesInclude(window);
-            window.Resources.Remove("ColorfulActive");
-
-            // ThemeVariant members are static properties, not constants — equality, not switch
-            // patterns. Follow-the-system (Default) reads the window's live variant: the same
-            // reading the global path takes (darkMode ?? actual variant == Dark).
-            var isDarkVariant = variant == ThemeVariant.Dark
-                ? true
-                : variant == ThemeVariant.Light
-                    ? false
-                    : window.ActualThemeVariant == ThemeVariant.Dark;
-            ThemeResourceHelper.ApplyAccentRamp(window.Resources, theme, isDarkVariant);
+            ThemeResourceHelper.ApplyNormalColorScope(window, profile, isDarkVariant);
         }
     }
 
@@ -282,14 +277,11 @@ public sealed class FocusThemeCoordinator : IDisposable
         if (provider is null) return null;
 
         var settings = provider.Get();
-        // The feature-off branches below hand the shared theme straight out, so they bake the
-        // 跟随强调色 pair themselves; the coordinator branches already return a baked theme.
-        if (settings.FocusLink is not { Enabled: true })
-            return AccentPalette.ApplyDerivedBackgrounds(settings.Theme, AccentPalette.TryGetSystemAccent());
-
         var coordinator = App.Services?.GetService(typeof(FocusThemeCoordinator)) as FocusThemeCoordinator;
         if (coordinator is null)
-            return AccentPalette.ApplyDerivedBackgrounds(settings.Theme, AccentPalette.TryGetSystemAccent());
+            return AccentPalette.ApplyDerivedBackgrounds(
+                ResolveWindowTheme(settings, FocusStateSnapshot.Focused, null),
+                AccentPalette.TryGetSystemAccent());
 
         var window = visual as Window ?? TopLevel.GetTopLevel(visual) as Window;
         return window is { } w
@@ -297,32 +289,14 @@ public sealed class FocusThemeCoordinator : IDisposable
             : coordinator.ResolveWindowTheme(settings);
     }
 
-    /// <summary>The window's effective theme under the per-screen policy: the state theme of
-    /// the screen the window itself sits on. Windows that cannot be mapped to a screen (no
-    /// platform screens yet, headless without an injected mapping) fall back to the uniform
-    /// entry point below.
-    /// <para>
-    /// 跟随强调色 is baked into the returned theme here, because this is the only theme the
-    /// widget windows and the secondary panels ever receive: baking it at the resolution
-    /// boundary is what keeps the glass coating, the card fill and the launcher's card on the
-    /// same derived pair. The bake is idempotent (see <see cref="AccentPalette"/>), so a caller
-    /// that already received a baked theme is not shifted twice.
-    /// </para>
-    /// </summary>
     public Theme ResolveWindowTheme(AppSettings settings, Window window) =>
         AccentPalette.ApplyDerivedBackgrounds(
             ResolveWindowTheme(settings, state, ResolveWindowScreen(window)),
             AccentPalette.TryGetSystemAccent());
 
-    /// <summary>The window's effective theme with the live uniform state: the shared theme
-    /// with the live state's light/dark pair and (optional) surface material substituted.
-    /// Kept as the uniform compatibility entry — every caller that has no window at hand
-    /// (and the headless fallback) resolves through here.</summary>
     public Theme ResolveWindowTheme(AppSettings settings) =>
         AccentPalette.ApplyDerivedBackgrounds(
-            settings.FocusLink is { Enabled: true } link
-                ? ResolveStateTheme(link, ResolveFocused(state), settings)
-                : settings.Theme,
+            ResolveWindowTheme(settings, state, null),
             AccentPalette.TryGetSystemAccent());
 
     /// <summary>
@@ -385,10 +359,35 @@ public sealed class FocusThemeCoordinator : IDisposable
     /// like the uniform entry point — one function so the matrix in
     /// <c>tests/PerScreenThemeChecks</c> needs no windows and no desktop.
     /// </summary>
+    public static bool ResolveEffectiveFocused(AppSettings settings, FocusStateSnapshot snapshot, ScreenRect? screen) =>
+        settings.Theme.EffectiveDimWidgets switch
+        {
+            DimWidgetsMode.Always => false,
+            DimWidgetsMode.Never => true,
+            _ => ResolveFocused(snapshot, screen),
+        };
+
     public static Theme ResolveWindowTheme(AppSettings settings, FocusStateSnapshot snapshot, ScreenRect? screen)
     {
-        if (settings.FocusLink is not { Enabled: true } link) return settings.Theme;
-        return ResolveStateTheme(link, ResolveFocused(snapshot, screen), settings);
+        var baseTheme = settings.Theme.NormalizeForSurface();
+        var isFocused = ResolveEffectiveFocused(settings, snapshot, screen);
+        var isDark = baseTheme.DarkMode ?? true;
+        var mac = MacOsAppearanceResolver.Resolve(
+            widgetStyle: baseTheme.EffectiveWidgetStyle,
+            dimMode: baseTheme.EffectiveDimWidgets,
+            isDesktopFocused: isFocused,
+            isDark: isDark,
+            tint: baseTheme.EffectiveTint);
+
+        return baseTheme with
+        {
+            Surface = mac.EffectiveSurface,
+            OpacityLevel = mac.BackgroundOpacity,
+            Monochrome = mac.ColorPolicy != ThemeColorPolicy.ColorfulFixed,
+            MonochromeVariant = mac.ColorPolicy == ThemeColorPolicy.ColorfulFixed
+                ? null
+                : MonochromeStyle.BlackWhite,
+        };
     }
 
     /// <summary>Resolve a mode pair into the variant a window should carry.</summary>

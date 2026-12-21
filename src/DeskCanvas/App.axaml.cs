@@ -74,10 +74,12 @@ public class App : Application
             // One settings window for the whole process: widgets (and a hand-over from a second
             // launch) resolve this same instance instead of each building their own.
             .AddSingleton<Func<Settings>>(sp => () => sp.GetRequiredService<Settings>())
+            .AddSingleton<IGlassUiShellService, GlassUiBridgeService>()
             .AddSingleton<UpdateService, UpdateService>()
             .BuildServiceProvider();
 
         Services = services;
+        services.GetRequiredService<IGlassUiShellService>().Start();
 
         var appSettingsProvider = services
             .GetRequiredService<IAppSettingsProvider>();
@@ -291,7 +293,7 @@ public class App : Application
             {
                 try
                 {
-                    SharedSettingsWindow().ShowAndActivate();
+                    services.GetRequiredService<IGlassUiShellService>().OpenAppSettings();
                 }
                 catch (Exception ex)
                 {
@@ -315,9 +317,7 @@ public class App : Application
         {
             try
             {
-                var settingsWindow = SharedSettingsWindow();
-                settingsWindow.ShowAndActivate();
-                settingsWindow.SelectPage(typeof(Views.Pages.Spotlight));
+                services.GetRequiredService<IGlassUiShellService>().OpenAppSettings("spotlight");
             }
             catch (Exception ex)
             {
@@ -326,7 +326,7 @@ public class App : Application
         });
 
         if ((ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args.Length: > 0 } desktop && desktop.Args[0] == "--settings") || !widgetFactory.HasWidgets)
-            SharedSettingsWindow().ShowAndActivate();
+            services.GetRequiredService<IGlassUiShellService>().OpenAppSettings();
 
         // Development / shortcut entry: open 聚焦搜索 immediately instead of waiting for the
         // global hotkey. Only meaningful on the first launch — a second launch hands over to the

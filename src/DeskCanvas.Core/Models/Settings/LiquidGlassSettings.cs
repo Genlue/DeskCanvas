@@ -35,6 +35,10 @@ namespace DeskCanvas.Core.Models.Settings;
 /// <param name="LiveSampling">Continuously sample the desktop; false freezes the latest frame.</param>
 /// <param name="LiveSamplingInterval">Target interval in milliseconds; frames are dropped under load.</param>
 /// <param name="BackdropClarity">背景采样精度: backdrop sampling scale percentage (100 = native pixels).</param>
+/// <param name="RefractionStrength">折射强度 (0-200%, default 100): scales inner and outer lens displacement.</param>
+/// <param name="LensHeight">折射边缘宽度 (40-200%, default 100): scales inner and outer lens bezel height.</param>
+/// <param name="ChromaticDispersion">棱镜色散 (0-200%, default 0): RGB chromatic aberration along the refracted ray.</param>
+/// <param name="EdgeBlurScale">折射边缘柔化 (0-200%, default 100): scales the edge refraction blur radius.</param>
 public record LiquidGlassSettings(
     double Clarity = 72,
     double FaceOpacity = 100,
@@ -49,7 +53,11 @@ public record LiquidGlassSettings(
     double WallpaperOffsetY = 0,
     bool LiveSampling = false,
     int LiveSamplingInterval = 10,
-    double BackdropClarity = 50) : IRenderedGlassSettings
+    double BackdropClarity = 50,
+    double RefractionStrength = 100,
+    double LensHeight = 100,
+    double ChromaticDispersion = 0,
+    double EdgeBlurScale = 100) : IRenderedGlassSettings
 {
     // ---- fixed optical geometry (DIPs), shared with the shader and CPU twin ----
 
@@ -176,7 +184,11 @@ public record LiquidGlassSettings(
         WallpaperOffsetX = Clamp(WallpaperOffsetX, -WallpaperOffsetLimit, WallpaperOffsetLimit, 0),
         WallpaperOffsetY = Clamp(WallpaperOffsetY, -WallpaperOffsetLimit, WallpaperOffsetLimit, 0),
         LiveSamplingInterval = Math.Clamp(LiveSamplingInterval, MinLiveSamplingInterval, MaxLiveSamplingInterval),
-        BackdropClarity = Clamp(BackdropClarity, MinBackdropClarity, 100, DefaultBackdropClarity)
+        BackdropClarity = Clamp(BackdropClarity, MinBackdropClarity, 100, DefaultBackdropClarity),
+        RefractionStrength = Clamp(RefractionStrength, 0, 200, 100),
+        LensHeight = Clamp(LensHeight, 40, 200, 100),
+        ChromaticDispersion = Clamp(ChromaticDispersion, 0, 200, 0),
+        EdgeBlurScale = Clamp(EdgeBlurScale, 0, 200, 100)
     };
 
     /// <summary>
@@ -193,13 +205,13 @@ public record LiquidGlassSettings(
     public double Blur => 50.0;
 
     /// <summary>Compatibility refraction strength for the glyph renderer.</summary>
-    public double Refraction => 100.0;
+    public double Refraction => RefractionStrength;
 
     /// <summary>Compatibility vibrancy for the glyph renderer.</summary>
     public double Vibrancy => 33.0;
 
     /// <summary>Compatibility dispersion for the glyph renderer.</summary>
-    public double Dispersion => 30.0;
+    public double Dispersion => ChromaticDispersion > 0 ? ChromaticDispersion : 30.0;
 
     /// <summary>Clarity in 0..1.</summary>
     public double Clarity01 => Clarity / 100.0;
@@ -227,6 +239,18 @@ public record LiquidGlassSettings(
 
     /// <summary>Side stroke angular bias (native default 0.5).</summary>
     public double ArcSpread01 => ArcSpread / 100.0;
+
+    /// <summary>Refraction displacement multiplier (1.0 = baseline).</summary>
+    public double RefractionStrength01 => RefractionStrength / 100.0;
+
+    /// <summary>Lens bevel height/width multiplier (1.0 = baseline).</summary>
+    public double LensHeight01 => LensHeight / 100.0;
+
+    /// <summary>Chromatic dispersion strength (0.0 = off, 1.0 = standard prism, 2.0 = intense).</summary>
+    public double ChromaticDispersion01 => ChromaticDispersion / 100.0;
+
+    /// <summary>Edge refraction blur multiplier (1.0 = baseline).</summary>
+    public double EdgeBlurScale01 => EdgeBlurScale / 100.0;
 
     /// <summary>The light angle in radians used by the side stroke's key/fill threshold.</summary>
     public double LightAngleRadians(bool dark) => dark ? DarkLightAngle : RegularLightAngle;
@@ -257,55 +281,52 @@ public readonly record struct HyperGlassRecipe(
     float MaterialOpacity,
     float KeyThreshold)
 {
+    /// <summary>Default light-mode mask veil alpha (gentle subtle dimming for airy light glass contrast).</summary>
+    public const float LightMaskVeilBase = 0.11f;
+
+    /// <summary>Default dark-mode mask veil alpha (smoky dark translucent glass matching macOS 26/27).</summary>
+    public const float DarkMaskVeilBase = 0.26f;
+
+    /// <summary>Builds the light or dark clarity/face recipe from normalized liquid-glass settings.</summary>
     public static HyperGlassRecipe Create(LiquidGlassSettings s, bool dark)
     {
-        var tintAdjustment = (s.Clarity - 50.0) / 50.0;
+        var blurAdjustment = (s.Clarity - 50.0) / 50.0;
 
-        // Fill weights: lighten in light mode, darken in dark mode; clarity moves how much of the
-        // 8 DIP fill layer is mixed back in.
-        var w0 = dark ? 0.9f : 0.0f;
-        var w1 = dark ? 0.0f : 0.9f;
+        // Fill weights: strong smoky darken in dark mode, gentle subtle darken in light mode
+        // so light glass has refined depth and crisp white-text contrast without feeling heavy.
+        var w0 = dark ? 0.9f : 0.28f;
+        var w1 = 0.0f;
         var w2 = 0.5f;
 
-        var face = new[]
+        if (blurAdjustment < 0.0)
         {
-            dark ? 1.3f : 1.2f,
-            dark ? 0.125f : 0.4f,
-            dark ? 1.125f : 1.03f
-        };
-        var faceFill = new[] { 1.0f, 1.0f, 1.0f };
-        var faceFillAlpha = dark ? 0.0f : 0.2f;
-        var rollOff = dark ? 0.4f : 0.0f;
-
-        if (tintAdjustment < 0.0)
-        {
-            var clear = (float)Math.Min(-tintAdjustment, 1.0);
+            var clear = (float)Math.Min(-blurAdjustment, 1.0);
             var lower = 1.0f - clear;
             var minMaxScale = 0.75f + 0.25f * lower;
             w0 *= minMaxScale;
             w1 *= minMaxScale;
             w2 *= lower;
-            faceFillAlpha *= lower;
         }
-        else if (tintAdjustment > 0.0)
+        else if (blurAdjustment > 0.0)
         {
-            var tinted = (float)Math.Min(tintAdjustment, 1.0);
-            w2 = 0.5f + 0.5f * tinted;
-            if (dark)
-            {
-                faceFill = [0.125f, 0.125f, 0.125f];
-                faceFillAlpha = 0.5f * tinted;
-            }
-            else
-            {
-                faceFill = [1.0f, 1.0f, 1.0f];
-                faceFillAlpha = 0.2f + 0.3f * tinted;
-            }
+            var frosted = (float)Math.Min(blurAdjustment, 1.0);
+            w2 = 0.5f + 0.5f * frosted;
         }
 
-        // User knobs: gain scales the face brightness lift, fill scales only the face's fill veil.
-        face[1] *= (float)s.FaceGainScale;
-        faceFillAlpha = Math.Clamp(faceFillAlpha * (float)s.FaceFillScale, 0.0f, 1.0f);
+        // Face colour grade: light mode applies mild luminance roll-off to tame bright wallpaper hotspots;
+        // dark mode applies stronger luminance roll-off for a composed smoky backdrop.
+        var face = new[]
+        {
+            dark ? 1.25f : 1.16f,
+            (dark ? 0.10f : 0.03f) * (float)s.FaceGainScale,
+            dark ? 1.12f : 1.05f
+        };
+        var rollOff = dark ? 0.42f : 0.18f;
+
+        // Mask veil: gentle cool-dark dimming veil in light mode (clearly airier than dark mode's smoky charcoal veil).
+        float[] faceFill = dark ? [0.09f, 0.09f, 0.11f] : [0.12f, 0.13f, 0.16f];
+        var baseVeil = dark ? DarkMaskVeilBase : LightMaskVeilBase;
+        var faceFillAlpha = Math.Clamp(baseVeil * (float)s.FaceFillScale, 0.0f, 1.0f);
 
         var angle = s.LightAngleRadians(dark);
         return new HyperGlassRecipe(

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Widget_WeatherForecast_Title" xml:space="preserve"><value>天气预报</value></data>
+  <data name="Widget_WeatherForecast_Subtitle" xml:space="preserve"><value>查看所在位置的当前天气状况与多尺寸预报。</value></data>
+  <data name="Widget_DailyWeather_Title" xml:space="preserve"><value>每日天气预报</value></data>
+  <data name="Widget_DailyWeather_Subtitle" xml:space="preserve"><value>查看所在位置的当前天气与未来四天预报。</value></data>
+  <data name="Widget_WeatherDetails_Title" xml:space="preserve"><value>详细天气信息</value></data>
+  <data name="Widget_WeatherDetails_Subtitle" xml:space="preserve"><value>查看降水概率、空气质量和风等信息。</value></data>
+  <data name="Widget_SunriseSunset_Title" xml:space="preserve"><value>日出与日落</value></data>
+  <data name="Widget_SunriseSunset_Subtitle" xml:space="preserve"><value>查看你所在位置的下次日出和日落时间。</value></data>
+  <data name="Widget_MoonPhase_Title" xml:space="preserve"><value>月相</value></data>
+  <data name="Widget_MoonPhase_Subtitle" xml:space="preserve"><value>查看当前月相等信息。</value></data>
+  <data name="Widget_ClockI_Title" xml:space="preserve"><value>时钟 I</value></data>
+  <data name="Widget_ClockI_Subtitle" xml:space="preserve"><value>查看当前圆形模拟表盘时间。</value></data>
+  <data name="Widget_ClockII_Title" xml:space="preserve"><value>时钟 II</value></data>
+  <data name="Widget_ClockII_Subtitle" xml:space="preserve"><value>带外圈秒数刻度的数字时钟。</value></data>
+  <data name="Widget_ClockIII_Title" xml:space="preserve"><value>时钟 III</value></data>
+  <data name="Widget_ClockIII_Subtitle" xml:space="preserve"><value>方形表盘模拟时钟。</value></data>
+  <data name="Widget_WorldClock_Title" xml:space="preserve"><value>世界时钟</value></data>
+  <data name="Widget_WorldClock_Subtitle" xml:space="preserve"><value>查看世界各地四个城市的当前时间。</value></data>
+  <data name="Widget_Calendar_Title" xml:space="preserve"><value>日历 · 月视图</value></data>
+  <data name="Widget_Calendar_Subtitle" xml:space="preserve"><value>查看当前月份日历与农历日期。</value></data>
+  <data name="Widget_CalendarDay_Title" xml:space="preserve"><value>日历 · 今日日期</value></data>
+  <data name="Widget_CalendarDay_Subtitle" xml:space="preserve"><value>一览今日公历与农历日期。</value></data>
+  <data name="Widget_CalendarSchedule_Title" xml:space="preserve"><value>日历 · 日程</value></data>
+  <data name="Widget_CalendarSchedule_Subtitle" xml:space="preserve"><value>跟踪即将到来的日程与每日时间线。</value></data>
+  <data name="Widget_CalendarList_Title" xml:space="preserve"><value>日历 · 列表</value></data>
+  <data name="Widget_CalendarList_Subtitle" xml:space="preserve"><value>以列表查看近期日程与节气节假日。</value></data>
+  <data name="Widget_Batteries_Title" xml:space="preserve"><value>电池</value></data>
+  <data name="Widget_Batteries_Subtitle" xml:space="preserve"><value>查看本机与已连接蓝牙配件的电量状态。</value></data>
+  <data name="Widget_Reminders_Title" xml:space="preserve"><value>提醒事项</value></data>
+  <data name="Widget_Reminders_Subtitle" xml:space="preserve"><value>查看并快速完成列表中的提醒事项。</value></data>
+  <data name="Widget_NotesFolder_Title" xml:space="preserve"><value>备忘录 · 文件夹</value></data>
+  <data name="Widget_NotesFolder_Subtitle" xml:space="preserve"><value>快速访问其中一个“备忘录”文件夹。</value></data>
+  <data name="Widget_NoteSingle_Title" xml:space="preserve"><value>备忘录 · 单条</value></data>
+  <data name="Widget_NoteSingle_Subtitle" xml:space="preserve"><value>快速查看一条置顶备忘录。</value></data>
+  <data name="Widget_Timetable_Title" xml:space="preserve"><value>课程表</value></data>
+  <data name="Widget_Timetable_Subtitle" xml:space="preserve"><value>多形态桌面课程表，点击打开课程表应用。</value></data>
+  <data name="Widget_ControlCenter_Title" xml:space="preserve"><value>控制中心</value></data>
+  <data name="Widget_ControlCenter_Subtitle" xml:space="preserve"><value>液态玻璃快捷开关与亮度、音量、Wi-Fi、蓝牙及音频输出控制。</value></data>
+  <data name="Widget_MultiDashboard_Title" xml:space="preserve"><value>多指标看板</value></data>
+  <data name="Widget_MultiDashboard_Subtitle" xml:space="preserve"><value>采用环形仪表排布，实时监测 CPU、内存、磁盘、网络与电量。</value></data>
+  <data name="Widget_Storage_Title" xml:space="preserve"><value>磁盘存储</value></data>
+  <data name="Widget_Storage_Subtitle" xml:space="preserve"><value>一览本地、可移动与网络磁盘容量，支持双击打开资源管理器。</value></data>
+  <data name="Widget_TimeProgress_Title" xml:space="preserve"><value>时间进度</value></data>
+  <data name="Widget_TimeProgress_Subtitle" xml:space="preserve"><value>以点阵刻度与胶囊进度条直观追踪今年、本月、本周、今日及人生进度。</value></data>
+  <data name="Widget_Music_Title" xml:space="preserve"><value>媒体播放器</value></data>
+  <data name="Widget_Music_Subtitle" xml:space="preserve"><value>支持专辑取色背景、进度拖动与播放控制的桌面音乐卡片。</value></data>
+  <data name="Widget_Clipboard_Title" xml:space="preserve"><value>剪贴板</value></data>
+  <data name="Widget_Clipboard_Subtitle" xml:space="preserve"><value>简洁剪贴板卡片，支持一键复制，点击唤出剪贴板应用。</value></data>
+  <data name="Widget_Folder_Title" xml:space="preserve"><value>文件展示框</value></data>
+  <data name="Widget_Folder_Subtitle" xml:space="preserve"><value>支持在设置中自由指定 m×n 任意尺寸，支持拖入文件与实时目录监听。</value></data>
+  <data name="Widget_BigFolder_Title" xml:space="preserve"><value>大文件夹</value></data>
+  <data name="Widget_BigFolder_Subtitle" xml:space="preserve"><value>支持任意 m×n 尺寸，点击展开时按屏幕空间智能计算方向与大小原位丝滑扩展。</value></data>
+  <data name="Widget_Translator_Title" xml:space="preserve"><value>翻译</value></data>
+  <data name="Widget_Translator_Subtitle" xml:space="preserve"><value>支持多引擎自动容灾回退、语种互换、一键粘贴与译文复制。</value></data>
+  <data name="Widget_Calculator_Title" xml:space="preserve"><value>计算器</value></data>
+  <data name="Widget_Calculator_Subtitle" xml:space="preserve"><value>支持标准与科学计算、键盘输入、记忆寄存器与历史同步。</value></data>
+  <data name="Widget_Photo_Title" xml:space="preserve"><value>画框相册</value></data>
+  <data name="Widget_Photo_Subtitle" xml:space="preserve"><value>桌面全出血照片画框，支持单图或文件夹自动轮播、点击切换与双击查看原图。</value></data>
+  <data name="Widget_Map_Title" xml:space="preserve"><value>地图</value></data>
+  <data name="Widget_Map_Subtitle" xml:space="preserve"><value>支持高德与多种底图源、拖拽平移、滚轮缩放与双击跳转。</value></data>
+  <data name="Widget_Hitokoto_Title" xml:space="preserve"><value>一言</value></data>
+  <data name="Widget_Hitokoto_Subtitle" xml:space="preserve"><value>极简排版每日语录卡片，支持分类筛选、定时刷新、点击换一句与一键复制。</value></data>
+</root>

@@ -43,6 +43,12 @@ param(
 
     [switch]$Msi,
 
+    # Skip building the GlassDesign (Tauri 2 + Leptos) UI shell.
+    [switch]$SkipGlassShell,
+
+    # Force re-exporting all widget preview PNGs into src\Widgets\**\Preview.
+    [switch]$ExportPreviews,
+
     # Skip the final "press Enter" pause (terminals / CI).
     [switch]$NoPause
 )
@@ -118,12 +124,14 @@ try {
     Repair-DirectoryAcl $root
     Repair-DirectoryAcl $dist
 
-    # Stop any running DeskCanvas instances to prevent file lock during publish
-    $running = Get-Process -Name "DeskCanvas" -ErrorAction SilentlyContinue
-    if ($running) {
-        Write-Warning "DeskCanvas is currently running. Stopping process to overwrite output binary..."
-        Stop-Process -Name "DeskCanvas" -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 500
+    # Stop any running DeskCanvas / GlassShell instances to prevent file lock during publish
+    foreach ($procName in @("DeskCanvas", "deskcanvas-glass-shell")) {
+        $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
+        if ($running) {
+            Write-Warning "$procName is currently running. Stopping process to overwrite output binary..."
+            Stop-Process -Name $procName -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 300
+        }
     }
 
     Write-Host "==> Publishing DeskCanvas ($Configuration, $Runtime, single-file)..." -ForegroundColor Cyan
@@ -185,6 +193,51 @@ try {
 
     Write-Host "==> Single file: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)" -ForegroundColor Green
 
+    # --- Auto-export missing widget preview PNGs (e.g. newly added macOS widgets) before bundling GlassShell ---
+    $macPreviewDir = Join-Path $root "src\Widgets\macOS\MacOSWidgets\Preview"
+    $requiredMacPreviews = @(
+        "mac-os-control-center-view@2x2.png",
+        "mac-os-multi-dashboard-view@2x2.png",
+        "mac-os-storage-view@2x2.png",
+        "mac-os-weather-forecast-view@2x2.png",
+        "mac-os-weather-details-view@2x2.png",
+        "mac-os-sunrise-sunset-view@2x2.png",
+        "mac-os-moon-phase-view@2x2.png"
+    )
+    $macPreviewMissing = (-not (Test-Path $macPreviewDir)) -or ($requiredMacPreviews | Where-Object { -not (Test-Path (Join-Path $macPreviewDir $_)) }).Count -gt 0
+    if ($ExportPreviews -or $macPreviewMissing) {
+        Write-Host "==> Exporting widget preview PNGs (including macOS category)..." -ForegroundColor Cyan
+        $exportProc = Start-Process -FilePath $exe -ArgumentList "--export-widget-previews", (Join-Path $root "src\Widgets") -Wait -PassThru
+        if ($exportProc.ExitCode -ne 0) {
+            Write-Warning "Widget preview export exited with code $($exportProc.ExitCode); continuing shell build."
+        }
+    }
+
+    # --- Build & stage GlassDesign UI shell (App Settings / Widget Settings / Context Menus) ---
+    $glassShellDist = $null
+    if (-not $SkipGlassShell) {
+        $shellBuildScript = Join-Path $root "src\DeskCanvas.GlassShell\build-shell.ps1"
+        if (Test-Path $shellBuildScript) {
+            Write-Host "==> Building GlassDesign UI Shell..." -ForegroundColor Cyan
+            & $shellBuildScript
+            if ($LASTEXITCODE -ne 0) { throw "GlassDesign UI shell build failed (exit code $LASTEXITCODE)" }
+
+            $shellSrc = Join-Path $root "src\DeskCanvas.GlassShell\target\release\deskcanvas-glass-shell.exe"
+            if (-not (Test-Path $shellSrc)) {
+                $shellSrc = Join-Path $root "src\DeskCanvas.GlassShell\target\debug\deskcanvas-glass-shell.exe"
+            }
+            if (Test-Path $shellSrc) {
+                $glassShellDist = Join-Path $dist "deskcanvas-glass-shell.exe"
+                Copy-Item -LiteralPath $shellSrc -Destination $glassShellDist -Force
+                & icacls $glassShellDist /reset /q 2>$null | Out-Null
+                [void](Clear-IntegrityLabel $glassShellDist)
+                Write-Host "==> GlassDesign shell: $glassShellDist" -ForegroundColor Green
+            } else {
+                Write-Warning "deskcanvas-glass-shell.exe not found after build-shell.ps1."
+            }
+        }
+    }
+
     # --- Optional: classic portable layout (exe + Widgets + settings), zipped ---
     if ($Portable) {
         $portableDir = Join-Path $root "dist\portable-$Runtime"
@@ -192,6 +245,9 @@ try {
         New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
 
         Copy-Item $exe $portableDir
+        if ($glassShellDist -and (Test-Path $glassShellDist)) {
+            Copy-Item $glassShellDist $portableDir
+        }
         Copy-Item (Join-Path $root "src\DeskCanvas\appSettings.json") $portableDir
         Copy-Item (Join-Path $root "src\DeskCanvas\layout.json") $portableDir
 

@@ -204,32 +204,26 @@ public partial class SpotlightWindow : Window
     /// </summary>
     private const double SurfaceTopInset = 8;
 
-    /// <summary>Summon fade duration — critically damped: an overshooting alpha would clip at 1.</summary>
-    private const int SummonFadeMs = MotionTokens.FadeMs;
+    /// <summary>Crisp macOS 26/27 Spotlight summon fade duration (130 ms).</summary>
+    private const int SummonFadeMs = 130;
 
-    /// <summary>
-    /// Summon micro-scale + rise duration, on the mod's bounce spring (岛展开 0.42 s / kBounceDamping
-    /// — the same budget the secondary panels open with).
-    /// </summary>
-    private const int SummonScaleMs = MotionTokens.ExpandMs;
+    /// <summary>Crisp macOS 26/27 Spotlight summon micro-scale + rise duration (210 ms).</summary>
+    private const int SummonScaleMs = 210;
 
-    /// <summary>Starting scale for the summon micro-scale transition.</summary>
-    private const double SummonScaleFrom = MotionTokens.SummonScaleFrom;
+    /// <summary>Tight starting scale so the bar snaps open effortlessly without floaty lag.</summary>
+    private const double SummonScaleFrom = 0.965;
 
-    /// <summary>Where the summon rise starts, in DIP above the resting position (自上而下落定).</summary>
-    private const double SummonRiseFrom = MotionTokens.SummonRiseFrom;
+    /// <summary>Subtle drop-in offset above the resting position (-6 DIP).</summary>
+    private const double SummonRiseFrom = -6.0;
 
-    /// <summary>
-    /// The bar → card height morph (搜索条 ↔ 结果卡), on the bounce spring. Only the height and
-    /// the radius travel; the width branch of <see cref="ApplyCardGeometry"/> never animates.
-    /// </summary>
-    private const int CardMorphMs = MotionTokens.ExpandMs;
+    /// <summary>Bar → card height morph duration (220 ms).</summary>
+    private const int CardMorphMs = 220;
 
-    /// <summary>Padding over the morph duration, so the settle pass never races the last frame.</summary>
-    private const int CardMorphSettlePadMs = MotionTokens.SettlePadMs;
+    /// <summary>Padding over the morph duration so the settle pass never races the last frame.</summary>
+    private const int CardMorphSettlePadMs = 24;
 
-    /// <summary>Dismiss fade + reverse morph; Hide() follows once this flight lands.</summary>
-    private const int DismissAnimationMs = MotionTokens.CollapseMs;
+    /// <summary>Snappy dismiss fade + reverse morph duration (140 ms).</summary>
+    private const int DismissAnimationMs = 140;
 
     private readonly SpotlightViewModel viewModel;
     private readonly IAppSettingsProvider settings;
@@ -1437,14 +1431,36 @@ public partial class SpotlightWindow : Window
         // against the dictionary that DEFINES the template (Window.Resources), not the nearest
         // ancestor in the visual tree. Card-scoped brushes reached the search field but left every
         // tile on the light-mode default, so dark mode rendered dark text on a dark card.
-        Resources["SpotlightPrimaryText"] = appearance.TitleBrush;
-        Resources["SpotlightSecondaryText"] = appearance.SubtitleBrush;
-        Resources["SpotlightPlaceholderBrush"] = new SolidColorBrush(
-            isDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0));
-        Resources["SpotlightTileHoverBrush"] = new SolidColorBrush(
-            isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
-        Resources["SpotlightSelectionBrush"] = BuildSelectionBrush(theme, isDark);
-        Resources["SpotlightChipRestBrush"] = BuildChipRestBrush(appearance, isDark);
+        if (appearance.UseRenderedGlass)
+        {
+            // Liquid Glass Spotlight: use luminous wallpaper-tinted white ink (白偏壁纸)
+            // plus a gentle smoky scrim so typography stays razor-sharp over any wallpaper.
+            var palette = WallpaperThemeService.LatestPalette;
+            var (glassInk, _, _) = ThemeResourceHelper.ComputeAdaptiveGlassInk(palette, isDark);
+            var scrimR = (byte)Math.Clamp((int)Math.Round(18 * 0.80 + palette.DominantColor.R * 0.20), 0, 255);
+            var scrimG = (byte)Math.Clamp((int)Math.Round(20 * 0.80 + palette.DominantColor.G * 0.20), 0, 255);
+            var scrimB = (byte)Math.Clamp((int)Math.Round(26 * 0.80 + palette.DominantColor.B * 0.20), 0, 255);
+            Card.Background = new SolidColorBrush(Color.FromArgb(isDark ? (byte)56 : (byte)42, scrimR, scrimG, scrimB));
+            Card.BorderBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)64 : (byte)80, glassInk.R, glassInk.G, glassInk.B));
+
+            Resources["SpotlightPrimaryText"] = new SolidColorBrush(glassInk);
+            Resources["SpotlightSecondaryText"] = new SolidColorBrush(Color.FromArgb(186, glassInk.R, glassInk.G, glassInk.B));
+            Resources["SpotlightPlaceholderBrush"] = new SolidColorBrush(Color.FromArgb(34, glassInk.R, glassInk.G, glassInk.B));
+            Resources["SpotlightTileHoverBrush"] = new SolidColorBrush(Color.FromArgb(36, glassInk.R, glassInk.G, glassInk.B));
+            Resources["SpotlightSelectionBrush"] = BuildSelectionBrush(theme, true);
+            Resources["SpotlightChipRestBrush"] = new SolidColorBrush(Color.FromArgb(28, glassInk.R, glassInk.G, glassInk.B));
+        }
+        else
+        {
+            Resources["SpotlightPrimaryText"] = appearance.TitleBrush;
+            Resources["SpotlightSecondaryText"] = appearance.SubtitleBrush;
+            Resources["SpotlightPlaceholderBrush"] = new SolidColorBrush(
+                isDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0));
+            Resources["SpotlightTileHoverBrush"] = new SolidColorBrush(
+                isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(15, 0, 0, 0));
+            Resources["SpotlightSelectionBrush"] = BuildSelectionBrush(theme, isDark);
+            Resources["SpotlightChipRestBrush"] = BuildChipRestBrush(appearance, isDark);
+        }
 
         ApplyWindowRegion(theme, cardRadius);
 
@@ -1514,8 +1530,8 @@ public partial class SpotlightWindow : Window
 
         return appearance.Surface switch
         {
-            SurfaceStyle.Colorful => new SolidColorBrush(color),
-            SurfaceStyle.LiquidGlass => appearance.CardBackground,
+            SurfaceStyle.FullColor => new SolidColorBrush(color),
+            SurfaceStyle.LiquidGlass or SurfaceStyle.Tinted => appearance.CardBackground,
             _ => new SolidColorBrush(
                 appearance.CardBackground is ISolidColorBrush { Color: var existing }
                     ? Color.FromArgb(existing.A, color.R, color.G, color.B)
@@ -1582,7 +1598,7 @@ public partial class SpotlightWindow : Window
     {
         var alpha = appearance.Surface switch
         {
-            SurfaceStyle.Colorful => isDark ? (byte)18 : (byte)11,
+            SurfaceStyle.FullColor => isDark ? (byte)18 : (byte)11,
             _ => isDark ? (byte)14 : (byte)9,
         };
 

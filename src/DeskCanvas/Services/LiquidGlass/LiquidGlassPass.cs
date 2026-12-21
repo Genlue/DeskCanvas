@@ -92,7 +92,11 @@ public static class LiquidGlassPass
                 ["topHighlightStrength"] = optics.TopHighlightStrength,
                 ["topHighlightAngle"] = optics.TopHighlightAngle,
                 ["edgeAlpha"] = optics.EdgeAlpha,
-                ["clearFraction"] = optics.ClearFraction
+                ["clearFraction"] = optics.ClearFraction,
+                ["refractionStrength"] = optics.RefractionStrength,
+                ["lensHeight"] = optics.LensHeight,
+                ["chromaticDispersion"] = optics.ChromaticDispersion,
+                ["edgeBlurScale"] = optics.EdgeBlurScale
             };
 
             PackAtlas(backdrop, uniforms);
@@ -217,16 +221,33 @@ public static class LiquidGlassPass
                         optics.TopHighlightAngle, 0.75f, optics.HighlightScale) * optics.TopHighlightStrength;
                 }
 
-                // Inner lens: 12.5 DIP height, -25 DIP peak inward displacement + distance blur.
+                // Inner lens: 12.5 DIP height, -25 DIP peak inward displacement + distance blur + optional RGB dispersion.
                 var innerDisp = Displacement(sdRaw,
-                    1f / Math.Max((float)LiquidGlassSettings.InnerLensHeightDips * density, 0.0001f),
-                    -(float)LiquidGlassSettings.InnerLensAmountDips * density);
+                    1f / Math.Max((float)LiquidGlassSettings.InnerLensHeightDips * optics.LensHeight * density, 0.0001f),
+                    -(float)LiquidGlassSettings.InnerLensAmountDips * optics.RefractionStrength * density);
                 var innerDepthDp = (sdRaw + innerDisp) / density;
-                var innerLod = GlassLod((float)LiquidGlassSettings.EdgeBlurDips * density * scale *
+                var innerLod = GlassLod((float)LiquidGlassSettings.EdgeBlurDips * optics.EdgeBlurScale * density * scale *
                                         BlurOpacity(innerDepthDp));
-                LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
-                    baseX + nx * innerDisp * scale, baseY + ny * innerDisp * scale, innerLod,
-                    out var r, out var g, out var b);
+                float r, g, b;
+                if (optics.ChromaticDispersion > 0.001f && MathF.Abs(innerDisp) > 0.01f)
+                {
+                    var dispFactor = optics.ChromaticDispersion * 0.14f;
+                    LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
+                        baseX + nx * innerDisp * (1f + dispFactor) * scale, baseY + ny * innerDisp * (1f + dispFactor) * scale, innerLod,
+                        out r, out _, out _);
+                    LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
+                        baseX + nx * innerDisp * scale, baseY + ny * innerDisp * scale, innerLod,
+                        out _, out g, out _);
+                    LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
+                        baseX + nx * innerDisp * (1f - dispFactor) * scale, baseY + ny * innerDisp * (1f - dispFactor) * scale, innerLod,
+                        out _, out _, out b);
+                }
+                else
+                {
+                    LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
+                        baseX + nx * innerDisp * scale, baseY + ny * innerDisp * scale, innerLod,
+                        out r, out g, out b);
+                }
 
                 // Fill layer: 8 DIP blur sampled at two diagonally-offset points, min/max/mix weights.
                 var hasFill = optics.FillMinWeight > 0f || optics.FillMaxWeight > 0f || optics.FillMixWeight > 0f;
@@ -259,10 +280,10 @@ public static class LiquidGlassPass
                 if (outerWeight > 0f)
                 {
                     var outerDisp = Displacement(sdRaw,
-                        1f / Math.Max((float)LiquidGlassSettings.OuterLensHeightDips * density, 0.0001f),
-                        (float)LiquidGlassSettings.OuterLensAmountDips * density);
+                        1f / Math.Max((float)LiquidGlassSettings.OuterLensHeightDips * optics.LensHeight * density, 0.0001f),
+                        (float)LiquidGlassSettings.OuterLensAmountDips * optics.RefractionStrength * density);
                     var outerDepthDp = (sdRaw + outerDisp) / density;
-                    var outerLod = GlassLod((float)LiquidGlassSettings.EdgeBlurDips * density * scale *
+                    var outerLod = GlassLod((float)LiquidGlassSettings.EdgeBlurDips * optics.EdgeBlurScale * density * scale *
                                             BlurOpacity(outerDepthDp));
                     LiquidGlassAtlas.TrySample(atlas, rects, baseSize, lastLevel,
                         baseX + nx * outerDisp * scale, baseY + ny * outerDisp * scale, outerLod,
@@ -511,29 +532,42 @@ public static class LiquidGlassPass
 
     private static (float R, float G, float B) FaceGrade(float r, float g, float b, in LiquidGlassParams p)
     {
-        if (p.MaterialOpacity <= 0f) return (r, g, b);
-        var cr = r;
-        var cg = g;
-        var cb = b;
-        var lum = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
-        if (p.LuminanceRollOff > 0f)
+        var outR = r;
+        var outG = g;
+        var outB = b;
+        if (p.MaterialOpacity > 0f)
         {
-            var gain = Math.Clamp(1f - lum * p.LuminanceRollOff, 0f, 1f);
-            var grey = lum * gain;
-            var blend = 1f + 0.3f * (1f - gain);
-            cr = grey + (cr * gain - grey) * blend;
-            cg = grey + (cg * gain - grey) * blend;
-            cb = grey + (cb * gain - grey) * blend;
-            lum = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
+            var cr = r;
+            var cg = g;
+            var cb = b;
+            var lum = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
+            if (p.LuminanceRollOff > 0f)
+            {
+                var gain = Math.Clamp(1f - lum * p.LuminanceRollOff, 0f, 1f);
+                var grey = lum * gain;
+                var blend = 1f + 0.3f * (1f - gain);
+                cr = grey + (cr * gain - grey) * blend;
+                cg = grey + (cg * gain - grey) * blend;
+                cb = grey + (cb * gain - grey) * blend;
+                lum = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
+            }
+            var lr = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cr - lum) * p.FaceSaturation;
+            var lg = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cg - lum) * p.FaceSaturation;
+            var lb = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cb - lum) * p.FaceSaturation;
+            var mixIn = p.MaterialOpacity;
+            outR = r + (lr - r) * mixIn;
+            outG = g + (lg - g) * mixIn;
+            outB = b + (lb - b) * mixIn;
         }
-        var lr = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cr - lum) * p.FaceSaturation;
-        var lg = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cg - lum) * p.FaceSaturation;
-        var lb = lum * (p.FaceContrast - p.FaceBrightness) + p.FaceBrightness + (cb - lum) * p.FaceSaturation;
-        lr += (p.FaceFillR - lr) * p.FaceFillAlpha;
-        lg += (p.FaceFillG - lg) * p.FaceFillAlpha;
-        lb += (p.FaceFillB - lb) * p.FaceFillAlpha;
-        var mixIn = p.MaterialOpacity;
-        return (r + (lr - r) * mixIn, g + (lg - g) * mixIn, b + (lb - b) * mixIn);
+        // Apply the mask veil independently of MaterialOpacity so tuning colour grading never
+        // suppresses or multiplies the user's mask density.
+        if (p.FaceFillAlpha > 0f)
+        {
+            outR += (p.FaceFillR - outR) * p.FaceFillAlpha;
+            outG += (p.FaceFillG - outG) * p.FaceFillAlpha;
+            outB += (p.FaceFillB - outB) * p.FaceFillAlpha;
+        }
+        return (outR, outG, outB);
     }
 
     private static (float R, float G, float B) VibrantMatrix(float r, float g, float b, float maskAlpha)
@@ -728,6 +762,10 @@ public static class LiquidGlassPass
         uniform float topHighlightAngle;
         uniform float edgeAlpha;
         uniform float clearFraction;
+        uniform float refractionStrength;
+        uniform float lensHeight;
+        uniform float chromaticDispersion;
+        uniform float edgeBlurScale;
         uniform shader content;
 
         """;
@@ -917,8 +955,10 @@ public static class LiquidGlassPass
               lum = dot(c, float3(0.2126, 0.7152, 0.0722));
             }
             c = lum * (faceContrast - faceBright) + faceBright + (c - lum) * faceSat;
-            c = mix(c, faceFillRgb, faceFillA);
             color = mix(color, c, materialOpacity);
+          }
+          if (faceFillA > 0.0) {
+            color = mix(color, faceFillRgb, faceFillA);
           }
           return vec4(color, sampled.a);
         }
@@ -951,11 +991,20 @@ public static class LiquidGlassPass
 
           float2 baseCoord = (srcOrigin + p) * srcScale;
 
-          // Inner lens: 12.5 DIP height, -25 DIP peak inward displacement.
-          float innerDisp = displacement(field.x, 1.0 / max(12.5 * density, 0.0001), -25.0 * density);
+          // Inner lens: 12.5 DIP height, -25 DIP peak inward displacement + optional RGB prism dispersion.
+          float innerDisp = displacement(field.x, 1.0 / max(12.5 * lensHeight * density, 0.0001), -25.0 * refractionStrength * density);
           float innerDepthDp = (field.x + innerDisp) / density;
-          float innerLod = glassLod(5.0 * density * srcScale * blurOpacity(innerDepthDp));
-          float3 color = sampleAtlas(baseCoord + field.yz * innerDisp * srcScale, innerLod);
+          float innerLod = glassLod(5.0 * edgeBlurScale * density * srcScale * blurOpacity(innerDepthDp));
+          float3 color;
+          if (chromaticDispersion > 0.001 && abs(innerDisp) > 0.01) {
+            float dispFactor = chromaticDispersion * 0.14;
+            float rCh = sampleAtlas(baseCoord + field.yz * innerDisp * (1.0 + dispFactor) * srcScale, innerLod).r;
+            float gCh = sampleAtlas(baseCoord + field.yz * innerDisp * srcScale, innerLod).g;
+            float bCh = sampleAtlas(baseCoord + field.yz * innerDisp * (1.0 - dispFactor) * srcScale, innerLod).b;
+            color = float3(rCh, gCh, bCh);
+          } else {
+            color = sampleAtlas(baseCoord + field.yz * innerDisp * srcScale, innerLod);
+          }
 
           // Fill layer: 8 DIP blur sampled at two diagonally-offset points.
           if (fillMinW > 0.0 || fillMaxW > 0.0 || fillMixW > 0.0) {
@@ -972,9 +1021,9 @@ public static class LiquidGlassPass
           float outerProgress = clamp((field.x + density) / max(density, 0.0001), 0.0, 1.0);
           float outerOpacity = 0.6 * outerProgress;
           if (outerOpacity > 0.0) {
-            float outerDisp = displacement(field.x, 1.0 / max(16.0 * density, 0.0001), 16.0 * density);
+            float outerDisp = displacement(field.x, 1.0 / max(16.0 * lensHeight * density, 0.0001), 16.0 * refractionStrength * density);
             float outerDepthDp = (field.x + outerDisp) / density;
-            float outerLod = glassLod(5.0 * density * srcScale * blurOpacity(outerDepthDp));
+            float outerLod = glassLod(5.0 * edgeBlurScale * density * srcScale * blurOpacity(outerDepthDp));
             float3 outer = sampleAtlas(baseCoord + field.yz * outerDisp * srcScale, outerLod);
             color = mix(color, outer, outerOpacity);
           }

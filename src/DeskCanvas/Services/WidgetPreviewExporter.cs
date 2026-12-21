@@ -64,8 +64,12 @@ public static class WidgetPreviewExporter
         return Const.WidgetsFolder;
     }
 
+    /// <summary>标记当前进程正处于离屏预览图导出模式，便于重型轮询组件跳过耗时采集。</summary>
+    public static bool IsExporting { get; private set; }
+
     public static async Task<int> RunAsync(IServiceProvider services, string outputRoot)
     {
+        IsExporting = true;
         var assemblyProvider = services.GetRequiredService<IAssemblyProvider>();
         var factory = services.GetRequiredService<IWidgetFactory<Window, UserControl>>();
         var appSettings = services.GetRequiredService<IAppSettingsProvider>();
@@ -83,7 +87,8 @@ public static class WidgetPreviewExporter
         var window = new Window
         {
             WindowDecorations = WindowDecorations.None,
-            ShowInTaskbar = false,            CanResize = false,
+            ShowInTaskbar = false,
+            CanResize = false,
             Background = Brushes.Transparent,
             TransparencyLevelHint = [WindowTransparencyLevel.Transparent],
             Width = 320,
@@ -98,6 +103,8 @@ public static class WidgetPreviewExporter
             {
                 var info = group.OrderByDescending(a => a.Version).FirstOrDefault();
                 if (info is null) continue;
+                if (!string.Equals(info.AssemblyName, "DeskWidgets", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(info.AssemblyName, "MacOSWidgets", StringComparison.OrdinalIgnoreCase)) continue;
 
                 Assembly assembly;
                 try
@@ -117,6 +124,7 @@ public static class WidgetPreviewExporter
                 }
 
                 var previewDir = Path.Combine(widgetFolder, "Preview");
+                if (!Directory.Exists(previewDir)) Directory.CreateDirectory(previewDir);
 
                 foreach (var widgetInfo in assembly.GetCustomAttributes<WidgetInfoAttribute>())
                 {
@@ -124,79 +132,90 @@ public static class WidgetPreviewExporter
                         ? widgetInfo.PresetSpans
                         : [(widgetInfo.DefaultColumns, widgetInfo.DefaultRows)];
 
-                    UserControl control;
+                    UserControl? control = null;
                     try
                     {
                         control = factory.CreateControl(widgetInfo.ViewType);
+
+                        var frameless = control is IFramelessWidget { IsFrameless: true };
+                        // 真实窗口里卡片比栅格单元小一圈（Dimensions.Margin），内容因此有内缩；
+                        // 这里卡片铺满整个单元，用 Padding 还原同样的内容内缩。整卡铺满的
+                        // 两个组件（聚合卡、笔记）按宿主规则吃满四角，不加内缩。
+                        var inset = frameless || WidgetContentHost.IsFlush(control) ? 0 : margin;
+                        var frame = new Border
+                        {
+                            CornerRadius = frameless ? new CornerRadius(0) : new CornerRadius(radius),
+                            ClipToBounds = !frameless,
+                            Background = frameless ? Brushes.Transparent : CardBrush(),
+                            BorderBrush = frameless ? null : CardBorderBrush(),
+                            BorderThickness = frameless ? new Thickness(0) : new Thickness(1),
+                            Padding = new Thickness(inset),
+                            Child = control,
+                        };
+
+                        window.Content = frame;
+
+                        // 让控件挂到可视树上跑完 Loaded、异步取数与首次布局，再截图。
+                        await Task.Delay(DataSettleMs);
+
+                        var slug = Slug(widgetInfo.ViewType.Name);
+                        foreach (var (columns, rows) in spans)
+                        {
+                            var width = columns * CellSize;
+                            var height = rows * CellSize;
+                            var path = Path.Combine(previewDir, $"{slug}@{columns}x{rows}.png");
+                            try
+                            {
+                                window.Width = width;
+                                window.Height = height;
+                                frame.Width = width;
+                                frame.Height = height;
+
+                                // 窗口改尺寸是异步落到平台层的：不给它一个渲染帧，
+                                // 截图会拿到上一次（更大）跨度的布局并被裁掉四周。
+                                window.UpdateLayout();
+                                frame.UpdateLayout();
+                                control.InvalidateVisual();
+                                await Task.Delay(LayoutSettleMs);
+
+                                using var bitmap = new RenderTargetBitmap(
+                                    new PixelSize((int) (width * Scale), (int) (height * Scale)),
+                                    new Vector(96 * Scale, 96 * Scale));
+                                bitmap.Render(frame);
+                                using (var stream = File.Create(path)) bitmap.Save(stream, new PngBitmapEncoderOptions());
+                                written++;
+                                stale.Add(path);
+                            }
+                            catch (Exception ex)
+                            {
+                                failed.Add($"{info.AssemblyName}/{widgetInfo.ViewType.Name}@{columns}x{rows}: render — {ex.Message}");
+                            }
+                        }
                     }
                     catch (Exception ex)
                     {
-                        failed.Add($"{info.AssemblyName}/{widgetInfo.ViewType.Name}: create — {ex.Message}");
-                        continue;
+                        failed.Add($"{info.AssemblyName}/{widgetInfo.ViewType.Name}: host — {ex.Message}");
                     }
-
-                    var frameless = control is IFramelessWidget { IsFrameless: true };
-                    // 真实窗口里卡片比栅格单元小一圈（Dimensions.Margin），内容因此有内缩；
-                    // 这里卡片铺满整个单元，用 Padding 还原同样的内容内缩。整卡铺满的
-                    // 两个组件（聚合卡、笔记）按宿主规则吃满四角，不加内缩。
-                    var inset = frameless || WidgetContentHost.IsFlush(control) ? 0 : margin;
-                    var frame = new Border
+                    finally
                     {
-                        CornerRadius = frameless ? new CornerRadius(0) : new CornerRadius(radius),
-                        ClipToBounds = !frameless,
-                        Background = frameless ? Brushes.Transparent : CardBrush(),
-                        BorderBrush = frameless ? null : CardBorderBrush(),
-                        BorderThickness = frameless ? new Thickness(0) : new Thickness(1),
-                        Padding = new Thickness(inset),
-                        Child = control,
-                    };
-
-                    window.Content = frame;
-
-                    // 让控件挂到可视树上跑完 Loaded、异步取数与首次布局，再截图。
-                    await Task.Delay(DataSettleMs);
-                    if (!Directory.Exists(previewDir)) Directory.CreateDirectory(previewDir);
-
-                    var slug = Slug(widgetInfo.ViewType.Name);
-                    foreach (var (columns, rows) in spans)
-                    {
-                        var width = columns * CellSize;
-                        var height = rows * CellSize;
-                        var path = Path.Combine(previewDir, $"{slug}@{columns}x{rows}.png");
-                        try
+                        try { window.Content = null; } catch { }
+                        if (control is IDisposable disposable)
                         {
-                            window.Width = width;
-                            window.Height = height;
-                            frame.Width = width;
-                            frame.Height = height;
-
-                            // 窗口改尺寸是异步落到平台层的：不给它一个渲染帧，
-                            // 截图会拿到上一次（更大）跨度的布局并被裁掉四周。
-                            window.UpdateLayout();
-                            frame.UpdateLayout();
-                            await Task.Delay(LayoutSettleMs);
-
-                            using var bitmap = new RenderTargetBitmap(
-                                new PixelSize((int) (width * Scale), (int) (height * Scale)),
-                                new Vector(96 * Scale, 96 * Scale));
-                            bitmap.Render(frame);
-                            using (var stream = File.Create(path)) bitmap.Save(stream, new PngBitmapEncoderOptions());
-                            written++;
-                            stale.Add(path);
-                        }
-                        catch (Exception ex)
-                        {
-                            failed.Add($"{info.AssemblyName}/{widgetInfo.ViewType.Name}@{columns}x{rows}: render — {ex.Message}");
+                            try { disposable.Dispose(); } catch { }
                         }
                     }
                 }
 
-                PruneStalePreviews(previewDir, stale);
+                if (written > 0 && failed.Count == 0)
+                {
+                    PruneStalePreviews(previewDir, stale);
+                }
             }
         }
         finally
         {
-            window.Close();
+            IsExporting = false;
+            try { window.Close(); } catch { }
         }
 
         Console.WriteLine($"[preview-export] wrote {written} PNG(s) under {outputRoot}");

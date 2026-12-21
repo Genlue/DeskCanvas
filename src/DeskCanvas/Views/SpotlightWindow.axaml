@@ -15,6 +15,7 @@
         ShowInTaskbar="False"
         Topmost="True"
         CanResize="False"
+        FontFamily="SF Pro Display, SF Pro Text, PingFang SC, Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI"
         Width="820" Height="560">
 
     <!--
@@ -103,6 +104,7 @@
                            Text="{Binding Name}"
                            IsVisible="{Binding ShowName}"
                            FontSize="12"
+                           FontWeight="Medium"
                            MaxLines="2"
                            Height="{DynamicResource SpotlightLabelHeight}"
                            TextWrapping="Wrap"
@@ -179,24 +181,26 @@
                              cheap: 44 ms for the same 200-row worst case. -->
                         <TextBlock Text="{Binding Name}"
                                    FontSize="14"
-                                   FontWeight="Medium"
+                                   FontWeight="SemiBold"
                                    MaxLines="4"
                                    TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource SpotlightPrimaryText}" />
                         <TextBlock Text="{Binding Subtitle}"
-                                   FontSize="11.5"
+                                   FontSize="12"
+                                   FontWeight="Normal"
                                    TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource SpotlightSecondaryText}" />
                     </StackPanel>
                     <Border Grid.Column="3"
                             CornerRadius="999"
-                            BorderThickness="1"
-                            BorderBrush="{DynamicResource SpotlightSecondaryText}"
-                            Padding="7,1.5"
+                            Background="{DynamicResource SpotlightChipRestBrush}"
+                            BorderThickness="0"
+                            Padding="8,2"
                             VerticalAlignment="Center"
                             IsVisible="{Binding Badge, Converter={StaticResource SpotlightHasText}}">
                         <TextBlock Text="{Binding Badge}"
                                    FontSize="11"
+                                   FontWeight="Medium"
                                    Foreground="{DynamicResource SpotlightSecondaryText}" />
                     </Border>
                 </Grid>
@@ -223,12 +227,14 @@
             <Grid ColumnDefinitions="76,*" Margin="0,3">
                 <TextBlock Text="{Binding Label}"
                            FontSize="11.5"
+                           FontWeight="Medium"
                            VerticalAlignment="Top"
                            Foreground="{DynamicResource SpotlightSecondaryText}" />
                 <TextBlock Grid.Column="1"
                            Text="{Binding Value}"
                            ToolTip.Tip="{Binding Value}"
                            FontSize="12"
+                           FontWeight="Normal"
                            TextWrapping="NoWrap"
                            TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource SpotlightPrimaryText}" />
@@ -247,6 +253,7 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="FontSize" Value="22" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="PlaceholderForeground" Value="{DynamicResource SpotlightSecondaryText}" />

@@ -9,12 +9,13 @@
   <PropertyGroup>
     <_DeskCanvasSourceRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)src'))</_DeskCanvasSourceRoot>
     <_DeskCanvasProjectParent>$([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))</_DeskCanvasProjectParent>
-    <!-- src/Widgets/<Category>/<Widget>/ — the widget root sits two levels above a project. -->
+    <!-- src/DeskWidgets/ (flat single widget assembly) or legacy src/Widgets/<Category>/<Widget>/ -->
     <_DeskCanvasProjectGrandParent>$([System.IO.Path]::GetDirectoryName('$(_DeskCanvasProjectParent)'))</_DeskCanvasProjectGrandParent>
     <_DeskCanvasWidgetRoot>$([System.IO.Path]::GetFullPath('$(_DeskCanvasSourceRoot)/Widgets'))</_DeskCanvasWidgetRoot>
+    <_DeskCanvasDeskWidgetsRoot>$([System.IO.Path]::GetFullPath('$(_DeskCanvasSourceRoot)/DeskWidgets'))</_DeskCanvasDeskWidgetsRoot>
     <_DeskCanvasHostRoot>$([System.IO.Path]::GetFullPath('$(_DeskCanvasSourceRoot)/DeskCanvas'))</_DeskCanvasHostRoot>
     <_DeskCanvasCoreRoot>$([System.IO.Path]::GetFullPath('$(_DeskCanvasSourceRoot)/DeskCanvas.Core'))</_DeskCanvasCoreRoot>
-    <_DeskCanvasIsWidget Condition="'$(_DeskCanvasProjectGrandParent)' == '$(_DeskCanvasWidgetRoot)'">true</_DeskCanvasIsWidget>
+    <_DeskCanvasIsWidget Condition="'$(MSBuildProjectDirectory)' == '$(_DeskCanvasDeskWidgetsRoot)' Or '$(_DeskCanvasProjectGrandParent)' == '$(_DeskCanvasWidgetRoot)'">true</_DeskCanvasIsWidget>
   </PropertyGroup>
 
   <!-- Source projects intentionally suppress SDK-generated assembly attributes; test probes keep SDK defaults. -->

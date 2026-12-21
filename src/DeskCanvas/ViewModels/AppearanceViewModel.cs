@@ -390,25 +390,17 @@ public class AppearanceViewModel : ReactiveObject
     public ThemeColorPolicy CurrentColorPolicy =>
         ThemeProfileResolver.Resolve(appSettingsProvider.Get().Theme, Avalonia.Styling.ThemeVariant.Default, appSettingsProvider.Get()).ColorPolicy;
 
-    /// <summary>
-    /// Accent color setting is hidden in Colorful mode, which uses authentic fixed macOS palettes.
-    /// </summary>
-    public bool ShowAccentSetting => CurrentColorPolicy == ThemeColorPolicy.Normal;
+    /// <summary>Host-only accent color (does not apply to desktop widgets).</summary>
+    public bool ShowAccentSetting => true;
 
-    /// <summary>
-    /// Opacity slider is hidden in Colorful mode, which uses 100% opaque cards.
-    /// </summary>
-    public bool ShowOpacitySetting => CurrentColorPolicy == ThemeColorPolicy.Normal;
+    /// <summary>Opacity slider is only relevant for Clear/Tinted glass surfaces.</summary>
+    public bool ShowOpacitySetting => CurrentColorPolicy != ThemeColorPolicy.ColorfulFixed;
 
-    /// <summary>
-    /// Monochrome toggle is hidden in Colorful mode, which strictly uses Apple HIG vibrant semantic palettes.
-    /// </summary>
-    public bool ShowMonochromeSetting => CurrentColorPolicy == ThemeColorPolicy.Normal;
+    /// <summary>Monochrome toggle is superseded by the unified macOS WidgetStyle + DimWidgets model.</summary>
+    public bool ShowMonochromeSetting => false;
 
-    /// <summary>
-    /// 背景颜色 rows are hidden in Colorful mode, which pins the fixed macOS card colours.
-    /// </summary>
-    public bool ShowSolidBackgroundSetting => CurrentColorPolicy == ThemeColorPolicy.Normal;
+    /// <summary>Solid background color overrides are superseded by the unified macOS card model.</summary>
+    public bool ShowSolidBackgroundSetting => false;
 
 
     public bool ShowColorPalette => appSettingsProvider.Get().Theme.AccentColor != null;

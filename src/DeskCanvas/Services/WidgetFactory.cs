@@ -155,7 +155,7 @@ public class WidgetFactory(IAssemblyProvider assemblyProvider, ILayoutProvider l
                 .Select(screen => stored.FindById(screen.Config!.Id) ?? screen.Config!)
                 .SelectMany(screen => activeWidgets.ContainsKey(screen.Id)
                     ? [] // already created (e.g. by a hot-plug pass during startup) — never twice
-                    : VisibleLayouts(screen).Select(layout => CreateInternal(screen, layout)))
+                    : VisibleLayouts(screen).Select(layout => TryCreateInternal(screen, layout)).Where(w => w != null).Cast<Window>())
                 .ToList();
         }
         finally { reconcilingScreens = false; }
@@ -210,6 +210,19 @@ public class WidgetFactory(IAssemblyProvider assemblyProvider, ILayoutProvider l
         var control = CreateWidgetControl(type, widgetLayoutProvider, null);
         WidgetContentHost.Prepare(control);
         return control;
+    }
+
+    private Widget? TryCreateInternal(ScreenLayout screen, WidgetLayout widgetLayout)
+    {
+        try
+        {
+            return CreateInternal(screen, widgetLayout);
+        }
+        catch (Exception ex)
+        {
+            GlassDiagnostics.Event($"skipping unavailable widget {widgetLayout.Type}/{widgetLayout.SubType}: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
     }
 
     private Widget CreateInternal(ScreenLayout screen, WidgetLayout widgetLayout)
@@ -553,7 +566,8 @@ public class WidgetFactory(IAssemblyProvider assemblyProvider, ILayoutProvider l
                 var config = layoutProvider.Get().FindById(screen.Config.Id) ?? screen.Config;
                 foreach (var layout in VisibleLayouts(config))
                 {
-                    var widget = CreateInternal(config, layout);
+                    var widget = TryCreateInternal(config, layout);
+                    if (widget == null) continue;
                     // Opening creates the native handle; the Opened guard keeps it hidden until
                     // every surviving window has restored its own monitor's geometry and style.
                     widget.Show();

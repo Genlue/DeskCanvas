@@ -1,0 +1,273 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Threading;
+using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Core.Models;
+using DeskWidgets.Helpers;
+using DeskWidgets.Models;
+
+namespace DeskWidgets.Views;
+
+/// <summary>
+/// macOS 27 World Clock ("世界时钟", 2×2 &amp; 4×2): dark charcoal card (#2C2C2E) displaying
+/// 4 cities with automatic day (white dial) / night (dark dial) styling.
+/// </summary>
+public sealed class WorldClockView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+{
+    private static readonly (int Columns, int Rows)[] SupportedSpans =
+    [
+        (2, 2),
+        (4, 2),
+    ];
+
+    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
+    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
+    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
+    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
+
+    public string? ColorfulBackgroundResourceKey => null;
+    public bool AllowsCardOverflow => false;
+    public bool UsesGlassFrameInColorful => false;
+
+    private readonly WorldClockModel model;
+    private readonly DispatcherTimer timer;
+    private bool disposed;
+
+    public WorldClockView() : this(new WorldClockModel()) { }
+
+    public WorldClockView(WorldClockModel model)
+    {
+        this.model = model ?? new WorldClockModel();
+        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (_, _) => InvalidateVisual();
+
+        Classes.Add("Flush");
+        Margin = new Thickness(0);
+        AttachedToVisualTree += (_, _) => timer.Start();
+        DetachedFromVisualTree += (_, _) => timer.Stop();
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        ResourcesChanged += (_, _) => InvalidateVisual();
+    }
+
+    public void Refresh(WidgetLayout layout) => InvalidateVisual();
+
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        if (w <= 4 || h <= 4) return;
+
+        var mode = WidgetHelper.ResolveVisualMode(this);
+        var isDark = WidgetHelper.IsDarkMode(this);
+        var size = WidgetHelper.ResolveDiscreteSize(w, h);
+        var radius = WidgetHelper.ResolveCardCornerRadius(this, 24.0);
+        var rect = new Rect(0, 0, w, h);
+
+        using var clip = context.PushClip(new RoundedRect(rect, radius));
+
+        if (mode == VisualMode.FullColor)
+        {
+            context.FillRectangle(new SolidColorBrush(isDark ? Color.Parse("#1C1C1E") : Color.Parse("#2C2C2E")), rect);
+        }
+
+        var monoFg = mode == VisualMode.Tinted
+            ? WidgetHelper.ResolveTintColor(this, Colors.White)
+            : WidgetHelper.ResolveMonoColor(this, Colors.White);
+
+        var cities = model.Cities is { Count: > 0 } ? model.Cities : new WorldClockModel().Cities;
+        var localNow = DateTime.Now;
+
+        if (size == DiscreteSize.Medium4x2)
+            RenderMediumRow4(context, w, h, cities, localNow, mode, monoFg);
+        else
+            RenderSmallGrid2x2(context, w, h, cities, localNow, mode, monoFg);
+    }
+
+    private static void RenderSmallGrid2x2(
+        DrawingContext ctx, double w, double h, IReadOnlyList<WorldClockCity> cities,
+        DateTime localNow, VisualMode mode, Color monoFg)
+    {
+        var pad = Math.Clamp(Math.Min(w, h) * 0.068, 10, 16);
+        var cellW = (w - pad * 2) / 2.0;
+        var cellH = (h - pad * 2) / 2.0;
+        var dialR = Math.Min(cellW, cellH) * 0.445;
+
+        for (var i = 0; i < Math.Min(4, cities.Count); i++)
+        {
+            var col = i % 2;
+            var row = i / 2;
+            var cx = pad + col * cellW + cellW * 0.5;
+            var cy = pad + row * cellH + cellH * 0.5;
+            var city = cities[i];
+            var cityTime = ConvertToCityTime(localNow, city.TimeZoneId);
+            DrawMiniDial(ctx, new Point(cx, cy), dialR, cityTime, city.ShortCode, showInsideCode: true, mode, monoFg);
+        }
+    }
+
+    private static void RenderMediumRow4(
+        DrawingContext ctx, double w, double h, IReadOnlyList<WorldClockCity> cities,
+        DateTime localNow, VisualMode mode, Color monoFg)
+    {
+        var padX = Math.Clamp(w * 0.036, 12, 18);
+        var padTop = Math.Clamp(h * 0.085, 12, 18);
+        var colW = (w - padX * 2) / 4.0;
+        var dialR = Math.Min(colW * 0.43, h * 0.255);
+        var dialCy = padTop + dialR;
+
+        var titleBrush = new SolidColorBrush(mode == VisualMode.FullColor ? Colors.White : monoFg);
+        var subBrush = new SolidColorBrush(mode == VisualMode.FullColor
+            ? Color.Parse("#8E8E93")
+            : WidgetHelper.WithAlpha(monoFg, 0.58));
+
+        var titleTypeface = new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold);
+        var subTypeface = new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Medium);
+
+        var titleSize = Math.Clamp(h * 0.088, 11.5, 15.0);
+        var subSize = Math.Clamp(h * 0.078, 10.5, 13.5);
+
+        for (var i = 0; i < Math.Min(4, cities.Count); i++)
+        {
+            var city = cities[i];
+            var cx = padX + colW * i + colW * 0.5;
+            var (cityTime, dayRel, offsetLabel) = ConvertCityDetails(localNow, city.TimeZoneId);
+
+            DrawMiniDial(ctx, new Point(cx, dialCy), dialR, cityTime, city.ShortCode, showInsideCode: false, mode, monoFg);
+
+            var textY = dialCy + dialR + Math.Clamp(h * 0.055, 7, 12);
+
+            var nameFt = new FormattedText(city.DisplayName, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, titleTypeface, titleSize, titleBrush)
+            {
+                MaxTextWidth = colW - 4,
+                MaxTextHeight = titleSize * 1.5,
+                Trimming = TextTrimming.CharacterEllipsis,
+            };
+            ctx.DrawText(nameFt, new Point(cx - nameFt.Width * 0.5, textY));
+
+            var dayFt = new FormattedText(dayRel, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, subTypeface, subSize, subBrush);
+            ctx.DrawText(dayFt, new Point(cx - dayFt.Width * 0.5, textY + nameFt.Height + 1));
+
+            var offFt = new FormattedText(offsetLabel, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, subTypeface, subSize, subBrush);
+            ctx.DrawText(offFt, new Point(cx - offFt.Width * 0.5, textY + nameFt.Height + dayFt.Height + 1));
+        }
+    }
+
+    private static void DrawMiniDial(
+        DrawingContext ctx, Point center, double r, DateTime cityTime,
+        string shortCode, bool showInsideCode, VisualMode mode, Color monoFg)
+    {
+        // Apple World Clock rule: 06:00 - 17:59 = white day dial; 18:00 - 05:59 = dark night dial
+        var isDay = cityTime.Hour is >= 6 and < 18;
+
+        Color dialBg;
+        Color ink;
+        Color codeColor;
+        Color secColor;
+
+        if (mode == VisualMode.FullColor)
+        {
+            dialBg = isDay ? Colors.White : Color.Parse("#3A3A3C");
+            ink = isDay ? Color.Parse("#1C1C1E") : Colors.White;
+            codeColor = isDay ? Color.Parse("#8E8E93") : Color.Parse("#AEAEB2");
+            secColor = Color.Parse("#FF9500");
+        }
+        else
+        {
+            dialBg = WidgetHelper.WithAlpha(monoFg, isDay ? 0.18 : 0.07);
+            ink = monoFg;
+            codeColor = WidgetHelper.WithAlpha(monoFg, 0.58);
+            secColor = WidgetHelper.WithAlpha(monoFg, 0.85);
+        }
+
+        ctx.DrawEllipse(new SolidColorBrush(dialBg), null, center, r, r);
+
+        var inkBrush = new SolidColorBrush(ink);
+        var numR = r * 0.77;
+        var numSize = Math.Max(7.0, r * 0.235);
+        var numTypeface = new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold);
+
+        for (var hNum = 1; hNum <= 12; hNum++)
+        {
+            var angle = (hNum * 30.0 - 90.0) * Math.PI / 180.0;
+            var ft = new FormattedText(hNum.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, numTypeface, numSize, inkBrush);
+            ctx.DrawText(ft, new Point(center.X + Math.Cos(angle) * numR - ft.Width * 0.5, center.Y + Math.Sin(angle) * numR - ft.Height * 0.5));
+        }
+
+        if (showInsideCode && !string.IsNullOrWhiteSpace(shortCode))
+        {
+            var codeFt = new FormattedText(
+                shortCode,
+                CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
+                Math.Max(7.5, r * 0.23),
+                new SolidColorBrush(codeColor));
+            ctx.DrawText(codeFt, new Point(center.X - codeFt.Width * 0.5, center.Y - r * 0.42));
+        }
+
+        var sec = cityTime.Second + cityTime.Millisecond / 1000.0;
+        var min = cityTime.Minute + sec / 60.0;
+        var hr = (cityTime.Hour % 12) + min / 60.0;
+
+        var hrAngle = (hr * 30.0 - 90.0) * Math.PI / 180.0;
+        var minAngle = (min * 6.0 - 90.0) * Math.PI / 180.0;
+        var secAngle = (sec * 6.0 - 90.0) * Math.PI / 180.0;
+
+        DrawSimpleHand(ctx, center, hrAngle, r * 0.52, Math.Max(1.8, r * 0.068), inkBrush);
+        DrawSimpleHand(ctx, center, minAngle, r * 0.80, Math.Max(1.5, r * 0.056), inkBrush);
+
+        var secBrush = new SolidColorBrush(secColor);
+        var secPen = new Pen(secBrush, Math.Max(1.0, r * 0.028), lineCap: PenLineCap.Round);
+        var cos = Math.Cos(secAngle);
+        var sin = Math.Sin(secAngle);
+        ctx.DrawLine(
+            secPen,
+            new Point(center.X - cos * r * 0.16, center.Y - sin * r * 0.16),
+            new Point(center.X + cos * r * 0.86, center.Y + sin * r * 0.86));
+        ctx.DrawEllipse(secBrush, null, center, Math.Max(1.8, r * 0.058), Math.Max(1.8, r * 0.058));
+        ctx.DrawEllipse(new SolidColorBrush(dialBg), null, center, Math.Max(0.9, r * 0.025), Math.Max(0.9, r * 0.025));
+    }
+
+    private static void DrawSimpleHand(DrawingContext ctx, Point c, double angle, double len, double width, IBrush brush)
+    {
+        var pen = new Pen(brush, width, lineCap: PenLineCap.Round);
+        ctx.DrawLine(pen, c, new Point(c.X + Math.Cos(angle) * len, c.Y + Math.Sin(angle) * len));
+    }
+
+    private static DateTime ConvertToCityTime(DateTime localNow, string tzId)
+    {
+        try
+        {
+            var tz = TimeZoneInfo.FindSystemTimeZoneById(tzId);
+            return TimeZoneInfo.ConvertTime(localNow, tz);
+        }
+        catch
+        {
+            return localNow;
+        }
+    }
+
+    private static (DateTime CityTime, string DayRel, string OffsetLabel) ConvertCityDetails(DateTime localNow, string tzId)
+    {
+        var cityTime = ConvertToCityTime(localNow, tzId);
+        var dayDiff = (cityTime.Date - localNow.Date).Days;
+        var dayRel = dayDiff switch
+        {
+            > 0 => "明天",
+            < 0 => "昨天",
+            _ => "今天",
+        };
+        var hourDiff = (int)Math.Round((cityTime - localNow).TotalHours);
+        var offLabel = hourDiff == 0 ? "0小时" : (hourDiff > 0 ? $"+{hourDiff}小时" : $"{hourDiff}小时");
+        return (cityTime, dayRel, offLabel);
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        timer.Stop();
+    }
+}

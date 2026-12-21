@@ -105,6 +105,13 @@ public class AssemblyProvider : IAssemblyProvider
     /// <inheritdoc />
     public Assembly LoadAssembly(string name)
     {
+        if (string.Equals(name, "MacOSWidgets", StringComparison.OrdinalIgnoreCase)
+            && !assemblyCache.Contains(name)
+            && assemblyCache.Contains("DeskWidgets"))
+        {
+            name = "DeskWidgets";
+        }
+
         if (loadedContexts.TryGetValue(name, out var context))
             return context.Assemblies.Single(assembly => 
                 assembly.ManifestModule.Name == $"{name}.dll");

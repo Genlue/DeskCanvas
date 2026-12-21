@@ -85,22 +85,25 @@ public record AppSettings(
         return surface switch
         {
             SurfaceStyle.LiquidGlass => new Theme(
-                DarkMode: Theme.DarkMode, AccentColor: null, OpacityLevel: 0.18, Monochrome: true,
-                UseNativeFrame: Theme.UseNativeFrame, FontFamily: Theme.FontFamily,
+                DarkMode: Theme.DarkMode, AccentColor: Theme.AccentColor, OpacityLevel: 0.20, Monochrome: true,
+                UseNativeFrame: false, FontFamily: Theme.FontFamily,
                 Surface: SurfaceStyle.LiquidGlass, MonochromeVariant: MonochromeStyle.BlackWhite,
-                AutoTheme: Theme.AutoTheme, LiquidGlass: new LiquidGlassSettings()),
+                AutoTheme: Theme.AutoTheme, LiquidGlass: new LiquidGlassSettings(),
+                WidgetStyle: WidgetStyle.Clear, DimWidgets: Theme.EffectiveDimWidgets, Tint: Theme.EffectiveTint),
 
-            SurfaceStyle.FullColor => new Theme(
-                DarkMode: Theme.DarkMode, AccentColor: null, OpacityLevel: 1.0, Monochrome: false,
-                UseNativeFrame: Theme.UseNativeFrame, FontFamily: Theme.FontFamily,
-                Surface: SurfaceStyle.FullColor,
-                AutoTheme: Theme.AutoTheme),
+            SurfaceStyle.Tinted => new Theme(
+                DarkMode: Theme.DarkMode, AccentColor: Theme.AccentColor, OpacityLevel: 0.22, Monochrome: true,
+                UseNativeFrame: false, FontFamily: Theme.FontFamily,
+                Surface: SurfaceStyle.Tinted, MonochromeVariant: MonochromeStyle.BlackWhite,
+                AutoTheme: Theme.AutoTheme, LiquidGlass: new LiquidGlassSettings(),
+                WidgetStyle: WidgetStyle.Tinted, DimWidgets: Theme.EffectiveDimWidgets, Tint: Theme.EffectiveTint),
 
             _ => new Theme(
-                DarkMode: Theme.DarkMode, AccentColor: null, OpacityLevel: 0.4, Monochrome: true,
-                UseNativeFrame: Theme.UseNativeFrame, FontFamily: Theme.FontFamily,
-                Surface: SurfaceStyle.Acrylic, MonochromeVariant: MonochromeStyle.BlackWhite,
-                AutoTheme: Theme.AutoTheme)
+                DarkMode: Theme.DarkMode, AccentColor: Theme.AccentColor, OpacityLevel: 1.0, Monochrome: false,
+                UseNativeFrame: false, FontFamily: Theme.FontFamily,
+                Surface: SurfaceStyle.FullColor,
+                AutoTheme: Theme.AutoTheme,
+                WidgetStyle: WidgetStyle.FullColor, DimWidgets: Theme.EffectiveDimWidgets, Tint: Theme.EffectiveTint)
         };
     }
 
