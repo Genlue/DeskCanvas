@@ -172,6 +172,20 @@ public sealed partial class NativeAppsService
         var results = new JsonArray();
         if (query.Length < 1) return new JsonObject { ["results"] = results };
 
+        // Offline China place index first: resolves county-level districts (e.g. 郫都区)
+        // that Open-Meteo's GeoNames geocoder only knows at prefecture-city granularity.
+        foreach (var place in DeskCanvas.Runtime.ChinaPlaceIndex.Search(query, 8))
+        {
+            results.Add(new JsonObject
+            {
+                ["name"] = place.Name,
+                ["region"] = place.RegionLabel,
+                ["latitude"] = place.Latitude,
+                ["longitude"] = place.Longitude,
+            });
+        }
+        if (results.Count > 0) return new JsonObject { ["results"] = results };
+
         var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         if (string.IsNullOrWhiteSpace(lang)) lang = "en";
         var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=8&language={Uri.EscapeDataString(lang)}&format=json";

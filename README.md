@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.3 Release</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.4 Release</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">Report an Issue</a> ・
   <a href="BUILDING.md">Build Guide</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.3-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.4-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 What's New in DeskCanvas 5.0
 
-> **v5.0.3**: fixed the transient double-exposure when switching from FullColor to Liquid Glass; fixed the file showcase widget still laying out 3 columns when set to 4 at fractional DPI scaling; moved the update status entry to Settings → About with a new manual "Check for Updates" button, and fixed the GitHub / Issues buttons opening the raw API URL instead of the repository page.
+> **v5.0.4**: added an offline China county/district place index (3,186 prefecture cities and districts) so weather city search, the weather widget, and default-region search can resolve districts such as 郫都区; overseas and unlisted locations still fall back to Open-Meteo geocoding.
 
 1. **Unified HyperAppleGlass Rendering Engine**
    - Native Skia runtime shader optics with 13-tap mip downsampling, cached atlas sub-shaders, static full-screen anchored sampling for instant drag positioning, and event-driven WGC live capture.
@@ -73,7 +73,7 @@ Output:
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.3-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.4-x64-Setup.exe`
 
 ---
 

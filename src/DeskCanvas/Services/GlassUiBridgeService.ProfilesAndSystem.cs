@@ -167,6 +167,23 @@ public sealed partial class GlassUiBridgeService
         var arr = new JsonArray();
         if (string.IsNullOrEmpty(q)) return new JsonObject { ["results"] = arr };
 
+        // Offline China place index first so county-level districts can be chosen as default region.
+        var localHits = DeskCanvas.Runtime.ChinaPlaceIndex.Search(q, 8);
+        if (localHits.Count > 0)
+        {
+            foreach (var place in localHits)
+            {
+                arr.Add(new JsonObject
+                {
+                    ["name"] = place.Name,
+                    ["subtitle"] = place.RegionLabel,
+                    ["latitude"] = place.Latitude,
+                    ["longitude"] = place.Longitude,
+                });
+            }
+            return new JsonObject { ["results"] = arr };
+        }
+
         var lang = System.Threading.Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName;
         var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(q)}&count=8&language={Uri.EscapeDataString(lang)}&format=json";
         using var resp = await RegionHttp.GetAsync(url).ConfigureAwait(false);

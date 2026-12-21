@@ -369,6 +369,18 @@ public class GeneralViewModel : ReactiveObject, IDisposable
 
         try
         {
+            // Offline China place index first so county-level districts can be chosen as default region.
+            var localHits = ChinaPlaceIndex.Search(query, 8);
+            if (localHits.Count > 0)
+            {
+                RegionResults.Clear();
+                foreach (var place in localHits)
+                    RegionResults.Add(new RegionSearchResult(place.Name, place.Latitude, place.Longitude, place.DisplayLabel));
+                if (RegionResults.Count == 1) SelectedRegionResult = RegionResults[0];
+                RegionStatus = string.Format(Locale.Settings_General_DefaultRegion_Results, RegionResults.Count);
+                return;
+            }
+
             var language = Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName;
             var request = new OpenMeteoRequest(default, WeatherResource.Geocoding, query, language, 8);
             using var lease = await SharedDataServices.Weather

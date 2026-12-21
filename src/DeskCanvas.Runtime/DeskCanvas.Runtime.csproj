@@ -7,4 +7,12 @@
   <ItemGroup>
     <ProjectReference Include="..\DeskCanvas.Contracts\DeskCanvas.Contracts.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\china-places.json">
+      <LogicalName>DeskCanvas.Runtime.Resources.china-places.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Resources\china-places.LICENSE.txt">
+      <LogicalName>DeskCanvas.Runtime.Resources.china-places.LICENSE.txt</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 </Project>

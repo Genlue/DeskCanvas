@@ -315,6 +315,10 @@ internal sealed class WeatherService
 
     private static async Task<(double Lat, double Lon, string Name)> GeocodeCityAsync(string city, CancellationToken ct)
     {
+        // Prefer the offline China place index so county-level districts (e.g. 郫都区) resolve.
+        if (DeskCanvas.Runtime.ChinaPlaceIndex.FindBest(city) is { } local)
+            return (local.Latitude, local.Longitude, local.Name);
+
         var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(city)}&count=1&language=zh&format=json";
         using var resp = await Http.GetAsync(url, ct);
         resp.EnsureSuccessStatusCode();
