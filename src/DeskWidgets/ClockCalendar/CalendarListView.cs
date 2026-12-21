@@ -1,9 +1,8 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
@@ -12,84 +11,73 @@ using DeskWidgets.Services;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 Golden Gate Calendar List widget ("日历 · 列表", 4×4 &amp; 4×8).
-/// Groups today and upcoming 14 days with lunar dates and lavender holiday/solar-term pills.
+/// Calendar List widget ("日历 · 列表", 4×4 &amp; 4×8).
 /// </summary>
-public sealed class CalendarListView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class CalendarListView : FixedWidgetBase<CalendarModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (4, 4),
-        (4, 8),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(4, 4), (4, 8)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private CalendarModel model => Model;
+    private bool disposed => IsDisposed;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly CalendarModel model;
-    private readonly DispatcherTimer timer;
     private IReadOnlyList<CalendarEvent> events = [];
     private DateTime lastDate = DateTime.MinValue;
     private CancellationTokenSource? loadCts;
-    private bool attached;
-    private bool disposed;
+    private bool subscribed;
 
-    public CalendarListView() : this(new CalendarModel()) { }
+    public CalendarListView() : this(new CalendarModel(), null) { }
 
-    public CalendarListView(CalendarModel model)
+    public CalendarListView(CalendarModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new CalendarModel();
-        timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        timer.Tick += (_, _) =>
+        RegisterTimer(TimeSpan.FromMinutes(1), () =>
         {
             if (DateTime.Today != lastDate.Date)
                 _ = ReloadEventsAsync();
-        };
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        });
     }
 
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    protected override void OnAttached()
     {
-        if (disposed || attached) return;
-        attached = true;
-        CalendarEventRegistry.AnyProviderChanged += OnProviderChanged;
-        timer.Start();
+        if (!subscribed)
+        {
+            subscribed = true;
+            CalendarEventRegistry.AnyProviderChanged += OnProviderChanged;
+        }
         _ = ReloadEventsAsync();
     }
 
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    protected override void OnDetached()
     {
-        if (!attached) return;
-        attached = false;
-        CalendarEventRegistry.AnyProviderChanged -= OnProviderChanged;
-        timer.Stop();
+        if (subscribed)
+        {
+            subscribed = false;
+            CalendarEventRegistry.AnyProviderChanged -= OnProviderChanged;
+        }
         loadCts?.Cancel();
+    }
+
+    protected override void OnModelUpdated(CalendarModel previous, CalendarModel current, WidgetLayout layout)
+    {
+        _ = ReloadEventsAsync();
+    }
+
+    protected override void OnDispose()
+    {
+        if (subscribed)
+        {
+            subscribed = false;
+            CalendarEventRegistry.AnyProviderChanged -= OnProviderChanged;
+        }
+        loadCts?.Cancel();
+        loadCts?.Dispose();
     }
 
     private void OnProviderChanged(object? sender, EventArgs e)
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (!disposed && attached) _ = ReloadEventsAsync();
+            if (!IsDisposed && IsAttached) _ = ReloadEventsAsync();
         });
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        _ = ReloadEventsAsync();
-        InvalidateVisual();
     }
 
     private async Task ReloadEventsAsync()
@@ -306,13 +294,4 @@ public sealed class CalendarListView : UserControl, IFixedSizeWidget, IWidgetSel
         return ft;
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
-        if (attached) CalendarEventRegistry.AnyProviderChanged -= OnProviderChanged;
-        loadCts?.Cancel();
-        loadCts?.Dispose();
-    }
 }

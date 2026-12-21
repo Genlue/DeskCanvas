@@ -1,27 +1,18 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 
 namespace DeskWidgets.Views;
 
-public sealed class CalendarMonthView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans = [(2, 2)];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private CalendarModel model => Model;
 
     private static readonly ChineseLunisolarCalendar LunarCal = new();
     private static readonly string[] WeekdayHeaders = ["日", "一", "二", "三", "四", "五", "六"];
@@ -34,38 +25,25 @@ public sealed class CalendarMonthView : UserControl, IFixedSizeWidget, IWidgetSe
         "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
     ];
 
-    private readonly CalendarModel model;
-    private readonly DispatcherTimer timer;
     private DateTime lastDate = DateTime.Today;
-    private bool disposed;
 
-    public CalendarMonthView() : this(new CalendarModel()) { }
+    public CalendarMonthView() : this(new CalendarModel(), null) { }
 
-    public CalendarMonthView(CalendarModel model)
+    public CalendarMonthView(CalendarModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new CalendarModel();
-        timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        timer.Tick += (_, _) =>
+        RegisterTimer(TimeSpan.FromMinutes(1), () =>
         {
             if (DateTime.Today != lastDate)
             {
                 lastDate = DateTime.Today;
                 InvalidateVisual();
             }
-        };
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) => timer.Start();
-        DetachedFromVisualTree += (_, _) => timer.Stop();
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        });
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(CalendarModel previous, CalendarModel current, WidgetLayout layout)
     {
         lastDate = DateTime.Today;
-        InvalidateVisual();
     }
 
     public override void Render(DrawingContext context)
@@ -251,10 +229,4 @@ public sealed class CalendarMonthView : UserControl, IFixedSizeWidget, IWidgetSe
         }
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
-    }
 }

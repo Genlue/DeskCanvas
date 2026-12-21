@@ -1,56 +1,33 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 
 namespace DeskWidgets.Views;
 
-public sealed class NoteSingleView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans = [(2, 2)];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private NotesModel model => Model;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly NotesModel model;
     private NoteEntry? pinnedNote;
-    private readonly DispatcherTimer pollTimer;
-    private bool disposed;
 
-    public NoteSingleView() : this(new NotesModel()) { }
+    public NoteSingleView() : this(new NotesModel(), null) { }
 
-    public NoteSingleView(NotesModel model)
+    public NoteSingleView(NotesModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new NotesModel();
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        pollTimer.Tick += (_, _) => ReloadPinned();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) =>
-        {
-            ReloadPinned();
-            pollTimer.Start();
-        };
-        DetachedFromVisualTree += (_, _) => pollTimer.Stop();
+        RegisterTimer(TimeSpan.FromSeconds(30), ReloadPinned);
         PointerPressed += OnPointerPressedHandler;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    public void Refresh(WidgetLayout layout) => ReloadPinned();
+    protected override void OnAttached() => ReloadPinned();
+
+    protected override void OnModelUpdated(NotesModel previous, NotesModel current, WidgetLayout layout) => ReloadPinned();
 
     private void ReloadPinned()
     {
@@ -187,10 +164,4 @@ public sealed class NoteSingleView : UserControl, IFixedSizeWidget, IWidgetSelfR
         }
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
-    }
 }

@@ -1,9 +1,6 @@
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
-using DeskCanvas.Core.Models;
+using DeskCanvas.Contracts;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 using DeskWidgets.Services;
@@ -11,16 +8,12 @@ using DeskWidgets.Services;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 Moon Phase widget (月相) supporting 5 discrete layouts:
-/// 2×2 (hero moon + phase name),
-/// 4×2 (left moon + divider + right 3 stacked metrics),
-/// 4×4 (top moon + phase name + 3-column metrics + 2-week lunar calendar),
-/// 8×4 (wide landscape: left hero moon &amp; metrics, right full-month lunar calendar),
-/// 4×8 (tall portrait: top hero moon &amp; metrics, bottom full-month lunar calendar).
+/// Moon Phase widget (月相) supporting 5 discrete layouts:
+/// 2×2, 4×2, 4×4, 8×4, and 4×8.
 /// </summary>
-public sealed class MoonPhaseView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class MoonPhaseView : WeatherWidgetBase
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
+    private static readonly (int Columns, int Rows)[] Spans =
     [
         (2, 2),
         (4, 2),
@@ -32,89 +25,13 @@ public sealed class MoonPhaseView : UserControl, IFixedSizeWidget, IWidgetSelfRe
     private static readonly string[] WeekdayHeaders = ["日", "一", "二", "三", "四", "五", "六"];
     private static readonly string[] WeekdayNames = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    public MoonPhaseView() : this(new WeatherModel(), null) { }
 
-    private WeatherModel model;
-    private WeatherSnapshot snapshot;
-    private readonly DispatcherTimer refreshTimer;
-    private CancellationTokenSource? fetchCts;
-    private bool disposed;
-
-    public MoonPhaseView() : this(new WeatherModel()) { }
-
-    public MoonPhaseView(WeatherModel model)
+    public MoonPhaseView(WeatherModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new WeatherModel();
-        var initialCity = !string.IsNullOrWhiteSpace(this.model.CityName)
-            ? this.model.CityName
-            : (WeatherService.ReadHostDefaultRegion()?.Name ?? "当前位置");
-        snapshot = WeatherService.CreateFallbackSnapshot(initialCity);
-
-        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
-        refreshTimer.Tick += (_, _) => InvalidateVisual();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
-    }
-
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        refreshTimer.Start();
-        _ = FetchLocationAsync();
-    }
-
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        refreshTimer.Stop();
-        fetchCts?.Cancel();
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings is { ValueKind: System.Text.Json.JsonValueKind.Object } raw)
-        {
-            try
-            {
-                var parsed = System.Text.Json.JsonSerializer.Deserialize<WeatherModel>(
-                    raw.GetRawText(),
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed != null) model = parsed;
-            }
-            catch { }
-        }
-        _ = FetchLocationAsync();
-        InvalidateVisual();
-    }
-
-    private async Task FetchLocationAsync()
-    {
-        fetchCts?.Cancel();
-        fetchCts = new CancellationTokenSource();
-        var ct = fetchCts.Token;
-        try
-        {
-            var data = await WeatherService.FetchAsync(model, ct);
-            if (!ct.IsCancellationRequested && !disposed)
-            {
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    snapshot = data;
-                    InvalidateVisual();
-                });
-            }
-        }
-        catch { }
+        RegisterTimer(TimeSpan.FromMinutes(30), InvalidateVisual);
     }
 
     public override void Render(DrawingContext context)
@@ -521,12 +438,4 @@ public sealed class MoonPhaseView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         }
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        refreshTimer.Stop();
-        fetchCts?.Cancel();
-        fetchCts?.Dispose();
-    }
 }

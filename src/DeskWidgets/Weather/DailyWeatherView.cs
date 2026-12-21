@@ -1,9 +1,6 @@
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
-using DeskCanvas.Core.Models;
+using DeskCanvas.Contracts;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 using DeskWidgets.Services;
@@ -11,97 +8,16 @@ using DeskWidgets.Services;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 Daily Weather Forecast 2×2 widget (每日天气预报):
+/// Daily Weather Forecast 2×2 widget (每日天气预报):
 /// Compact city header, current temperature, today's high/low, and 4-day daily forecast rows.
 /// </summary>
-public sealed class DailyWeatherView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class DailyWeatherView : WeatherWidgetBase
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans = [(2, 2)];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private WeatherModel model;
-    private WeatherSnapshot snapshot;
-    private readonly DispatcherTimer refreshTimer;
-    private CancellationTokenSource? fetchCts;
-    private bool disposed;
-
-    public DailyWeatherView() : this(new WeatherModel()) { }
-
-    public DailyWeatherView(WeatherModel model)
-    {
-        this.model = model ?? new WeatherModel();
-        var initialCity = !string.IsNullOrWhiteSpace(this.model.CityName)
-            ? this.model.CityName
-            : (WeatherService.ReadHostDefaultRegion()?.Name ?? "当前位置");
-        snapshot = WeatherService.CreateFallbackSnapshot(initialCity);
-
-        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(20) };
-        refreshTimer.Tick += (_, _) => _ = FetchLiveAsync();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
-    }
-
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        refreshTimer.Start();
-        _ = FetchLiveAsync();
-    }
-
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        refreshTimer.Stop();
-        fetchCts?.Cancel();
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings is { ValueKind: System.Text.Json.JsonValueKind.Object } raw)
-        {
-            try
-            {
-                var parsed = System.Text.Json.JsonSerializer.Deserialize<WeatherModel>(
-                    raw.GetRawText(),
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed != null) model = parsed;
-            }
-            catch { }
-        }
-        _ = FetchLiveAsync();
-        InvalidateVisual();
-    }
-
-    private async Task FetchLiveAsync()
-    {
-        fetchCts?.Cancel();
-        fetchCts = new CancellationTokenSource();
-        var ct = fetchCts.Token;
-        try
-        {
-            var data = await WeatherService.FetchAsync(model, ct);
-            if (!ct.IsCancellationRequested && !disposed)
-            {
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    snapshot = data;
-                    InvalidateVisual();
-                });
-            }
-        }
-        catch { }
-    }
+    public DailyWeatherView() : this(new WeatherModel(), null) { }
+    public DailyWeatherView(WeatherModel model, IWidgetSession? session = null) : base(model, session) { }
 
     public override void Render(DrawingContext context)
     {
@@ -172,12 +88,4 @@ public sealed class DailyWeatherView : UserControl, IFixedSizeWidget, IWidgetSel
         }
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        refreshTimer.Stop();
-        fetchCts?.Cancel();
-        fetchCts?.Dispose();
-    }
 }

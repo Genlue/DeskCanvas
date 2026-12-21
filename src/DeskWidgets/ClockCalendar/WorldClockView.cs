@@ -1,57 +1,28 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
-using DeskCanvas.Core.Models;
+using DeskCanvas.Contracts;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 World Clock ("世界时钟", 2×2 &amp; 4×2): dark charcoal card (#2C2C2E) displaying
+/// World Clock ("世界时钟", 2×2 &amp; 4×2): dark charcoal card (#2C2C2E) displaying
 /// 4 cities with automatic day (white dial) / night (dark dial) styling.
 /// </summary>
-public sealed class WorldClockView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private WorldClockModel model => Model;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
+    public WorldClockView() : this(new WorldClockModel(), null) { }
 
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly WorldClockModel model;
-    private readonly DispatcherTimer timer;
-    private bool disposed;
-
-    public WorldClockView() : this(new WorldClockModel()) { }
-
-    public WorldClockView(WorldClockModel model)
+    public WorldClockView(WorldClockModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new WorldClockModel();
-        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        timer.Tick += (_, _) => InvalidateVisual();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) => timer.Start();
-        DetachedFromVisualTree += (_, _) => timer.Stop();
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        RegisterTimer(TimeSpan.FromMilliseconds(200), InvalidateVisual);
     }
-
-    public void Refresh(WidgetLayout layout) => InvalidateVisual();
 
     public override void Render(DrawingContext context)
     {
@@ -264,10 +235,4 @@ public sealed class WorldClockView : UserControl, IFixedSizeWidget, IWidgetSelfR
         return (cityTime, dayRel, offLabel);
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
-    }
 }

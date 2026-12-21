@@ -1,11 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
@@ -83,53 +81,26 @@ internal static class NotesLoader
     }
 }
 
-public sealed class NotesFolderView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class NotesFolderView : FixedWidgetBase<NotesModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-        (4, 8),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4), (4, 8)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private NotesModel model => Model;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly NotesModel model;
     private IReadOnlyList<NoteEntry> notes = [];
     private readonly List<(Rect HitRect, string FilePath)> hitTargets = [];
-    private readonly DispatcherTimer pollTimer;
-    private bool disposed;
 
-    public NotesFolderView() : this(new NotesModel()) { }
+    public NotesFolderView() : this(new NotesModel(), null) { }
 
-    public NotesFolderView(NotesModel model)
+    public NotesFolderView(NotesModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new NotesModel();
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        pollTimer.Tick += (_, _) => ReloadNotes();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) =>
-        {
-            ReloadNotes();
-            pollTimer.Start();
-        };
-        DetachedFromVisualTree += (_, _) => pollTimer.Stop();
+        RegisterTimer(TimeSpan.FromSeconds(30), ReloadNotes);
         PointerPressed += OnPointerPressedHandler;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    public void Refresh(WidgetLayout layout) => ReloadNotes();
+    protected override void OnAttached() => ReloadNotes();
+
+    protected override void OnModelUpdated(NotesModel previous, NotesModel current, WidgetLayout layout) => ReloadNotes();
 
     private void ReloadNotes()
     {
@@ -331,10 +302,4 @@ public sealed class NotesFolderView : UserControl, IFixedSizeWidget, IWidgetSelf
         ctx.DrawGeometry(null, pen, g);
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
-    }
 }

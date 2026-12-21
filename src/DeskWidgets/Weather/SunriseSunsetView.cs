@@ -1,9 +1,6 @@
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
-using DeskCanvas.Core.Models;
+using DeskCanvas.Contracts;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 using DeskWidgets.Services;
@@ -11,104 +8,21 @@ using DeskWidgets.Services;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 Sunrise &amp; Sunset 2×2 widget (日出与日落):
+/// Sunrise &amp; Sunset 2×2 widget (日出与日落):
 /// Sky gradient, sunrise/sunset header icon + next event label, large tabular event time,
 /// full-width sinusoidal solar arc with horizon line and live sun position dot,
 /// and opposite event footer.
 /// </summary>
-public sealed class SunriseSunsetView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class SunriseSunsetView : WeatherWidgetBase
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans = [(2, 2)];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
+    public SunriseSunsetView() : this(new WeatherModel(), null) { }
 
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private WeatherModel model;
-    private WeatherSnapshot snapshot;
-    private readonly DispatcherTimer weatherTimer;
-    private readonly DispatcherTimer clockTimer;
-    private CancellationTokenSource? fetchCts;
-    private bool disposed;
-
-    public SunriseSunsetView() : this(new WeatherModel()) { }
-
-    public SunriseSunsetView(WeatherModel model)
+    public SunriseSunsetView(WeatherModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new WeatherModel();
-        var initialCity = !string.IsNullOrWhiteSpace(this.model.CityName)
-            ? this.model.CityName
-            : (WeatherService.ReadHostDefaultRegion()?.Name ?? "当前位置");
-        snapshot = WeatherService.CreateFallbackSnapshot(initialCity);
-
-        weatherTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
-        weatherTimer.Tick += (_, _) => _ = FetchLiveAsync();
-
-        clockTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        clockTimer.Tick += (_, _) => InvalidateVisual();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
-    }
-
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        weatherTimer.Start();
-        clockTimer.Start();
-        _ = FetchLiveAsync();
-    }
-
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        weatherTimer.Stop();
-        clockTimer.Stop();
-        fetchCts?.Cancel();
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings is { ValueKind: System.Text.Json.JsonValueKind.Object } raw)
-        {
-            try
-            {
-                var parsed = System.Text.Json.JsonSerializer.Deserialize<WeatherModel>(
-                    raw.GetRawText(),
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed != null) model = parsed;
-            }
-            catch { }
-        }
-        _ = FetchLiveAsync();
-        InvalidateVisual();
-    }
-
-    private async Task FetchLiveAsync()
-    {
-        fetchCts?.Cancel();
-        fetchCts = new CancellationTokenSource();
-        var ct = fetchCts.Token;
-        try
-        {
-            var data = await WeatherService.FetchAsync(model, ct);
-            if (!ct.IsCancellationRequested && !disposed)
-            {
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    snapshot = data;
-                    InvalidateVisual();
-                });
-            }
-        }
-        catch { }
+        RegisterTimer(TimeSpan.FromMinutes(1), InvalidateVisual);
     }
 
     public override void Render(DrawingContext context)
@@ -273,13 +187,4 @@ public sealed class SunriseSunsetView : UserControl, IFixedSizeWidget, IWidgetSe
     private static string FormatShortTime(DateTime dt) =>
         dt.Hour >= 10 ? $"{dt.Hour}:{dt.Minute:D2}" : $"{dt.Hour}:{dt.Minute:D2}";
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        weatherTimer.Stop();
-        clockTimer.Stop();
-        fetchCts?.Cancel();
-        fetchCts?.Dispose();
-    }
 }

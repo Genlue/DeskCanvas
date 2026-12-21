@@ -1,10 +1,9 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
@@ -12,63 +11,36 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class RemindersView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class RemindersView : FixedWidgetBase<RemindersModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-        (4, 8),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4), (4, 8)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private RemindersModel model => Model;
+    private bool disposed => IsDisposed;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly RemindersModel model;
     private IReadOnlyList<ReminderItem> items = [];
     private readonly List<(Rect HitRect, string ItemId)> checkboxHitTargets = [];
     private FileSystemWatcher? watcher;
-    private readonly DispatcherTimer pollTimer;
-    private bool disposed;
 
-    public RemindersView() : this(new RemindersModel()) { }
+    public RemindersView() : this(new RemindersModel(), null) { }
 
-    public RemindersView(RemindersModel model)
+    public RemindersView(RemindersModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new RemindersModel();
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        pollTimer.Tick += (_, _) => ReloadItems();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
+        RegisterTimer(TimeSpan.FromSeconds(15), ReloadItems);
         PointerPressed += OnPointerPressedHandler;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    protected override void OnAttached()
     {
         ReloadItems();
         StartWatcher();
-        pollTimer.Start();
     }
 
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        pollTimer.Stop();
-        StopWatcher();
-    }
+    protected override void OnDetached() => StopWatcher();
 
-    public void Refresh(WidgetLayout layout) => ReloadItems();
+    protected override void OnModelUpdated(RemindersModel previous, RemindersModel current, WidgetLayout layout) => ReloadItems();
+
+    protected override void OnDispose() => StopWatcher();
 
     private void ReloadItems()
     {
@@ -374,11 +346,4 @@ public sealed class RemindersView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         return ft;
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
-        StopWatcher();
-    }
 }

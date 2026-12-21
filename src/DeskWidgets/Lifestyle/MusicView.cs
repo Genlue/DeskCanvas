@@ -11,7 +11,6 @@ using DeskCanvas.Core.Interfaces;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
-using MusicModel = DeskWidgets.Models.MusicModel;
 using Music.Models;
 using Music.Services;
 using SkiaSharp;

@@ -1,9 +1,7 @@
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using DeskCanvas.Core.Interfaces;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
@@ -12,60 +10,40 @@ using DeskWidgets.Services;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 27 Golden Gate 2×2 Today Date widget ("日历 · 今日日期"):
-/// Top centered "周日 12月" (red weekday + gray month), bottom huge day number "20"
-/// side-by-side with vertically stacked 4-character lunar date ("冬/月/十/二").
+/// Today Date 2×2 widget ("日历 · 今日日期"):
+/// Top centered "周日 12月", bottom huge day number side-by-side with stacked lunar date.
 /// </summary>
-public sealed class CalendarDayView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class CalendarDayView : FixedWidgetBase<CalendarModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans = [(2, 2)];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private CalendarModel model => Model;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private readonly CalendarModel model;
-    private readonly DispatcherTimer timer;
     private DateTime lastDate = DateTime.Today;
-    private bool disposed;
 
-    public CalendarDayView() : this(new CalendarModel()) { }
+    public CalendarDayView() : this(new CalendarModel(), null) { }
 
-    public CalendarDayView(CalendarModel model)
+    public CalendarDayView(CalendarModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new CalendarModel();
-        timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        timer.Tick += (_, _) =>
+        RegisterTimer(TimeSpan.FromMinutes(1), () =>
         {
             if (DateTime.Today != lastDate)
             {
                 lastDate = DateTime.Today;
                 InvalidateVisual();
             }
-        };
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) =>
-        {
-            lastDate = DateTime.Today;
-            timer.Start();
-            InvalidateVisual();
-        };
-        DetachedFromVisualTree += (_, _) => timer.Stop();
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        });
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnAttached()
     {
         lastDate = DateTime.Today;
         InvalidateVisual();
+    }
+
+    protected override void OnModelUpdated(CalendarModel previous, CalendarModel current, WidgetLayout layout)
+    {
+        lastDate = DateTime.Today;
     }
 
     public override void Render(DrawingContext context)
@@ -185,10 +163,4 @@ public sealed class CalendarDayView : UserControl, IFixedSizeWidget, IWidgetSelf
         return [.. list];
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
-    }
 }

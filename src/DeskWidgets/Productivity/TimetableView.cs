@@ -3,11 +3,10 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using DeskCanvas.Contracts;
 using DeskCanvas.Core;
-using DeskCanvas.Core.Interfaces;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
@@ -15,28 +14,16 @@ using DeskWidgets.Models;
 namespace DeskWidgets.Views;
 
 /// <summary>
-/// macOS 26/27 multi-size Timetable widget ("课程表", 2×2 / 4×2 / 4×4 / 4×8).
-/// Modeled after <see cref="CalendarScheduleView"/> with live sync to <c>timetable.json</c>
-/// shared with the GlassDesign standalone Schedule native app.
+/// Multi-size Timetable widget ("课程表", 2×2 / 4×2 / 4×4 / 4×8).
+/// Live syncs with <c>timetable.json</c> shared with the Schedule app.
 /// </summary>
-public sealed class TimetableView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class TimetableView : FixedWidgetBase<TimetableModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-        (4, 8),
-    ];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4), (4, 8)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private TimetableModel model => Model;
+    private bool attached => IsAttached;
+    private bool disposed => IsDisposed;
 
     private sealed record PeriodDef(string Label, string Start, string End);
     private sealed record CourseItem(
@@ -51,38 +38,25 @@ public sealed class TimetableView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         string EndTime,
         string WeeksRule);
 
-    private readonly TimetableModel model;
-    private readonly DispatcherTimer timer;
     private FileSystemWatcher? watcher;
     private string scheduleName = "课程表";
     private int currentWeek = 1;
     private int totalWeeks = 18;
     private DateTime lastLoadedDate = DateTime.Today;
     private List<CourseItem> allCourses = [];
-    private bool attached;
-    private bool disposed;
 
     private static readonly string[] WeekdayNames = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
-    public TimetableView() : this(new TimetableModel()) { }
+    public TimetableView() : this(new TimetableModel(), null) { }
 
-    public TimetableView(TimetableModel model)
+    public TimetableView(TimetableModel model, IWidgetSession? session = null) : base(model, session)
     {
-        this.model = model ?? new TimetableModel();
-        timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        timer.Tick += (_, _) =>
+        RegisterTimer(TimeSpan.FromSeconds(30), () =>
         {
             if (DateTime.Today != lastLoadedDate)
                 LoadTimetable();
             InvalidateVisual();
-        };
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        });
     }
 
     private static string ResolveTimetableFile()
@@ -91,22 +65,17 @@ public sealed class TimetableView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         return File.Exists(inCurrent) ? inCurrent : Const.TimetableFile;
     }
 
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    protected override void OnAttached()
     {
-        if (disposed || attached) return;
-        attached = true;
         LoadTimetable();
         SetupWatcher();
-        timer.Start();
     }
 
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (!attached) return;
-        attached = false;
-        timer.Stop();
-        DisposeWatcher();
-    }
+    protected override void OnDetached() => DisposeWatcher();
+
+    protected override void OnModelUpdated(TimetableModel previous, TimetableModel current, WidgetLayout layout) => LoadTimetable();
+
+    protected override void OnDispose() => DisposeWatcher();
 
     private void SetupWatcher()
     {
@@ -153,11 +122,7 @@ public sealed class TimetableView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         watcher = null;
     }
 
-    public void Refresh(WidgetLayout layout)
-    {
-        LoadTimetable();
-        InvalidateVisual();
-    }
+
 
     private void LoadTimetable()
     {
@@ -607,11 +572,4 @@ public sealed class TimetableView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         ctx.DrawText(ft, new Point(x, y));
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
-        DisposeWatcher();
-    }
 }
