@@ -331,12 +331,12 @@ fn GalleryWidgetCard(
         <div style="min-width:0;display:flex;height:100%;">
             <Card class="l-fill">
                 <div style="display:flex;flex-direction:column;height:100%;gap:10px;padding:12px;min-width:0;box-sizing:border-box;">
-                    <div style="height:152px;border-radius:calc(var(--r-md) - 6px);background:radial-gradient(circle at 16% 18%, rgba(56,189,248,0.82) 0%, rgba(56,189,248,0) 52%),radial-gradient(circle at 86% 22%, rgba(244,114,182,0.78) 0%, rgba(244,114,182,0) 50%),radial-gradient(circle at 76% 86%, rgba(251,146,60,0.72) 0%, rgba(251,146,60,0) 52%),radial-gradient(circle at 22% 84%, rgba(129,140,248,0.80) 0%, rgba(129,140,248,0) 54%),linear-gradient(135deg, #1b2a5b 0%, #37256b 46%, #184e68 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.18),inset 0 1px 0 rgba(255,255,255,0.28);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:12px;box-sizing:border-box;position:relative;">
+                    <div style="height:152px;border-radius:calc(var(--r-md) - 8px);background:color-mix(in srgb,var(--c-fg) 4%,transparent);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:6px;box-sizing:border-box;">
                         <img
                             src=move || format!("previews/{}", active_span.get().preview_file)
                             alt=item.title.clone()
                             loading="lazy"
-                            style="max-width:100%;max-height:100%;object-fit:contain;filter:drop-shadow(0 10px 20px rgba(8,12,28,0.38));"
+                            style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;filter:drop-shadow(0 6px 14px rgba(0,0,0,0.18));"
                         />
                     </div>
 

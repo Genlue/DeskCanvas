@@ -7,32 +7,34 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using DeskCanvas.Core;
 using DeskCanvas.Core.Interfaces;
-using DeskCanvas.Core.Models;
 using DeskCanvas.Core.Models.Attributes;
+using DeskCanvas.Core.Models.Settings;
 using DeskCanvas.Views;
 using Microsoft.Extensions.DependencyInjection;
+using SkiaSharp;
 
 namespace DeskCanvas.Services;
 
 /// <summary>
 /// 开发者工具：把每个组件形态按其 <see cref="WidgetInfoAttribute.PresetSpans"/> 逐尺寸离屏渲染成 PNG，
-/// 落到 <c>src/Widgets/&lt;Category&gt;/&lt;Widget&gt;/Preview/</c>，作为仓库里的可视化留档。
+/// 落到 <c>src/DeskWidgets/Preview/</c>，作为仓库与组件库的可视化预览图。
 ///
 /// <para>
 /// 用法（开发机 + 便携模式；参数缺省时取 exe 同级的 Widgets 目录）：
-/// <c>DeskCanvas.exe --export-widget-previews &lt;仓库 src/Widgets 路径&gt;</c>
+/// <c>DeskCanvas.exe --export-widget-previews &lt;仓库 src/DeskWidgets 路径&gt;</c>
 /// </para>
 ///
 /// <para>
-/// 口径：1 格 = 96 DIP（默认栅格 = 1920 宽屏的 5%），导出 2× 像素；统一深色卡底；
-/// 无边框组件（<see cref="IFramelessWidget"/>）保持透明底，不画卡框。
-/// 预览反映导出当时的真实数据状态（天气/音乐等联网组件依赖当次请求结果）。
+/// 口径：1 格 = 96 DIP（默认栅格 = 1920 宽屏的 5%），导出 2× 像素；
+/// 底层垫默认多彩壁纸，卡片材质直接调用系统自带的「调暗液态玻璃」
+/// （<see cref="ThemePresets.SurfaceTemplates"/> + <see cref="LiquidGlassRenderer.RenderBitmap"/>）
+/// 对下方壁纸做真实折射采样；无边框组件（<see cref="IFramelessWidget"/>）直接浮在多彩壁纸上。
 /// </para>
 /// </summary>
 public static class WidgetPreviewExporter
@@ -41,12 +43,23 @@ public static class WidgetPreviewExporter
 
     private const double CellSize = 96;
     private const double Scale = 2;
+    private const double StagePad = 24;
+    private const double StageCornerRadius = 16;
 
     /// <summary>联网组件的首个数据帧不是同步就绪的，给它一点时间再截。</summary>
     private const int DataSettleMs = 900;
 
     /// <summary>每次改尺寸后等一个布局帧，避免截到上一个跨度的布局。</summary>
     private const int LayoutSettleMs = 120;
+
+    /// <summary>系统自带的调暗液态玻璃预设，直接喂给 <see cref="LiquidGlassRenderer"/>。</summary>
+    private static readonly Theme DimmedLiquidGlassTheme = (ThemePresets.SurfaceTemplates[1] with
+    {
+        DarkMode = true,
+        Surface = SurfaceStyle.LiquidGlass,
+        WidgetStyle = WidgetStyle.Clear,
+        DimWidgets = DimWidgetsMode.Always,
+    }).NormalizeForSurface();
 
     public static bool IsRequested(string[] args) =>
         args.Any(a => string.Equals(a, Flag, StringComparison.OrdinalIgnoreCase));
@@ -74,7 +87,7 @@ public static class WidgetPreviewExporter
         var factory = services.GetRequiredService<IWidgetFactory<Window, UserControl>>();
         var appSettings = services.GetRequiredService<IAppSettingsProvider>();
 
-        // 预览图要和机器上的主题设置解耦：统一按深色导出，仓库里的图才彼此一致。
+        // 预览图和机器上的主题设置解耦：统一按深色（调暗液态玻璃）导出，彼此一致。
         if (Application.Current is { } app) app.RequestedThemeVariant = ThemeVariant.Dark;
 
         var folders = MapWidgetFolders(outputRoot);
@@ -83,6 +96,9 @@ public static class WidgetPreviewExporter
         var written = 0;
         var failed = new List<string>();
         var stale = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 同一尺寸（columns×rows）复用同一张多彩壁纸与对应的真实液态玻璃折射底图，大幅加速导出。
+        var stageCache = new Dictionary<(int Columns, int Rows), (Bitmap Wallpaper, Bitmap Glass)>();
 
         var window = new Window
         {
@@ -136,16 +152,49 @@ public static class WidgetPreviewExporter
                     try
                     {
                         control = factory.CreateControl(widgetInfo.ViewType);
-
                         WidgetContentHost.Prepare(control);
-                        var frameless = control is IFramelessWidget { IsFrameless: true };
-                        // 真实窗口里卡片比栅格单元小一圈（Dimensions.Margin），内容因此有内缩；
-                        // 这里卡片铺满整个单元，用 Padding 还原同样的内容内缩。整卡铺满的
-                        // 两个组件（聚合卡、笔记）按宿主规则吃满四角，不加内缩。
-                        var inset = frameless || WidgetContentHost.IsFlush(control) ? 0 : margin;
-                        var frame = BuildPreviewFrame(control, frameless, radius, inset);
 
-                        window.Content = frame;
+                        var frameless = control is IFramelessWidget { IsFrameless: true };
+                        var inset = frameless || WidgetContentHost.IsFlush(control) ? 0 : margin;
+
+                        var wallpaperImage = new Image
+                        {
+                            Stretch = Stretch.Fill,
+                            IsHitTestVisible = false,
+                        };
+                        var glassImage = new Image
+                        {
+                            Stretch = Stretch.Fill,
+                            IsHitTestVisible = false,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            IsVisible = !frameless,
+                        };
+                        var cardContent = new Border
+                        {
+                            CornerRadius = frameless ? new CornerRadius(0) : new CornerRadius(radius),
+                            ClipToBounds = !frameless,
+                            Background = Brushes.Transparent,
+                            Padding = new Thickness(inset),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Child = control,
+                        };
+
+                        var stageGrid = new Avalonia.Controls.Grid();
+                        stageGrid.Children.Add(wallpaperImage);
+                        stageGrid.Children.Add(glassImage);
+                        stageGrid.Children.Add(cardContent);
+
+                        var stageFrame = new Border
+                        {
+                            CornerRadius = new CornerRadius(StageCornerRadius),
+                            ClipToBounds = true,
+                            Background = Brushes.Transparent,
+                            Child = stageGrid,
+                        };
+
+                        window.Content = stageFrame;
 
                         // 让控件挂到可视树上跑完 Loaded、异步取数与首次布局，再截图。
                         await Task.Delay(DataSettleMs);
@@ -153,27 +202,37 @@ public static class WidgetPreviewExporter
                         var slug = Slug(widgetInfo.ViewType.Name);
                         foreach (var (columns, rows) in spans)
                         {
-                            var width = columns * CellSize;
-                            var height = rows * CellSize;
+                            var cardW = columns * CellSize;
+                            var cardH = rows * CellSize;
+                            var stageW = cardW + StagePad * 2;
+                            var stageH = cardH + StagePad * 2;
                             var path = Path.Combine(previewDir, $"{slug}@{columns}x{rows}.png");
                             try
                             {
-                                window.Width = width;
-                                window.Height = height;
-                                frame.Width = width;
-                                frame.Height = height;
+                                var (wallpaperBmp, glassBmp) = GetOrCreateStageBitmaps(
+                                    stageCache, columns, rows, cardW, cardH, stageW, stageH, radius);
 
-                                // 窗口改尺寸是异步落到平台层的：不给它一个渲染帧，
-                                // 截图会拿到上一次（更大）跨度的布局并被裁掉四周。
+                                wallpaperImage.Source = wallpaperBmp;
+                                glassImage.Source = frameless ? null : glassBmp;
+                                glassImage.Width = cardW;
+                                glassImage.Height = cardH;
+                                cardContent.Width = cardW;
+                                cardContent.Height = cardH;
+
+                                window.Width = stageW;
+                                window.Height = stageH;
+                                stageFrame.Width = stageW;
+                                stageFrame.Height = stageH;
+
                                 window.UpdateLayout();
-                                frame.UpdateLayout();
+                                stageFrame.UpdateLayout();
                                 control.InvalidateVisual();
                                 await Task.Delay(LayoutSettleMs);
 
                                 using var bitmap = new RenderTargetBitmap(
-                                    new PixelSize((int) (width * Scale), (int) (height * Scale)),
+                                    new PixelSize((int)(stageW * Scale), (int)(stageH * Scale)),
                                     new Vector(96 * Scale, 96 * Scale));
-                                bitmap.Render(frame);
+                                bitmap.Render(stageFrame);
                                 using (var stream = File.Create(path)) bitmap.Save(stream, new PngBitmapEncoderOptions());
                                 written++;
                                 stale.Add(path);
@@ -208,11 +267,133 @@ public static class WidgetPreviewExporter
         {
             IsExporting = false;
             try { window.Close(); } catch { }
+            foreach (var entry in stageCache.Values)
+            {
+                try { entry.Wallpaper.Dispose(); } catch { }
+                try { entry.Glass.Dispose(); } catch { }
+            }
         }
 
         Console.WriteLine($"[preview-export] wrote {written} PNG(s) under {outputRoot}");
         foreach (var f in failed) Console.WriteLine($"[preview-export] FAILED {f}");
         return failed.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// 为指定跨度生成默认多彩壁纸，并用软件原生的 <see cref="LiquidGlassRenderer.RenderBitmap"/>
+    /// 按系统自带的「调暗液态玻璃」材质直接对该壁纸的卡片位置进行真实折射渲染。
+    /// </summary>
+    private static (Bitmap Wallpaper, Bitmap Glass) GetOrCreateStageBitmaps(
+        Dictionary<(int Columns, int Rows), (Bitmap Wallpaper, Bitmap Glass)> cache,
+        int columns, int rows,
+        double cardW, double cardH,
+        double stageW, double stageH,
+        double radius)
+    {
+        if (cache.TryGetValue((columns, rows), out var existing))
+            return existing;
+
+        var stagePxW = (int)Math.Round(stageW * Scale);
+        var stagePxH = (int)Math.Round(stageH * Scale);
+        var cardPxW = (int)Math.Round(cardW * Scale);
+        var cardPxH = (int)Math.Round(cardH * Scale);
+        var padPx = (float)(StagePad * Scale);
+
+        using var wallpaperSk = CreateColorfulWallpaperBitmap(stagePxW, stagePxH);
+        using var snapshot = WallpaperSnapshot.FromBitmap(
+            bytes: null,
+            background: new SKColor(28, 42, 92),
+            bitmap: wallpaperSk,
+            style: "10",
+            tile: false,
+            live: true);
+
+        var frame = new LiquidGlassRenderer.Frame(
+            Width: cardPxW,
+            Height: cardPxH,
+            Scale: (float)Scale,
+            Radius: (float)radius,
+            DesktopX: padPx,
+            DesktopY: padPx,
+            DesktopWidth: stagePxW,
+            DesktopHeight: stagePxH,
+            ScreenX: 0f,
+            ScreenY: 0f,
+            ScreenWidth: stagePxW,
+            ScreenHeight: stagePxH,
+            Theme: DimmedLiquidGlassTheme,
+            Dark: true,
+            SettingsSurface: false,
+            PixelScale: 1f,
+            Columns: columns,
+            Rows: rows,
+            BackdropScale: (float)Scale);
+
+        using var glassSk = LiquidGlassRenderer.RenderBitmap(frame, snapshot)
+            ?? CreateFallbackBitmap(cardPxW, cardPxH);
+
+        var entry = (ToAvaloniaBitmap(wallpaperSk), ToAvaloniaBitmap(glassSk));
+        cache[(columns, rows)] = entry;
+        return entry;
+    }
+
+    /// <summary>绘制垫在预览图下方的默认多彩壁纸（macOS 风格柔和色彩网格，高光与色块层次充足以凸显液态玻璃折射）。</summary>
+    private static SKBitmap CreateColorfulWallpaperBitmap(int width, int height)
+    {
+        var bmp = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bmp);
+
+        using (var basePaint = new SKPaint { IsAntialias = true })
+        {
+            basePaint.Shader = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0),
+                new SKPoint(width, height),
+                [
+                    SKColor.Parse("#1D357A"),
+                    SKColor.Parse("#4C2A85"),
+                    SKColor.Parse("#195E7A"),
+                ],
+                [0f, 0.5f, 1f],
+                SKShaderTileMode.Clamp);
+            canvas.DrawRect(0, 0, width, height, basePaint);
+        }
+
+        var diag = MathF.Sqrt(width * width + height * height);
+        DrawRadialGlow(canvas, width * 0.14f, height * 0.16f, diag * 0.52f, SKColor.Parse("#F038BDF8"));
+        DrawRadialGlow(canvas, width * 0.86f, height * 0.18f, diag * 0.48f, SKColor.Parse("#E8F472B6"));
+        DrawRadialGlow(canvas, width * 0.80f, height * 0.86f, diag * 0.50f, SKColor.Parse("#E6FB923C"));
+        DrawRadialGlow(canvas, width * 0.18f, height * 0.84f, diag * 0.50f, SKColor.Parse("#E2818CF8"));
+        DrawRadialGlow(canvas, width * 0.50f, height * 0.46f, diag * 0.38f, SKColor.Parse("#902DD4BF"));
+
+        return bmp;
+    }
+
+    private static void DrawRadialGlow(SKCanvas canvas, float cx, float cy, float radius, SKColor color)
+    {
+        using var paint = new SKPaint { IsAntialias = true };
+        paint.Shader = SKShader.CreateRadialGradient(
+            new SKPoint(cx, cy),
+            radius,
+            [color, color.WithAlpha(0)],
+            [0f, 1f],
+            SKShaderTileMode.Clamp);
+        canvas.DrawRect(0, 0, canvas.DeviceClipBounds.Width, canvas.DeviceClipBounds.Height, paint);
+    }
+
+    private static SKBitmap CreateFallbackBitmap(int width, int height)
+    {
+        var bmp = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bmp);
+        canvas.Clear(new SKColor(28, 28, 30, 180));
+        return bmp;
+    }
+
+    private static Bitmap ToAvaloniaBitmap(SKBitmap skBitmap)
+    {
+        using var image = SKImage.FromBitmap(skBitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var ms = new MemoryStream(data.ToArray());
+        return new Bitmap(ms);
     }
 
     /// <summary>程序集名 → 组件源码目录（目录名与工程名一致，程序集名可能被钉成历史值）。</summary>
@@ -243,146 +424,6 @@ public static class WidgetPreviewExporter
             if (!keep.Contains(png)) File.Delete(png);
         }
     }
-
-    /// <summary>
-    /// 构造带多彩壁纸折射 + 液态玻璃高光边框的预览容器；无边框组件保持透明底以直接浮于组件库多彩背景之上。
-    /// </summary>
-    private static Border BuildPreviewFrame(UserControl control, bool frameless, double radius, double inset)
-    {
-        if (frameless)
-        {
-            return new Border
-            {
-                CornerRadius = new CornerRadius(0),
-                ClipToBounds = false,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                Child = control,
-            };
-        }
-
-        var corner = new CornerRadius(radius);
-
-        // 1. 多彩 macOS 风格壁纸折射底（与组件库舞台色系一致，经高斯模糊呈现液态玻璃通透质感）
-        var wallpaperMesh = new Grid
-        {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.Parse("#223B7A"), 0.0),
-                    new GradientStop(Color.Parse("#4B2E83"), 0.48),
-                    new GradientStop(Color.Parse("#1B617A"), 1.0),
-                },
-            },
-            Children =
-            {
-                RadialBlob(0.14, 0.16, 0.72, Color.Parse("#E038BDF8")),
-                RadialBlob(0.88, 0.18, 0.68, Color.Parse("#D8F472B6")),
-                RadialBlob(0.80, 0.88, 0.70, Color.Parse("#D0FB923C")),
-                RadialBlob(0.18, 0.86, 0.72, Color.Parse("#D4818CF8")),
-            },
-            Effect = new BlurEffect { Radius = 34 },
-        };
-
-        // 2. 液态玻璃半透明压暗层 + 对角光学高光（保证浅色文字高对比度，同时保留通透色彩）
-        var glassScrim = new Border
-        {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.Parse("#320E1424"), 0.0),
-                    new GradientStop(Color.Parse("#440B101E"), 0.55),
-                    new GradientStop(Color.Parse("#4E0A0E1A"), 1.0),
-                },
-            },
-        };
-
-        var glassSheen = new Border
-        {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.05, 0.0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.95, 1.0, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.Parse("#44FFFFFF"), 0.0),
-                    new GradientStop(Color.Parse("#18FFFFFF"), 0.34),
-                    new GradientStop(Color.Parse("#04FFFFFF"), 0.62),
-                    new GradientStop(Color.Parse("#22FFFFFF"), 1.0),
-                },
-            },
-        };
-
-        // 3. 组件实际内容（全彩组件会自然覆盖玻璃底，透明/玻璃组件透出下方多彩液态玻璃）
-        var contentHost = new Border
-        {
-            Padding = new Thickness(inset),
-            Child = control,
-        };
-
-        // 4. 顶层液态玻璃光学高光描边（左上/右下双峰折射高光）
-        var specularRim = new Border
-        {
-            IsHitTestVisible = false,
-            CornerRadius = corner,
-            BorderThickness = new Thickness(1.25),
-            BorderBrush = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.Parse("#B8FFFFFF"), 0.0),
-                    new GradientStop(Color.Parse("#36FFFFFF"), 0.45),
-                    new GradientStop(Color.Parse("#24FFFFFF"), 0.72),
-                    new GradientStop(Color.Parse("#74FFFFFF"), 1.0),
-                },
-            },
-        };
-
-        var layers = new Grid();
-        layers.Children.Add(wallpaperMesh);
-        layers.Children.Add(glassScrim);
-        layers.Children.Add(glassSheen);
-        layers.Children.Add(contentHost);
-        layers.Children.Add(specularRim);
-
-        return new Border
-        {
-            CornerRadius = corner,
-            ClipToBounds = true,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Child = layers,
-        };
-    }
-
-    private static Border RadialBlob(double cx, double cy, double radius, Color color) => new()
-    {
-        IsHitTestVisible = false,
-        Background = new RadialGradientBrush
-        {
-            Center = new RelativePoint(cx, cy, RelativeUnit.Relative),
-            GradientOrigin = new RelativePoint(cx, cy, RelativeUnit.Relative),
-            RadiusX = new RelativeScalar(radius, RelativeUnit.Relative),
-            RadiusY = new RelativeScalar(radius, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(color, 0.0),
-                new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1.0),
-            },
-        },
-    };
 
     /// <summary>ViewType 名 → kebab-case 文件名（AnalogIII → analog-iii，UVIndex → uv-index）。</summary>
     private static string Slug(string typeName)
