@@ -513,12 +513,72 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         }
     }
 
+    /// <summary>结束所有由 DeskCanvas 启动的 GlassShell 与独立原生应用壳进程。</summary>
+    public void TerminateAllShells()
+    {
+        List<Process> toKill;
+        lock (shellProcessesLock)
+        {
+            toKill = runningShells.Values.ToList();
+            runningShells.Clear();
+        }
+
+        foreach (var proc in toKill)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                    proc.Kill(entireProcessTree: true);
+            }
+            catch { }
+            finally
+            {
+                try { proc.Dispose(); } catch { }
+            }
+        }
+
+        // 兜底清理同名独立原生应用与设置壳进程，确保退出主程序时无残留窗口。
+        string[] shellProcNames =
+        [
+            "deskcanvas-glass-shell",
+            "DeskCanvas.Notes",
+            "DeskCanvas.Reminders",
+            "DeskCanvas.Calendar",
+            "DeskCanvas.Clock",
+            "DeskCanvas.Weather",
+            "DeskCanvas.Maps",
+            "DeskCanvas.Schedule",
+            "DeskCanvas.Clipboard",
+        ];
+        foreach (var name in shellProcNames)
+        {
+            try
+            {
+                foreach (var p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        if (!p.HasExited)
+                            p.Kill(entireProcessTree: true);
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
         try { cts?.Cancel(); } catch { }
         cts?.Dispose();
+        TerminateAllShells();
     }
 }
 

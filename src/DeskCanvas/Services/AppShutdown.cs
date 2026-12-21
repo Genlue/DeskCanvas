@@ -27,7 +27,22 @@ public static class AppShutdown
         // process that is about to exit.
         MemoryTrimmerService.StopPeriodicRelease();
 
+        // 先清理所有由宿主拉起的 GlassShell 与 8 个独立原生应用壳进程。
+        try
+        {
+            if (App.Services?.GetService(typeof(IGlassUiShellService)) is GlassUiBridgeService glassBridge)
+                glassBridge.TerminateAllShells();
+        }
+        catch { }
+
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.Shutdown();
+
+        // 兜底：若某个隐藏窗口或后台线程阻止消息循环退出，短延迟后强制结束进程。
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(600);
+            System.Environment.Exit(0);
+        });
     }
 }

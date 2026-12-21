@@ -220,12 +220,10 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                                 })
                             />
                         </Capsule>
-                        <Capsule>
-                            <Button
-                                label="刷新"
+                        <Capsule size=CapsuleSize::Round>
+                            <IconButton
                                 icon=IconName::REFRESH_CW
-                                variant=ButtonVariant::Plain
-                                size=Size::Sm
+                                label="刷新桌面组件"
                                 on_click=Callback::new(move |_| {
                                     refresh_screens.run(());
                                     spawn_local(async move {
@@ -239,21 +237,38 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                                 })
                             />
                         </Capsule>
-                        <Capsule>
-                            <Button
-                                label="关闭"
-                                variant=ButtonVariant::Primary
-                                size=Size::Sm
-                                on_click=Callback::new(move |_| {
+                        <Capsule size=CapsuleSize::Round>
+                            <button
+                                type="button"
+                                title="退出 DeskCanvas"
+                                aria-label="退出 DeskCanvas"
+                                style="width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:none;background:transparent;color:inherit;cursor:pointer;padding:0;border-radius:999px;"
+                                on:click=move |_| {
                                     spawn_local(async move {
                                         let _ = ipc_call::<Value>(
                                             "menu.execute",
                                             serde_json::json!({ "action": "exit" }),
                                         )
                                         .await;
+                                        close_window().await;
                                     });
-                                })
-                            />
+                                }
+                            >
+                                <svg
+                                    width="15"
+                                    height="15"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.9"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M12 2v10" />
+                                    <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+                                </svg>
+                            </button>
                         </Capsule>
                     </Cluster>
                 </ToolbarPills>

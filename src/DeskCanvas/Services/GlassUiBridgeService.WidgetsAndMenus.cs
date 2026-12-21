@@ -428,7 +428,7 @@ public sealed partial class GlassUiBridgeService
                     break;
                 }
                 case "exit":
-                    AppShutdown.Request();
+                    Dispatcher.UIThread.Post(AppShutdown.Request, DispatcherPriority.Background);
                     break;
             }
         });
