@@ -683,12 +683,9 @@ pub fn MapsPage() -> impl IntoView {
                         persist_state.run(());
                     }
                 }
-                on:wheel=move |ev: web_sys::Event| {
+                on:wheel=move |ev: web_sys::WheelEvent| {
                     ev.prevent_default();
-                    let dy = js_sys::Reflect::get(&ev, &"deltaY".into())
-                        .ok()
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
+                    let dy = ev.delta_y();
                     if dy < -4.0 {
                         zoom.update(|z| *z = (*z + 1).min(18));
                         persist_state.run(());

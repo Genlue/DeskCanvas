@@ -459,7 +459,7 @@ pub fn ControlCenterCanvasEditor(
                                     />
                                 }
                             }).collect_view()}
-                            {({
+                            {{
                                 let g_sh0 = g.clone();
                                 let g_sh1 = g.clone();
                                 let is_capsule = cur.shape == 0;
@@ -491,7 +491,7 @@ pub fn ControlCenterCanvasEditor(
                                         />
                                     </div>
                                 }
-                            })}
+                            }}
                         </div>
                         <Button
                             label="移除"

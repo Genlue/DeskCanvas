@@ -137,21 +137,13 @@ public static class WidgetPreviewExporter
                     {
                         control = factory.CreateControl(widgetInfo.ViewType);
 
+                        WidgetContentHost.Prepare(control);
                         var frameless = control is IFramelessWidget { IsFrameless: true };
                         // 真实窗口里卡片比栅格单元小一圈（Dimensions.Margin），内容因此有内缩；
                         // 这里卡片铺满整个单元，用 Padding 还原同样的内容内缩。整卡铺满的
                         // 两个组件（聚合卡、笔记）按宿主规则吃满四角，不加内缩。
                         var inset = frameless || WidgetContentHost.IsFlush(control) ? 0 : margin;
-                        var frame = new Border
-                        {
-                            CornerRadius = frameless ? new CornerRadius(0) : new CornerRadius(radius),
-                            ClipToBounds = !frameless,
-                            Background = frameless ? Brushes.Transparent : CardBrush(),
-                            BorderBrush = frameless ? null : CardBorderBrush(),
-                            BorderThickness = frameless ? new Thickness(0) : new Thickness(1),
-                            Padding = new Thickness(inset),
-                            Child = control,
-                        };
+                        var frame = BuildPreviewFrame(control, frameless, radius, inset);
 
                         window.Content = frame;
 
@@ -252,9 +244,145 @@ public static class WidgetPreviewExporter
         }
     }
 
-    private static IBrush CardBrush() => new SolidColorBrush(Color.Parse("#1C1C1E"));
+    /// <summary>
+    /// 构造带多彩壁纸折射 + 液态玻璃高光边框的预览容器；无边框组件保持透明底以直接浮于组件库多彩背景之上。
+    /// </summary>
+    private static Border BuildPreviewFrame(UserControl control, bool frameless, double radius, double inset)
+    {
+        if (frameless)
+        {
+            return new Border
+            {
+                CornerRadius = new CornerRadius(0),
+                ClipToBounds = false,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                Child = control,
+            };
+        }
 
-    private static IBrush CardBorderBrush() => new SolidColorBrush(Color.Parse("#26FFFFFF"));
+        var corner = new CornerRadius(radius);
+
+        // 1. 多彩 macOS 风格壁纸折射底（与组件库舞台色系一致，经高斯模糊呈现液态玻璃通透质感）
+        var wallpaperMesh = new Grid
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#223B7A"), 0.0),
+                    new GradientStop(Color.Parse("#4B2E83"), 0.48),
+                    new GradientStop(Color.Parse("#1B617A"), 1.0),
+                },
+            },
+            Children =
+            {
+                RadialBlob(0.14, 0.16, 0.72, Color.Parse("#E038BDF8")),
+                RadialBlob(0.88, 0.18, 0.68, Color.Parse("#D8F472B6")),
+                RadialBlob(0.80, 0.88, 0.70, Color.Parse("#D0FB923C")),
+                RadialBlob(0.18, 0.86, 0.72, Color.Parse("#D4818CF8")),
+            },
+            Effect = new BlurEffect { Radius = 34 },
+        };
+
+        // 2. 液态玻璃半透明压暗层 + 对角光学高光（保证浅色文字高对比度，同时保留通透色彩）
+        var glassScrim = new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#320E1424"), 0.0),
+                    new GradientStop(Color.Parse("#440B101E"), 0.55),
+                    new GradientStop(Color.Parse("#4E0A0E1A"), 1.0),
+                },
+            },
+        };
+
+        var glassSheen = new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0.05, 0.0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.95, 1.0, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#44FFFFFF"), 0.0),
+                    new GradientStop(Color.Parse("#18FFFFFF"), 0.34),
+                    new GradientStop(Color.Parse("#04FFFFFF"), 0.62),
+                    new GradientStop(Color.Parse("#22FFFFFF"), 1.0),
+                },
+            },
+        };
+
+        // 3. 组件实际内容（全彩组件会自然覆盖玻璃底，透明/玻璃组件透出下方多彩液态玻璃）
+        var contentHost = new Border
+        {
+            Padding = new Thickness(inset),
+            Child = control,
+        };
+
+        // 4. 顶层液态玻璃光学高光描边（左上/右下双峰折射高光）
+        var specularRim = new Border
+        {
+            IsHitTestVisible = false,
+            CornerRadius = corner,
+            BorderThickness = new Thickness(1.25),
+            BorderBrush = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#B8FFFFFF"), 0.0),
+                    new GradientStop(Color.Parse("#36FFFFFF"), 0.45),
+                    new GradientStop(Color.Parse("#24FFFFFF"), 0.72),
+                    new GradientStop(Color.Parse("#74FFFFFF"), 1.0),
+                },
+            },
+        };
+
+        var layers = new Grid();
+        layers.Children.Add(wallpaperMesh);
+        layers.Children.Add(glassScrim);
+        layers.Children.Add(glassSheen);
+        layers.Children.Add(contentHost);
+        layers.Children.Add(specularRim);
+
+        return new Border
+        {
+            CornerRadius = corner,
+            ClipToBounds = true,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Child = layers,
+        };
+    }
+
+    private static Border RadialBlob(double cx, double cy, double radius, Color color) => new()
+    {
+        IsHitTestVisible = false,
+        Background = new RadialGradientBrush
+        {
+            Center = new RelativePoint(cx, cy, RelativeUnit.Relative),
+            GradientOrigin = new RelativePoint(cx, cy, RelativeUnit.Relative),
+            RadiusX = new RelativeScalar(radius, RelativeUnit.Relative),
+            RadiusY = new RelativeScalar(radius, RelativeUnit.Relative),
+            GradientStops =
+            {
+                new GradientStop(color, 0.0),
+                new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1.0),
+            },
+        },
+    };
 
     /// <summary>ViewType 名 → kebab-case 文件名（AnalogIII → analog-iii，UVIndex → uv-index）。</summary>
     private static string Slug(string typeName)
