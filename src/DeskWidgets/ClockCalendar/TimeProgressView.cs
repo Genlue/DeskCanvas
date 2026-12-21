@@ -20,32 +20,11 @@ namespace DeskWidgets.Views;
 /// macOS Tahoe / Apple Fitness &amp; Screen Time aesthetic Time Progress widget.
 /// Supports Year, Month, Week, Day, and Life dot-matrix progress across 2×2, 4×2, and 4×4 spans.
 /// </summary>
-public sealed class TimeProgressView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private TimeProgressModel model;
-    private readonly IWidgetSession? session;
-    private readonly DispatcherTimer timer;
-
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
-    private bool disposed;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    private TimeProgressModel model => Model;
 
     // Cached snapshot for rendering & hover hit-testing
     private ProgressSnapshot snapshot;
@@ -76,96 +55,34 @@ public sealed class TimeProgressView : UserControl, IFixedSizeWidget, IWidgetSel
     public TimeProgressView() : this(new TimeProgressModel(), null) { }
 
     public TimeProgressView(TimeProgressModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new TimeProgressModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
-        snapshot = ComputeSnapshot(this.model, DateTime.Now);
-
-        timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        timer.Tick += (_, _) =>
+        snapshot = ComputeSnapshot(Model, DateTime.Now);
+        RegisterTimer(TimeSpan.FromSeconds(15), () =>
         {
-            snapshot = ComputeSnapshot(this.model, DateTime.Now);
+            snapshot = ComputeSnapshot(Model, DateTime.Now);
             InvalidateVisual();
-        };
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            snapshot = ComputeSnapshot(this.model, DateTime.Now);
-            UpdateTimer();
-            InvalidateVisual();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateTimer();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        });
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnAttached()
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<TimeProgressModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
-        snapshot = ComputeSnapshot(model, DateTime.Now);
+        snapshot = ComputeSnapshot(Model, DateTime.Now);
         InvalidateVisual();
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
+    protected override void OnModelUpdated(TimeProgressModel previous, TimeProgressModel current, WidgetLayout layout)
     {
-        if (session == null) return;
-        renderActive = activity.RenderActive;
-        UpdateTimer();
-        if (renderActive)
+        snapshot = ComputeSnapshot(current, DateTime.Now);
+    }
+
+    protected override void OnActiveStateChanged(bool isActive)
+    {
+        if (isActive)
         {
-            snapshot = ComputeSnapshot(model, DateTime.Now);
+            snapshot = ComputeSnapshot(Model, DateTime.Now);
             InvalidateVisual();
         }
-    }
-
-    public void Suspend()
-    {
-        isSuspended = true;
-        UpdateTimer();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
-        snapshot = ComputeSnapshot(model, DateTime.Now);
-        UpdateTimer();
-        InvalidateVisual();
-    }
-
-    private void UpdateTimer()
-    {
-        if (disposed) return;
-        var shouldRun = isAttached && renderActive && !isSuspended;
-        if (shouldRun && !timer.IsEnabled)
-            timer.Start();
-        else if (!shouldRun && timer.IsEnabled)
-            timer.Stop();
-    }
-
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        timer.Stop();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

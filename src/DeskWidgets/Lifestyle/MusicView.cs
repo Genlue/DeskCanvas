@@ -25,23 +25,10 @@ namespace DeskWidgets.Views;
 /// - Large (4×4): Studio Now Playing card with large cover art, source badge, live scrubber with timestamps,
 ///   prominent transport controls, and live playing indicator.
 /// </summary>
-public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IWidgetSuspendable, IDisposable
+public sealed class MusicView : FixedWidgetBase<MusicModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     // Signature Apple Music crimson palette
     private static readonly Color AppleMusicRed = Color.Parse("#FA243C");
@@ -64,7 +51,9 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
     private static readonly StreamGeometry PrevGeo = StreamGeometry.Parse(
         "M 19.5 6.2 C 19.5 5.5 18.75 5.08 18.15 5.45 L 10.6 10.25 C 10.05 10.6 10.05 11.4 10.6 11.75 L 18.15 16.55 C 18.75 16.92 19.5 16.5 19.5 15.8 Z M 10.8 6.2 C 10.8 5.5 10.05 5.08 9.45 5.45 L 1.9 10.25 C 1.35 10.6 1.35 11.4 1.9 11.75 L 9.45 16.55 C 10.05 16.92 10.8 16.5 10.8 15.8 Z");
 
-    private MusicModel model;
+    private MusicModel model => Model;
+    private bool disposed => IsDisposed;
+    private bool suspended => IsSuspended;
     private readonly MediaManagerService mediaService;
     private MediaTrackInfo currentTrack = new();
 
@@ -78,8 +67,6 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
     private DateTime lastTimelineSyncUtc = DateTime.UtcNow;
 
     private readonly DispatcherTimer tickTimer;
-    private bool disposed;
-    private bool suspended;
 
     // Interactive hit zones rebuilt on Render
     private Rect playPauseHit;
@@ -90,11 +77,8 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
 
     public MusicView() : this(new MusicModel()) { }
 
-    public MusicView(MusicModel model)
+    public MusicView(MusicModel model) : base(model)
     {
-        this.model = model ?? new MusicModel();
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
 
         mediaService = new MediaManagerService();
@@ -104,16 +88,12 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
         tickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         tickTimer.Tick += OnTick;
 
-        AttachedToVisualTree += OnAttached;
-        DetachedFromVisualTree += OnDetached;
         PointerMoved += OnPointerMoved;
         PointerExited += OnPointerExited;
         PointerPressed += OnPointerPressed;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    protected override void OnAttached()
     {
         if (disposed) return;
         mediaService.PublishCurrentTrack();
@@ -122,42 +102,19 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
         InvalidateVisual();
     }
 
-    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        tickTimer.Stop();
-    }
+    protected override void OnDetached() => tickTimer.Stop();
 
-    public void Suspend()
+    protected override void OnSuspend()
     {
-        suspended = true;
         tickTimer.Stop();
         mediaService.PausePolling();
     }
 
-    public void Resume()
+    protected override void OnResume()
     {
-        suspended = false;
         mediaService.ResumePolling();
         if (currentTrack.IsPlaying)
             tickTimer.Start();
-        InvalidateVisual();
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<MusicModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-        Dispatcher.UIThread.Post(InvalidateVisual);
     }
 
     private void OnTrackChanged(MediaTrackInfo track)
@@ -932,10 +889,8 @@ public sealed class MusicView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
             : $"{ts.Minutes}:{ts.Seconds:D2}";
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         tickTimer.Stop();
         mediaService.TrackChanged -= OnTrackChanged;
         mediaService.TimelineChanged -= OnTimelineChanged;

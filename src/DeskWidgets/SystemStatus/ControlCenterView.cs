@@ -15,23 +15,11 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class ControlCenterView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class ControlCenterView : FixedWidgetBase<ControlCenterModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => true;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    public override bool UsesGlassFrameInColorful => true;
 
     private enum HitKind { Toggle, Slider, AudioOutput }
 
@@ -42,9 +30,8 @@ public sealed class ControlCenterView : UserControl, IFixedSizeWidget, IWidgetSe
         bool IsVerticalSlider = false,
         Rect LeadingIconRect = default);
 
-    private ControlCenterModel model;
-    private readonly IWidgetSession? session;
-    private readonly DispatcherTimer pollTimer;
+    private ControlCenterModel model => Model;
+    private bool disposed => IsDisposed;
 
     private ControlSnapshot snapshot;
     private readonly List<HitZone> hitZones = new(12);
@@ -53,89 +40,24 @@ public sealed class ControlCenterView : UserControl, IFixedSizeWidget, IWidgetSe
     private DateTime suppressPollUntilUtc = DateTime.MinValue;
     private DateTime lastDragWriteUtc = DateTime.MinValue;
 
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
-    private bool disposed;
-
     public ControlCenterView() : this(new ControlCenterModel(), null) { }
 
     public ControlCenterView(ControlCenterModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new ControlCenterModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
         snapshot = ControlSnapshot.CreatePreview();
-
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
-        pollTimer.Tick += (_, _) => RefreshSnapshot(forceSlowQueries: false);
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            RefreshSnapshot(forceSlowQueries: true);
-            UpdateTimer();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateTimer();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        RegisterTimer(TimeSpan.FromMilliseconds(1800), () => RefreshSnapshot(forceSlowQueries: false));
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnAttached() => RefreshSnapshot(forceSlowQueries: true);
+    protected override void OnResume() => RefreshSnapshot(forceSlowQueries: true);
+    protected override void OnActiveStateChanged(bool isActive)
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<ControlCenterModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
-        RefreshSnapshot(forceSlowQueries: false);
-        InvalidateVisual();
+        if (isActive) RefreshSnapshot(forceSlowQueries: false);
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
-    {
-        if (session == null) return;
-        var wasActive = renderActive;
-        renderActive = activity.RenderActive;
-        UpdateTimer();
-        if (!wasActive && renderActive)
-            RefreshSnapshot(forceSlowQueries: false);
-    }
-
-    public void Suspend()
-    {
-        isSuspended = true;
-        UpdateTimer();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
-        RefreshSnapshot(forceSlowQueries: true);
-        UpdateTimer();
-    }
-
-    private void UpdateTimer()
-    {
-        var wanted = isAttached && !isSuspended && renderActive && !disposed;
-        if (wanted && !pollTimer.IsEnabled)
-            pollTimer.Start();
-        else if (!wanted && pollTimer.IsEnabled)
-            pollTimer.Stop();
-    }
+    protected override void OnModelUpdated(ControlCenterModel previous, ControlCenterModel current, WidgetLayout layout)
+        => RefreshSnapshot(forceSlowQueries: false);
 
     private void RefreshSnapshot(bool forceSlowQueries)
     {
@@ -162,7 +84,7 @@ public sealed class ControlCenterView : UserControl, IFixedSizeWidget, IWidgetSe
         _ = Task.Run(async () =>
         {
             await Task.Delay(800);
-            if (!disposed && isAttached && !isSuspended)
+            if (!IsDisposed && IsAttached && !IsSuspended)
                 RefreshSnapshot(forceSlowQueries: true);
         });
     }
@@ -1302,10 +1224,4 @@ public sealed class ControlCenterView : UserControl, IFixedSizeWidget, IWidgetSe
         ctx.DrawGeometry(null, pen, arc);
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
-    }
 }

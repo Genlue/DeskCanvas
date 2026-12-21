@@ -17,26 +17,15 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class MapView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class MapView : FixedWidgetBase<MapModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private MapModel model;
-    private readonly IWidgetSession? session;
+    private MapModel model => Model;
+    private bool disposed => IsDisposed;
+    private bool isSuspended => IsSuspended;
+    private bool renderActive => IsRenderActive;
     private readonly MapTileService tileService = new();
     private readonly CancellationTokenSource lifetime = new();
 
@@ -55,21 +44,14 @@ public sealed class MapView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshi
     private bool movedDuringDrag;
     private DateTime lastClickUtc = DateTime.MinValue;
 
-    private bool renderActive;
-    private bool isSuspended;
-    private bool disposed;
-
     public MapView() : this(new MapModel(), null) { }
 
     public MapView(MapModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new MapModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
-
-        viewLat = this.model.Latitude;
-        viewLon = this.model.Longitude;
-        viewZoom = Math.Clamp(this.model.Zoom, MapModel.MinZoom, MapModel.MaxZoom);
+        viewLat = Model.Latitude;
+        viewLon = Model.Longitude;
+        viewZoom = Math.Clamp(Model.Zoom, MapModel.MinZoom, MapModel.MaxZoom);
 
         tileService.TileLoaded += () =>
         {
@@ -77,47 +59,19 @@ public sealed class MapView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshi
             Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
         };
 
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
-
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(MapModel previous, MapModel current, WidgetLayout layout)
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<MapModel>();
-                if (updated != null)
-                {
-                    model = updated;
-                    viewLat = model.Latitude;
-                    viewLon = model.Longitude;
-                    viewZoom = Math.Clamp(model.Zoom, MapModel.MinZoom, MapModel.MaxZoom);
-                }
-            }
-            catch { }
-        }
-
-        InvalidateVisual();
+        viewLat = current.Latitude;
+        viewLon = current.Longitude;
+        viewZoom = Math.Clamp(current.Zoom, MapModel.MinZoom, MapModel.MaxZoom);
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
+    protected override void OnActiveStateChanged(bool isActive)
     {
-        if (session == null) return;
-        renderActive = activity.RenderActive;
-        if (renderActive) InvalidateVisual();
-    }
-
-    public void Suspend() => isSuspended = true;
-    public void Resume()
-    {
-        isSuspended = false;
-        InvalidateVisual();
+        if (isActive) InvalidateVisual();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -490,10 +444,8 @@ public sealed class MapView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshi
         context.DrawLine(pen, new Point(right, bottom - 3), new Point(right, bottom));
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         try { lifetime.Cancel(); } catch { }
         lifetime.Dispose();
         tileService.Dispose();

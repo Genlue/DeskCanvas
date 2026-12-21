@@ -16,26 +16,13 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class HitokotoView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class HitokotoView : FixedWidgetBase<HitokotoModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private HitokotoModel model;
-    private readonly IWidgetSession? session;
+    private HitokotoModel model => Model;
+    private bool disposed => IsDisposed;
     private readonly DispatcherTimer refreshTimer;
     private readonly DispatcherTimer copyToastTimer;
     private readonly CancellationTokenSource lifetime = new();
@@ -46,21 +33,14 @@ public sealed class HitokotoView : UserControl, IFixedSizeWidget, IWidgetSelfRef
     private int fetchInFlight;
     private Point? lastDownPos;
 
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
-    private bool disposed;
-
     public HitokotoView() : this(new HitokotoModel(), null) { }
 
     public HitokotoView(HitokotoModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new HitokotoModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
-        currentQuote = HitokotoService.GetFallbackQuote(this.model.Category);
+        currentQuote = HitokotoService.GetFallbackQuote(Model.Category);
 
-        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Clamp(this.model.RefreshMinutes, 5, 1440)) };
+        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Clamp(Model.RefreshMinutes, 5, 1440)) };
         refreshTimer.Tick += (_, _) => TriggerFetch();
 
         copyToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
@@ -70,67 +50,26 @@ public sealed class HitokotoView : UserControl, IFixedSizeWidget, IWidgetSelfRef
             showCopiedBadge = false;
             InvalidateVisual();
         };
+    }
 
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
+    protected override void OnAttached()
+    {
+        UpdateTimer();
+        TriggerFetch();
+    }
 
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            UpdateTimer();
+    protected override void OnActiveStateChanged(bool isActive) => UpdateTimer();
+
+    protected override void OnModelUpdated(HitokotoModel previous, HitokotoModel current, WidgetLayout layout)
+    {
+        UpdateTimer();
+        if (!string.Equals(previous.Category, current.Category, StringComparison.OrdinalIgnoreCase))
             TriggerFetch();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateTimer();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
-    }
-
-    public void Refresh(WidgetLayout layout)
-    {
-        var oldCategory = model.Category;
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<HitokotoModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
-        UpdateTimer();
-        InvalidateVisual();
-        if (!string.Equals(oldCategory, model.Category, StringComparison.OrdinalIgnoreCase))
-            TriggerFetch();
-    }
-
-    public void OnSessionActivity(ActivitySnapshot activity)
-    {
-        if (session == null) return;
-        renderActive = activity.RenderActive;
-        UpdateTimer();
-    }
-
-    public void Suspend()
-    {
-        isSuspended = true;
-        UpdateTimer();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
-        UpdateTimer();
     }
 
     private void UpdateTimer()
     {
-        var wanted = isAttached && !isSuspended && renderActive && !disposed && model.RefreshMinutes > 0;
+        var wanted = IsWidgetActive && model.RefreshMinutes > 0;
         if (wanted)
         {
             refreshTimer.Interval = TimeSpan.FromMinutes(Math.Clamp(model.RefreshMinutes, 5, 1440));
@@ -145,7 +84,7 @@ public sealed class HitokotoView : UserControl, IFixedSizeWidget, IWidgetSelfRef
 
     private void TriggerFetch()
     {
-        if (disposed || isSuspended || !renderActive) return;
+        if (IsDisposed || IsSuspended || !IsRenderActive) return;
         if (Interlocked.CompareExchange(ref fetchInFlight, 1, 0) != 0) return;
 
         var category = model.Category;
@@ -358,10 +297,8 @@ public sealed class HitokotoView : UserControl, IFixedSizeWidget, IWidgetSelfRef
         context.DrawRectangle(null, pen, new RoundedRect(front, 1.5));
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         refreshTimer.Stop();
         copyToastTimer.Stop();
         try { lifetime.Cancel(); } catch { }

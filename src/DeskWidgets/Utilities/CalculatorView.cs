@@ -22,15 +22,15 @@ namespace DeskWidgets.Views;
 /// smart operator replacement, auto-closing parentheses, keyboard input, memory & angle toggles,
 /// and persistent calculation history synced via <see cref="CalculatorStore"/>.
 /// </summary>
-public sealed class CalculatorView : UserControl, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
 {
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     private enum KeyKind { Digit, Utility, Operator, Scientific }
 
-    private CalculatorModel model;
+    private CalculatorModel model { get => Model; set => Model = value; }
+    private bool disposed => IsDisposed;
     private readonly IWidgetLayoutProvider? widgetLayoutProvider;
     private readonly Border rootCard;
     private readonly Grid layoutHost;
@@ -43,7 +43,6 @@ public sealed class CalculatorView : UserControl, IWidgetSelfRefreshing, IWidget
     private string displayResult = "0";
     private bool justEvaluated;
     private bool hasError;
-    private bool disposed;
     private int lastBucket = -1;
 
     public CalculatorView() : this(new CalculatorModel(), null) { }
@@ -52,12 +51,9 @@ public sealed class CalculatorView : UserControl, IWidgetSelfRefreshing, IWidget
         : this(new CalculatorModel(), widgetLayoutProvider) { }
 
     public CalculatorView(CalculatorModel model, IWidgetLayoutProvider? widgetLayoutProvider)
+        : base(model)
     {
-        this.model = model ?? new CalculatorModel();
         this.widgetLayoutProvider = widgetLayoutProvider;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
         Focusable = true;
 
@@ -135,23 +131,9 @@ public sealed class CalculatorView : UserControl, IWidgetSelfRefreshing, IWidget
     public CalculatorView(IWidgetLayoutProvider widgetLayoutProvider, CalculatorModel model)
         : this(model, widgetLayoutProvider) { }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(CalculatorModel previous, CalculatorModel current, WidgetLayout layout)
     {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<CalculatorModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                {
-                    model = updated;
-                    ApplyStoreConfig();
-                }
-            }
-            catch { }
-        }
+        ApplyStoreConfig();
         Dispatcher.UIThread.Post(() =>
         {
             if (!disposed) RebuildLayout(force: true);
@@ -831,10 +813,8 @@ public sealed class CalculatorView : UserControl, IWidgetSelfRefreshing, IWidget
         }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         toastTimer.Stop();
         CalculatorStore.Instance.StateChanged -= OnStoreStateChanged;
     }

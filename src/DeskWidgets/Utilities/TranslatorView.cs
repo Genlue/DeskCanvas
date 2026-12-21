@@ -24,11 +24,10 @@ namespace DeskWidgets.Views;
 /// cancellation-safe async requests with automatic engine fallback, instant copy/paste,
 /// and recent translation history in 4×4 mode.
 /// </summary>
-public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class TranslatorView : FixedWidgetBase<TranslatorModel>
 {
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     private static readonly (string Code, string ShortLabel, string FullLabel)[] Languages =
     [
@@ -49,7 +48,8 @@ public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidget
     private static readonly StreamGeometry TranslateGlyphGeo = StreamGeometry.Parse(
         "M 4 5 H 13 M 8.5 3 V 5 M 6 5 C 6.4 8.2 8.2 11.2 11.5 13.4 M 11 5 C 10.2 8.6 7.8 11.6 4.5 13.6 M 12.5 19 L 15.8 10.5 L 19.2 19 M 13.6 16.5 H 18.1");
 
-    private TranslatorModel model;
+    private TranslatorModel model { get => Model; set => Model = value; }
+    private bool disposed => IsDisposed;
     private readonly IWidgetLayoutProvider? widgetLayoutProvider;
     private readonly Border rootCard;
     private readonly Grid layoutHost;
@@ -72,7 +72,6 @@ public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidget
     private Color lastSurfaceBg = Color.FromArgb(28, 255, 255, 255);
     private bool isTranslating;
     private bool suppressInputEvent;
-    private bool disposed;
     private int lastBucket = -1;
 
     public TranslatorView() : this(new TranslatorModel(), null) { }
@@ -81,12 +80,9 @@ public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidget
         : this(new TranslatorModel(), widgetLayoutProvider) { }
 
     public TranslatorView(TranslatorModel model, IWidgetLayoutProvider? widgetLayoutProvider)
+        : base(model)
     {
-        this.model = model ?? new TranslatorModel();
         this.widgetLayoutProvider = widgetLayoutProvider;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
 
         ApplyEngineConfig();
@@ -167,23 +163,9 @@ public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidget
     public TranslatorView(IWidgetLayoutProvider widgetLayoutProvider, TranslatorModel model)
         : this(model, widgetLayoutProvider) { }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(TranslatorModel previous, TranslatorModel current, WidgetLayout layout)
     {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<TranslatorModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                {
-                    model = updated;
-                    ApplyEngineConfig();
-                }
-            }
-            catch { }
-        }
+        ApplyEngineConfig();
         Dispatcher.UIThread.Post(() =>
         {
             if (!disposed) RebuildLayout(force: true);
@@ -954,10 +936,8 @@ public sealed class TranslatorView : UserControl, IWidgetSelfRefreshing, IWidget
         catch { }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         debounceTimer.Stop();
         toastTimer.Stop();
         translateCts?.Cancel();

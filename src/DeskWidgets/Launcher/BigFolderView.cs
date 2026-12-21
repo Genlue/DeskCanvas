@@ -25,13 +25,11 @@ namespace DeskWidgets.Views;
 /// (or empty background) triggers a ≥60Hz in-place smooth expansion animation (<see cref="BigFolderExpandOverlay"/>)
 /// that smartly expands within the screen grid boundaries right over other widgets.
 /// </summary>
-public sealed class BigFolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurfaceHints
+public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
 {
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => true;
+    public override bool UsesGlassFrameInColorful => true;
 
-    private BigFolderModel model;
+    private BigFolderModel model { get => Model; set => Model = value; }
     private readonly IWidgetLayoutProvider? widgetLayoutProvider;
     private readonly Border rootCard;
     private readonly UniformGrid iconGrid;
@@ -45,12 +43,9 @@ public sealed class BigFolderView : UserControl, IWidgetSelfRefreshing, IWidgetS
         : this(new BigFolderModel(), widgetLayoutProvider) { }
 
     public BigFolderView(BigFolderModel model, IWidgetLayoutProvider? widgetLayoutProvider)
+        : base(model)
     {
-        this.model = model ?? new BigFolderModel();
         this.widgetLayoutProvider = widgetLayoutProvider;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
 
         iconGrid = new UniformGrid
@@ -95,22 +90,8 @@ public sealed class BigFolderView : UserControl, IWidgetSelfRefreshing, IWidgetS
     public BigFolderView(IWidgetLayoutProvider widgetLayoutProvider, BigFolderModel model)
         : this(model, widgetLayoutProvider) { }
 
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<BigFolderModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-        Dispatcher.UIThread.Post(RebuildGrid);
-    }
+    protected override void OnModelUpdated(BigFolderModel previous, BigFolderModel current, WidgetLayout layout)
+        => Dispatcher.UIThread.Post(RebuildGrid);
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {

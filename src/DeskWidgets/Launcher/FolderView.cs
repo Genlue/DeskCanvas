@@ -23,13 +23,12 @@ namespace DeskWidgets.Views;
 /// macOS 27 Golden Gate File Showcase widget supporting arbitrary m × n grid spans.
 /// Supports drag-and-drop pinning, live watched-folder mirroring, and Grid / List layouts.
 /// </summary>
-public sealed class FolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class FolderView : DeskWidgetBase<FolderModel>
 {
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => true;
+    public override bool UsesGlassFrameInColorful => true;
 
-    private FolderModel model;
+    private FolderModel model { get => Model; set => Model = value; }
+    private bool disposed => IsDisposed;
     private readonly IWidgetLayoutProvider? widgetLayoutProvider;
     private readonly Border rootCard;
     private readonly DockPanel rootDock;
@@ -41,7 +40,6 @@ public sealed class FolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurf
     private IntPtr dropHandle = IntPtr.Zero;
     private FileSystemWatcher? folderWatcher;
     private string? watchedPathActive;
-    private bool disposed;
 
     public FolderView() : this(new FolderModel(), null) { }
 
@@ -49,12 +47,9 @@ public sealed class FolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurf
         : this(new FolderModel(), widgetLayoutProvider) { }
 
     public FolderView(FolderModel model, IWidgetLayoutProvider? widgetLayoutProvider)
+        : base(model)
     {
-        this.model = model ?? new FolderModel();
         this.widgetLayoutProvider = widgetLayoutProvider;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
 
         headerTitleText = new TextBlock
@@ -123,20 +118,8 @@ public sealed class FolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurf
     public FolderView(IWidgetLayoutProvider widgetLayoutProvider, FolderModel model)
         : this(model, widgetLayoutProvider) { }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(FolderModel previous, FolderModel current, WidgetLayout layout)
     {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<FolderModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
         Dispatcher.UIThread.Post(() =>
         {
             if (disposed) return;
@@ -565,10 +548,8 @@ public sealed class FolderView : UserControl, IWidgetSelfRefreshing, IWidgetSurf
         catch { }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         if (folderWatcher != null)
         {
             folderWatcher.EnableRaisingEvents = false;

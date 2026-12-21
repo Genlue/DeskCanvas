@@ -29,23 +29,10 @@ namespace DeskWidgets.Views;
 /// - Clicking an entry copies it immediately with a subtle green confirmation toast.
 /// - Clicking the header, "打开" pill, or empty area launches the GlassDesign native Clipboard app.
 /// </summary>
-public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
-
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     private static readonly Regex HexColorRegex = new(@"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", RegexOptions.Compiled);
 
@@ -62,13 +49,13 @@ public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRe
     private static readonly StreamGeometry CheckGeo = StreamGeometry.Parse(
         "M 9.5 16.2 L 5.3 12 L 3.9 13.4 L 9.5 19 L 20.5 8 L 19.1 6.6 Z");
 
-    private ClipboardModel model;
+    private ClipboardModel model => Model;
+    private bool disposed => IsDisposed;
+    private bool renderActive => IsRenderActive;
     private readonly ClipboardMonitorService monitor;
     private FileSystemWatcher? fileWatcher;
     private readonly DispatcherTimer toastTimer;
     private string? copiedItemId;
-    private bool disposed;
-    private bool renderActive = true;
 
     private Rect headerHit;
     private Rect listViewport;
@@ -80,13 +67,9 @@ public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRe
 
     public ClipboardView() : this(new ClipboardModel()) { }
 
-    public ClipboardView(ClipboardModel model)
+    public ClipboardView(ClipboardModel model) : base(model)
     {
-        this.model = model ?? new ClipboardModel();
         monitor = ClipboardMonitorService.Instance;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         ClipToBounds = true;
 
         toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
@@ -104,8 +87,6 @@ public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         PointerExited += OnPointerExited;
         PointerPressed += OnPointerPressed;
         PointerWheelChanged += OnPointerWheelChanged;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
 
         SetupHistoryWatcher();
     }
@@ -212,30 +193,12 @@ public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         monitor.DetachView(this);
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
-    {
-        renderActive = activity.RenderActive;
-        monitor.OnViewRenderActivity(this, renderActive);
-    }
+    protected override void OnActiveStateChanged(bool isActive)
+        => monitor.OnViewRenderActivity(this, IsRenderActive);
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(ClipboardModel previous, ClipboardModel current, WidgetLayout layout)
     {
-        if (layout.Settings.HasValue)
-        {
-            try
-            {
-                var updated = JsonSerializer.Deserialize<ClipboardModel>(
-                    layout.Settings.Value.GetRawText(),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (updated != null)
-                {
-                    model = updated;
-                    scrollOffset = 0;
-                }
-            }
-            catch { }
-        }
-        Dispatcher.UIThread.Post(InvalidateVisual);
+        scrollOffset = 0;
     }
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -680,10 +643,8 @@ public sealed class ClipboardView : UserControl, IFixedSizeWidget, IWidgetSelfRe
             Trimming = TextTrimming.CharacterEllipsis,
         };
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         toastTimer.Stop();
         monitor.HistoryChanged -= OnHistoryChanged;
         monitor.DetachView(this);

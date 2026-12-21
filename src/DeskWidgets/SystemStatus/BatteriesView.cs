@@ -12,70 +12,33 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class BatteriesView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSurfaceHints, IDisposable
+public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
     /// <summary>
     /// Exact macOS 27 Golden Gate Batteries: rings and list float directly over Liquid Glass.
     /// </summary>
-    public bool UsesGlassFrameInColorful => true;
+    public override bool UsesGlassFrameInColorful => true;
 
-    private BatteriesModel model;
-    private readonly DispatcherTimer pollTimer;
+    private BatteriesModel model => Model;
+    private bool disposed => IsDisposed;
     private IReadOnlyList<BatteryDevice> devices;
     private int refreshInFlight;
-    private bool disposed;
 
     public BatteriesView() : this(new BatteriesModel()) { }
 
-    public BatteriesView(BatteriesModel model)
+    public BatteriesView(BatteriesModel model) : base(model)
     {
-        this.model = model ?? new BatteriesModel();
         devices = PowerService.QueryLocalOnly();
-
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        pollTimer.Tick += (_, _) => RefreshDevices();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-        AttachedToVisualTree += (_, _) =>
-        {
-            RefreshDevices();
-            pollTimer.Start();
-        };
-        DetachedFromVisualTree += (_, _) => pollTimer.Stop();
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        RegisterTimer(TimeSpan.FromSeconds(15), RefreshDevices);
     }
 
-    public void Refresh(WidgetLayout layout)
-    {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<BatteriesModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
+    protected override void OnAttached() => RefreshDevices();
 
-        RefreshDevices();
-    }
+    protected override void OnModelUpdated(BatteriesModel previous, BatteriesModel current, WidgetLayout layout)
+        => RefreshDevices();
 
     private void RefreshDevices()
     {
@@ -412,10 +375,4 @@ public sealed class BatteriesView : UserControl, IFixedSizeWidget, IWidgetSelfRe
         }
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
-    }
 }

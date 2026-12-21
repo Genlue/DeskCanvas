@@ -31,7 +31,7 @@ public abstract class DeskWidgetBase<TModel> :
     private bool isDisposed;
     private bool wasActive;
 
-    protected TModel Model { get; private set; }
+    protected TModel Model { get; set; }
     protected IWidgetSession? Session { get; }
 
     protected bool IsAttached => isAttached;
@@ -117,7 +117,7 @@ public abstract class DeskWidgetBase<TModel> :
 
     public void OnSessionActivity(ActivitySnapshot activity)
     {
-        if (Session == null || isDisposed) return;
+        if (isDisposed) return;
         isRenderActive = activity.RenderActive;
         SyncActiveState();
     }

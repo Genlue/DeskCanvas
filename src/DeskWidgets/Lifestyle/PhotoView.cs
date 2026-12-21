@@ -16,31 +16,18 @@ using DeskWidgets.Models;
 
 namespace DeskWidgets.Views;
 
-public sealed class PhotoView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class PhotoView : FixedWidgetBase<PhotoModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".webp", ".bmp"
     };
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private PhotoModel model;
-    private readonly IWidgetSession? session;
+    private PhotoModel model => Model;
+    private bool disposed => IsDisposed;
     private readonly DispatcherTimer slideTimer;
     private readonly List<string> photoPaths = new();
     private int currentIndex;
@@ -50,82 +37,35 @@ public sealed class PhotoView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
 
     private DateTime lastClickUtc = DateTime.MinValue;
     private Point? lastDownPos;
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
-    private bool disposed;
 
     public PhotoView() : this(new PhotoModel(), null) { }
 
     public PhotoView(PhotoModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new PhotoModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
-
-        slideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(this.model.IntervalSeconds, 3, 3600)) };
+        slideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Clamp(Model.IntervalSeconds, 3, 3600)) };
         slideTimer.Tick += (_, _) => AdvancePhoto();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
-
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            ReloadPhotoList();
-            UpdateTimer();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateTimer();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnAttached()
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<PhotoModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
         ReloadPhotoList();
         UpdateTimer();
-        InvalidateVisual();
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
-    {
-        if (session == null) return;
-        renderActive = activity.RenderActive;
-        UpdateTimer();
-    }
+    protected override void OnActiveStateChanged(bool isActive) => UpdateTimer();
 
-    public void Suspend()
+    protected override void OnModelUpdated(PhotoModel previous, PhotoModel current, WidgetLayout layout)
     {
-        isSuspended = true;
-        UpdateTimer();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
+        ReloadPhotoList();
         UpdateTimer();
     }
 
     private void UpdateTimer()
     {
         var intervalSec = model.IntervalSeconds;
-        var wanted = isAttached && !isSuspended && renderActive && !disposed && intervalSec > 0 && photoPaths.Count > 1;
+        var wanted = IsWidgetActive && intervalSec > 0 && photoPaths.Count > 1;
         if (wanted)
         {
             slideTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(intervalSec, 3, 3600));
@@ -450,10 +390,8 @@ public sealed class PhotoView : UserControl, IFixedSizeWidget, IWidgetSelfRefres
         context.DrawGeometry(null, pen, geo);
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
         slideTimer.Stop();
         ClearBitmap();
     }

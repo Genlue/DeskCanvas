@@ -14,122 +14,50 @@ using DeskWidgets.Models;
 
 namespace DeskWidgets.Views;
 
-public sealed class MultiDashboardView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
+    public override bool UsesGlassFrameInColorful => true;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => true;
-
-    private MultiDashboardModel model;
-    private readonly IWidgetSession? session;
+    private MultiDashboardModel model => Model;
+    private bool disposed => IsDisposed;
     private readonly string owner = $"macos-multidashboard-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
     private readonly Action tickAction;
-
     private readonly double[] percents = new double[4];
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
     private int tickSubscribed;
     private int pollInFlight;
-    private bool disposed;
 
     public MultiDashboardView() : this(new MultiDashboardModel(), null) { }
 
     public MultiDashboardView(MultiDashboardModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new MultiDashboardModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
-
         SeedPreviewValues();
         tickAction = TriggerPoll;
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            UpdateSubscription();
-            TriggerPoll();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateSubscription();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
     }
 
     private void SeedPreviewValues()
     {
         for (var i = 0; i < 4; i++)
-            percents[i] = MultiDashboardModel.GetPreviewPercent(model.GetSlot(i));
+            percents[i] = MultiDashboardModel.GetPreviewPercent(Model.GetSlot(i));
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnModelUpdated(MultiDashboardModel previous, MultiDashboardModel current, WidgetLayout layout)
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<MultiDashboardModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
         SeedPreviewValues();
-        InvalidateVisual();
         TriggerPoll();
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
+    protected override void OnActiveStateChanged(bool isActive)
     {
-        if (session == null) return;
-        var wasActive = renderActive;
-        renderActive = activity.RenderActive;
-        UpdateSubscription();
-        if (!wasActive && renderActive)
-            TriggerPoll();
-    }
-
-    public void Suspend()
-    {
-        isSuspended = true;
-        UpdateSubscription();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
-        UpdateSubscription();
-        TriggerPoll();
-    }
-
-    private void UpdateSubscription()
-    {
-        var wanted = isAttached && !isSuspended && renderActive && !disposed;
-        if (wanted && Interlocked.CompareExchange(ref tickSubscribed, 1, 0) == 0)
+        if (isActive && Interlocked.CompareExchange(ref tickSubscribed, 1, 0) == 0)
         {
             TimerService.Timer1Second.Subscribe(tickAction);
+            TriggerPoll();
         }
-        else if (!wanted && Interlocked.CompareExchange(ref tickSubscribed, 0, 1) == 1)
+        else if (!isActive && Interlocked.CompareExchange(ref tickSubscribed, 0, 1) == 1)
         {
             TimerService.Timer1Second.Unsubscribe(tickAction);
         }
@@ -137,7 +65,7 @@ public sealed class MultiDashboardView : UserControl, IFixedSizeWidget, IWidgetS
 
     private void TriggerPoll()
     {
-        if (disposed || isSuspended || !renderActive || WidgetPreviewExporter.IsExporting) return;
+        if (!IsWidgetActive || WidgetPreviewExporter.IsExporting) return;
         if (Interlocked.CompareExchange(ref pollInFlight, 1, 0) != 0) return;
         _ = PollAsync();
     }
@@ -535,11 +463,10 @@ public sealed class MultiDashboardView : UserControl, IFixedSizeWidget, IWidgetS
         }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
-        UpdateSubscription();
+        if (Interlocked.CompareExchange(ref tickSubscribed, 0, 1) == 1)
+            TimerService.Timer1Second.Unsubscribe(tickAction);
         lifetime.Cancel();
         lifetime.Dispose();
     }

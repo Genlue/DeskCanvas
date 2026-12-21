@@ -50,5 +50,7 @@ public sealed record TimeProgressModel(
     string? CurrentColorHex = "#FF375F",
     bool UseCustomRemainingColor = false,
     string? RemainingColorHex = "#48484A",
-    bool ApplyColorInGlass = false
-);
+    bool ApplyColorInGlass = false)
+{
+    public TimeProgressModel() : this(TimeProgressMode.Year) { }
+}

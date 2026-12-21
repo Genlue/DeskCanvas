@@ -15,29 +15,15 @@ using DeskWidgets.Services;
 
 namespace DeskWidgets.Views;
 
-public sealed class StorageView : UserControl, IFixedSizeWidget, IWidgetSelfRefreshing, IWidgetSuspendable, IWidgetSurfaceHints, IWidgetActivityConsumer, IDisposable
+public sealed class StorageView : FixedWidgetBase<StorageModel>
 {
-    private static readonly (int Columns, int Rows)[] SupportedSpans =
-    [
-        (2, 2),
-        (4, 2),
-        (4, 4),
-    ];
+    private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
+    protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
-    public IReadOnlyList<(int Columns, int Rows)> AllowedBaseSpans => SupportedSpans;
-    public IReadOnlyList<(int Columns, int Rows)> PresetSpans => SupportedSpans;
-    public bool IsAllowedSpan(int columns, int rows) => WidgetHelper.IsAllowedSpan(columns, rows, SupportedSpans);
-    public (int Columns, int Rows) SnapSpan(int columns, int rows) => WidgetHelper.SnapSpan(columns, rows, SupportedSpans);
-
-    public string? ColorfulBackgroundResourceKey => null;
-    public bool AllowsCardOverflow => false;
-    public bool UsesGlassFrameInColorful => false;
-
-    private StorageModel model;
-    private readonly IWidgetSession? session;
+    private StorageModel model => Model;
+    private bool disposed => IsDisposed;
     private readonly string owner = $"macos-storage-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
-    private readonly DispatcherTimer pollTimer;
 
     private IReadOnlyList<DriveEntry> drives;
     private readonly List<(Rect Bounds, string RootPath)> hitTargets = new(8);
@@ -45,95 +31,28 @@ public sealed class StorageView : UserControl, IFixedSizeWidget, IWidgetSelfRefr
     private Point? lastDownPos;
     private DateTime lastClickUtc = DateTime.MinValue;
     private string? lastClickedRootPath;
-
-    private bool renderActive;
-    private bool isSuspended;
-    private bool isAttached;
     private int pollInFlight;
-    private bool disposed;
 
     public StorageView() : this(new StorageModel(), null) { }
 
     public StorageView(StorageModel model, IWidgetSession? session = null)
+        : base(model, session)
     {
-        this.model = model ?? new StorageModel();
-        this.session = session;
-        renderActive = session?.Activity.RenderActive ?? true;
         drives = StorageService.CreatePreviewDrives();
-
-        pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-        pollTimer.Tick += (_, _) => TriggerPoll();
-
-        Classes.Add("Flush");
-        Margin = new Thickness(0);
-
-        AttachedToVisualTree += (_, _) =>
-        {
-            isAttached = true;
-            UpdateTimer();
-            TriggerPoll();
-        };
-        DetachedFromVisualTree += (_, _) =>
-        {
-            isAttached = false;
-            UpdateTimer();
-        };
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        RegisterTimer(TimeSpan.FromSeconds(10), TriggerPoll);
     }
 
-    public void Refresh(WidgetLayout layout)
+    protected override void OnActiveStateChanged(bool isActive)
     {
-        if (layout.Settings is { ValueKind: JsonValueKind.Object } settings)
-        {
-            try
-            {
-                var updated = settings.Deserialize<StorageModel>();
-                if (updated != null)
-                    model = updated;
-            }
-            catch { }
-        }
-
-        InvalidateVisual();
-        TriggerPoll();
+        if (isActive) TriggerPoll();
     }
 
-    public void OnSessionActivity(ActivitySnapshot activity)
-    {
-        if (session == null) return;
-        var wasActive = renderActive;
-        renderActive = activity.RenderActive;
-        UpdateTimer();
-        if (!wasActive && renderActive)
-            TriggerPoll();
-    }
-
-    public void Suspend()
-    {
-        isSuspended = true;
-        UpdateTimer();
-    }
-
-    public void Resume()
-    {
-        isSuspended = false;
-        UpdateTimer();
-        TriggerPoll();
-    }
-
-    private void UpdateTimer()
-    {
-        var wanted = isAttached && !isSuspended && renderActive && !disposed;
-        if (wanted && !pollTimer.IsEnabled)
-            pollTimer.Start();
-        else if (!wanted && pollTimer.IsEnabled)
-            pollTimer.Stop();
-    }
+    protected override void OnModelUpdated(StorageModel previous, StorageModel current, WidgetLayout layout)
+        => TriggerPoll();
 
     private void TriggerPoll()
     {
-        if (disposed || isSuspended || !renderActive) return;
+        if (!IsWidgetActive) return;
         if (Interlocked.CompareExchange(ref pollInFlight, 1, 0) != 0) return;
         _ = PollAsync();
     }
@@ -1363,11 +1282,8 @@ public sealed class StorageView : UserControl, IFixedSizeWidget, IWidgetSelfRefr
         }
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
-        if (disposed) return;
-        disposed = true;
-        pollTimer.Stop();
         lifetime.Cancel();
         lifetime.Dispose();
     }
