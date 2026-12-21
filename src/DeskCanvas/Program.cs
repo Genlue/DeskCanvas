@@ -17,6 +17,13 @@ public class Program
     {
         try
         {
+            // 独立原生应用 EXE 封装工具：纯离线资源写入，无需启动 Avalonia。
+            if (NativeAppStamper.IsRequested(args))
+            {
+                Environment.ExitCode = NativeAppStamper.Run(args);
+                return;
+            }
+
             // 预览图导出是离线开发工具：它必须能和正在运行的 DeskCanvas 并存，
             // 也不该把请求转交给那个实例，因此完全跳过单实例握手。
             var exportingPreviews = WidgetPreviewExporter.IsRequested(args);
