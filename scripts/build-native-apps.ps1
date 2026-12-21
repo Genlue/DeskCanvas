@@ -46,7 +46,13 @@ Add-Type -AssemblyName System.Drawing
 
 if (-not ("DeskCanvas.NativeAppStamper" -as [type])) {
     $drawingRefs = if ($PSVersionTable.PSEdition -eq "Core") {
-        @("System.Drawing.Common", "System.Drawing.Primitives")
+        @(
+            "System.Drawing.Common",
+            "System.Drawing.Primitives",
+            "System.Collections",
+            "System.Runtime",
+            "System.Runtime.InteropServices"
+        )
     } else {
         @("System.Drawing")
     }
