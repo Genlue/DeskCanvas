@@ -32,14 +32,24 @@ public sealed class TranslatorView : FixedWidgetBase<TranslatorModel>
     private static readonly (string Code, string ShortLabel, string FullLabel)[] Languages =
     [
         ("auto", "自动", "自动检测"),
-        ("zh", "中文", "简体中文"),
+        ("zh", "简中", "简体中文"),
+        ("zh-TW", "繁中", "繁体中文"),
         ("en", "英文", "英语"),
         ("ja", "日文", "日语"),
         ("ko", "韩文", "韩语"),
         ("fr", "法文", "法语"),
         ("de", "德文", "德语"),
         ("es", "西文", "西班牙语"),
+        ("pt", "葡文", "葡萄牙语"),
+        ("it", "意文", "意大利语"),
         ("ru", "俄文", "俄语"),
+        ("ar", "阿文", "阿拉伯语"),
+        ("nl", "荷文", "荷兰语"),
+        ("pl", "波文", "波兰语"),
+        ("vi", "越文", "越南语"),
+        ("th", "泰文", "泰语"),
+        ("id", "印尼", "印尼语"),
+        ("tr", "土文", "土耳其语"),
     ];
 
     private static readonly StreamGeometry SwapIconGeo = StreamGeometry.Parse(

@@ -216,11 +216,32 @@ fn get_launch_context(state: State<'_, LaunchContext>) -> LaunchContext {
 async fn ipc_call(method: String, params: Option<Value>) -> Result<Value, String> {
     let req_id = NEXT_IPC_ID.fetch_add(1, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut pipe = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(PIPE_PATH)
-            .map_err(|e| format!("无法连接到 DeskCanvas 宿主进程 ({PIPE_PATH}): {e}"))?;
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let mut pipe = None;
+        let mut last_err = None;
+        for attempt in 0..60u32 {
+            match OpenOptions::new().read(true).write(true).open(PIPE_PATH) {
+                Ok(f) => {
+                    pipe = Some(f);
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < 59 => {
+                    last_err = Some(e);
+                    let wait_ms = (10 + (attempt as u64) * 2).min(50);
+                    std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+        let mut pipe = pipe.ok_or_else(|| {
+            let e = last_err
+                .map(|er| er.to_string())
+                .unwrap_or_else(|| "unknown pipe error".to_string());
+            format!("无法连接到 DeskCanvas 宿主进程 ({PIPE_PATH}): {e}")
+        })?;
 
         let req = json!({
             "id": req_id.to_string(),

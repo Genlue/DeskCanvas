@@ -760,6 +760,7 @@ fn encode_option_value(raw: String, wire_int: bool) -> Value {
 fn render_widget_field(
     f: WidgetSchemaField,
     save_field: Callback<(String, Value)>,
+    save_fields: Callback<serde_json::Map<String, Value>>,
 ) -> AnyView {
     let key = f.key.clone();
     let label = f.label.clone();
@@ -1080,6 +1081,316 @@ fn render_widget_field(
             .into_any();
             wrap_row(true, ctrl)
         }
+        "city-search" => {
+            #[derive(Clone, Debug, Default, serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct CitySearchHit {
+                #[serde(default)]
+                name: String,
+                #[serde(default)]
+                region: String,
+                #[serde(default)]
+                latitude: f64,
+                #[serde(default)]
+                longitude: f64,
+            }
+            #[derive(Clone, Debug, Default, serde::Deserialize)]
+            struct CitySearchResp {
+                #[serde(default)]
+                results: Vec<CitySearchHit>,
+            }
+            let current_city = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
+            let search_q = RwSignal::new(String::new());
+            let search_hits = RwSignal::new(Vec::<CitySearchHit>::new());
+            let searching = RwSignal::new(false);
+            let search_err = RwSignal::new(Option::<String>::None);
+            let key_clear = key.clone();
+            let key_pick = key.clone();
+
+            let run_search = Callback::new(move |q: String| {
+                search_q.set(q.clone());
+                let trimmed = q.trim().to_string();
+                if trimmed.is_empty() {
+                    search_hits.set(Vec::new());
+                    search_err.set(None);
+                    searching.set(false);
+                    return;
+                }
+                searching.set(true);
+                search_err.set(None);
+                spawn_local(async move {
+                    match ipc_call::<CitySearchResp>(
+                        "weather.searchcity",
+                        serde_json::json!({ "query": trimmed }),
+                    )
+                    .await
+                    {
+                        Ok(resp) => {
+                            if search_q.get_untracked().trim() == trimmed {
+                                search_hits.set(resp.results);
+                                searching.set(false);
+                            }
+                        }
+                        Err(e) => {
+                            if search_q.get_untracked().trim() == trimmed {
+                                search_hits.set(Vec::new());
+                                search_err.set(Some(e));
+                                searching.set(false);
+                            }
+                        }
+                    }
+                });
+            });
+
+            let ctrl = view! {
+                <div style="display:flex;flex-direction:column;gap:8px;width:100%;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        {move || {
+                            let cur = current_city.get();
+                            if cur.trim().is_empty() {
+                                view! { <Badge label="跟随默认地区" variant=BadgeVariant::Neutral /> }.into_any()
+                            } else {
+                                view! { <Badge label=format!("当前：{cur}") variant=BadgeVariant::Accent /> }.into_any()
+                            }
+                        }}
+                        {move || {
+                            let has_city = !current_city.get().trim().is_empty();
+                            let kc = key_clear.clone();
+                            has_city.then(|| view! {
+                                <Button
+                                    label="清除（跟随默认地区）"
+                                    variant=ButtonVariant::Plain
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        current_city.set(String::new());
+                                        search_q.set(String::new());
+                                        search_hits.set(Vec::new());
+                                        search_err.set(None);
+                                        let mut map = serde_json::Map::new();
+                                        map.insert(kc.clone(), Value::String(String::new()));
+                                        map.insert("Latitude".to_string(), serde_json::json!(0.0));
+                                        map.insert("Longitude".to_string(), serde_json::json!(0.0));
+                                        save_fields.run(map);
+                                    })
+                                />
+                            })
+                        }}
+                    </div>
+                    <SearchField
+                        value=Signal::derive(move || search_q.get())
+                        placeholder="搜索城市（支持全球中英文）…"
+                        on_input=run_search
+                    />
+                    {move || {
+                        if searching.get() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"正在搜索城市…"</div>
+                            }.into_any();
+                        }
+                        if let Some(err) = search_err.get() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                    {format!("搜索城市失败：{err}")}
+                                </div>
+                            }.into_any();
+                        }
+                        let q = search_q.get().trim().to_string();
+                        let hits = search_hits.get();
+                        if q.is_empty() {
+                            return view! { <span /> }.into_any();
+                        }
+                        if hits.is_empty() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"未找到匹配城市"</div>
+                            }.into_any();
+                        }
+                        let kp = key_pick.clone();
+                        view! {
+                            <div style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));">
+                                {hits.into_iter().map(|hit| {
+                                    let k = kp.clone();
+                                    let name_set = hit.name.clone();
+                                    let lat = hit.latitude;
+                                    let lon = hit.longitude;
+                                    let label = if hit.region.trim().is_empty() {
+                                        format!("{} ({lat:.2}, {lon:.2})", hit.name)
+                                    } else {
+                                        format!("{} · {} ({lat:.2}, {lon:.2})", hit.name, hit.region)
+                                    };
+                                    view! {
+                                        <Button
+                                            label=label
+                                            icon=IconName::GLOBE
+                                            variant=ButtonVariant::Plain
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                current_city.set(name_set.clone());
+                                                search_q.set(String::new());
+                                                search_hits.set(Vec::new());
+                                                search_err.set(None);
+                                                let mut map = serde_json::Map::new();
+                                                map.insert(k.clone(), Value::String(name_set.clone()));
+                                                map.insert("Latitude".to_string(), serde_json::json!(lat));
+                                                map.insert("Longitude".to_string(), serde_json::json!(lon));
+                                                save_fields.run(map);
+                                            })
+                                        />
+                                    }
+                                }).collect_view()}
+                            </div>
+                        }.into_any()
+                    }}
+                </div>
+            }
+            .into_any();
+            wrap_row(true, ctrl)
+        }
+        "place-search" => {
+            #[derive(Clone, Debug, Default, serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct PlaceSearchHit {
+                #[serde(default)]
+                name: String,
+                #[serde(default)]
+                subtitle: String,
+                #[serde(default)]
+                category: String,
+                #[serde(default)]
+                lat: f64,
+                #[serde(default)]
+                lon: f64,
+            }
+            #[derive(Clone, Debug, Default, serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct PlaceSearchResp {
+                #[serde(default)]
+                results: Vec<PlaceSearchHit>,
+            }
+            let current_place = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
+            let search_q = RwSignal::new(String::new());
+            let search_hits = RwSignal::new(Vec::<PlaceSearchHit>::new());
+            let searching = RwSignal::new(false);
+            let search_err = RwSignal::new(Option::<String>::None);
+
+            let run_search = Callback::new(move |q: String| {
+                search_q.set(q.clone());
+                let trimmed = q.trim().to_string();
+                if trimmed.is_empty() {
+                    search_hits.set(Vec::new());
+                    search_err.set(None);
+                    searching.set(false);
+                    return;
+                }
+                searching.set(true);
+                search_err.set(None);
+                spawn_local(async move {
+                    match ipc_call::<PlaceSearchResp>(
+                        "maps.search",
+                        serde_json::json!({ "query": trimmed }),
+                    )
+                    .await
+                    {
+                        Ok(resp) => {
+                            if search_q.get_untracked().trim() == trimmed {
+                                search_hits.set(resp.results);
+                                searching.set(false);
+                            }
+                        }
+                        Err(e) => {
+                            if search_q.get_untracked().trim() == trimmed {
+                                search_hits.set(Vec::new());
+                                search_err.set(Some(e));
+                                searching.set(false);
+                            }
+                        }
+                    }
+                });
+            });
+
+            let ctrl = view! {
+                <div style="display:flex;flex-direction:column;gap:8px;width:100%;">
+                    {move || {
+                        let cur = current_place.get();
+                        (!cur.trim().is_empty()).then(|| view! {
+                            <div>
+                                <Badge label=format!("当前：{cur}") variant=BadgeVariant::Accent />
+                            </div>
+                        })
+                    }}
+                    <SearchField
+                        value=Signal::derive(move || search_q.get())
+                        placeholder="搜索地点或地址…"
+                        on_input=run_search
+                    />
+                    {move || {
+                        if searching.get() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"正在搜索地点…"</div>
+                            }.into_any();
+                        }
+                        if let Some(err) = search_err.get() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                    {format!("搜索地点失败：{err}")}
+                                </div>
+                            }.into_any();
+                        }
+                        let q = search_q.get().trim().to_string();
+                        let hits = search_hits.get();
+                        if q.is_empty() {
+                            return view! { <span /> }.into_any();
+                        }
+                        if hits.is_empty() {
+                            return view! {
+                                <div style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"未找到匹配地点"</div>
+                            }.into_any();
+                        }
+                        view! {
+                            <div style="max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));">
+                                {hits.into_iter().map(|hit| {
+                                    let name_set = hit.name.clone();
+                                    let sub_set = hit.subtitle.clone();
+                                    let lat = hit.lat;
+                                    let lon = hit.lon;
+                                    let meta = if !hit.subtitle.trim().is_empty() {
+                                        hit.subtitle.clone()
+                                    } else {
+                                        hit.category.clone()
+                                    };
+                                    let label = if meta.trim().is_empty() {
+                                        format!("{} ({lat:.4}, {lon:.4})", hit.name)
+                                    } else {
+                                        format!("{} · {meta}", hit.name)
+                                    };
+                                    view! {
+                                        <Button
+                                            label=label
+                                            icon=IconName::GLOBE
+                                            variant=ButtonVariant::Plain
+                                            size=Size::Sm
+                                            on_click=Callback::new(move |_| {
+                                                current_place.set(name_set.clone());
+                                                search_q.set(String::new());
+                                                search_hits.set(Vec::new());
+                                                search_err.set(None);
+                                                let mut map = serde_json::Map::new();
+                                                map.insert("LocationName".to_string(), Value::String(name_set.clone()));
+                                                map.insert("LocationSubtitle".to_string(), Value::String(sub_set.clone()));
+                                                map.insert("Latitude".to_string(), serde_json::json!(lat));
+                                                map.insert("Longitude".to_string(), serde_json::json!(lon));
+                                                save_fields.run(map);
+                                            })
+                                        />
+                                    }
+                                }).collect_view()}
+                            </div>
+                        }.into_any()
+                    }}
+                </div>
+            }
+            .into_any();
+            wrap_row(true, ctrl)
+        }
         _ => {
             let val_sig = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
             let ctrl = view! {
@@ -1132,16 +1443,20 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
     });
 
     let id_for_save = instance_id.clone();
-    let save_field = Callback::new(move |(key, val): (String, Value)| {
+    let save_fields = Callback::new(move |map: serde_json::Map<String, Value>| {
+        if map.is_empty() {
+            return;
+        }
         let id = id_for_save.clone();
-        let skip_reload = key == "Layout2x2"
-            || key == "Layout4x2"
-            || key == "Layout4x4"
-            || key == "__widgetWidth"
-            || key == "__widgetHeight";
+        let skip_reload = map.len() == 1
+            && map.keys().all(|key| {
+                key == "Layout2x2"
+                    || key == "Layout4x2"
+                    || key == "Layout4x4"
+                    || key == "__widgetWidth"
+                    || key == "__widgetHeight"
+            });
         spawn_local(async move {
-            let mut map = serde_json::Map::new();
-            map.insert(key, val);
             if let Err(e) = ipc_call::<Value>(
                 "widgets.updateSettings",
                 serde_json::json!({ "instanceId": id, "fields": map }),
@@ -1162,6 +1477,12 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
                 }
             }
         });
+    });
+
+    let save_field = Callback::new(move |(key, val): (String, Value)| {
+        let mut map = serde_json::Map::new();
+        map.insert(key, val);
+        save_fields.run(map);
     });
 
     let id_for_native = instance_id.clone();
@@ -1276,7 +1597,7 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
                                         <Card>
                                             {sec.fields
                                                 .into_iter()
-                                                .map(|f| render_widget_field(f, save_field))
+                                                .map(|f| render_widget_field(f, save_field, save_fields))
                                                 .collect_view()}
                                         </Card>
                                     }

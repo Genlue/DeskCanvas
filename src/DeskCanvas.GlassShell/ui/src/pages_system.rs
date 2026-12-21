@@ -274,6 +274,12 @@ struct RunningProcessDto {
     title: String,
 }
 
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct SystemFontsResultDto {
+    #[serde(default)]
+    fonts: Vec<String>,
+}
+
 #[component]
 pub fn AppearancePage(
     settings: RwSignal<SettingsSnapshot>,
@@ -282,11 +288,68 @@ pub fn AppearancePage(
     let optics_open = RwSignal::new(false);
     let font_open = RwSignal::new(false);
     let font_input = RwSignal::new(String::new());
+    let installed_fonts = RwSignal::new(Vec::<String>::new());
+    let fonts_loaded = RwSignal::new(false);
+    let fonts_loading = RwSignal::new(false);
+    let fonts_error = RwSignal::new(Option::<String>::None);
+    let font_search = RwSignal::new(String::new());
     let wl_picker_open = RwSignal::new(false);
     let wl_manual_input = RwSignal::new(String::new());
     let wl_filter = RwSignal::new(String::new());
     let running_procs = RwSignal::new(Vec::<RunningProcessDto>::new());
     let loading_procs = RwSignal::new(false);
+
+    let load_fonts = Callback::new(move |force: bool| {
+        if !force && (fonts_loaded.get_untracked() || fonts_loading.get_untracked()) {
+            return;
+        }
+        fonts_loading.set(true);
+        fonts_error.set(None);
+        spawn_local(async move {
+            match ipc_call::<SystemFontsResultDto>("system.fonts", serde_json::json!({})).await {
+                Ok(res) => {
+                    let mut list: Vec<String> = res
+                        .fonts
+                        .into_iter()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    list.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+                    list.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                    installed_fonts.set(list);
+                    fonts_error.set(None);
+                }
+                Err(e) => {
+                    installed_fonts.set(Vec::new());
+                    fonts_error.set(Some(e));
+                }
+            }
+            fonts_loaded.set(true);
+            fonts_loading.set(false);
+        });
+    });
+
+    let apply_font = Callback::new(move |raw: String| {
+        let f = raw.trim().to_string();
+        if f.is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            match ipc_call::<SettingsSnapshot>(
+                "settings.patch",
+                serde_json::json!({ "theme": { "fontFamily": f } }),
+            ).await {
+                Ok(updated) => {
+                    settings.set(updated);
+                    font_input.set(f.clone());
+                    toast_with(format!("已应用字体：{f}"), Tone::Success, None);
+                }
+                Err(e) => {
+                    toast_with(format!("应用字体失败：{e}"), Tone::Danger, None);
+                }
+            }
+        });
+    });
 
     let refresh_procs = Callback::new(move |_| {
         loading_procs.set(true);
@@ -870,42 +933,177 @@ pub fn AppearancePage(
             <Disclosure
                 title="字体与尺寸默认"
                 open=Signal::derive(move || font_open.get())
-                on_toggle=Callback::new(move |v| font_open.set(v))
+                on_toggle=Callback::new(move |v| {
+                    font_open.set(v);
+                    if v {
+                        load_fonts.run(false);
+                    }
+                })
             >
                 <Card>
-                    <SettingRow label="全局字体" wide=true>
+                    <SettingRow label="全局字体" tip="从系统已安装字体中搜索选择，点击即可立即应用；也可手动输入自定义字体名称" wide=true>
                         <Cluster class="l-row--1">
-                            <Field
-                                value=Signal::derive(move || font_input.get())
-                                placeholder="Microsoft YaHei UI"
-                                on_input=Callback::new(move |v| font_input.set(v))
-                            />
+                            {move || {
+                                let cur = settings.get().theme.font_family;
+                                let display = if cur.trim().is_empty() {
+                                    "Microsoft YaHei UI".to_string()
+                                } else {
+                                    cur.clone()
+                                };
+                                let css_ff = display.replace('\\', "\\\\").replace('\'', "\\'");
+                                let title_attr = display.clone();
+                                view! {
+                                    <span
+                                        style=format!(
+                                            "display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;background:var(--surface-control,rgba(128,128,138,0.14));font-size:12.5px;font-weight:500;font-family:'{css_ff}',sans-serif;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                                        )
+                                        title=title_attr
+                                    >
+                                        {display}
+                                    </span>
+                                }
+                            }}
                             <Button
-                                label="应用"
+                                label="恢复默认"
+                                icon=IconName::ROTATE_CCW
                                 variant=ButtonVariant::Secondary
                                 size=Size::Sm
                                 on_click=Callback::new(move |_| {
-                                    let f = font_input.get_untracked().trim().to_string();
-                                    if !f.is_empty() {
-                                        spawn_local(async move {
-                                            match ipc_call::<SettingsSnapshot>(
-                                                "settings.patch",
-                                                serde_json::json!({ "theme": { "fontFamily": f } }),
-                                            ).await {
-                                                Ok(updated) => {
-                                                    settings.set(updated);
-                                                    toast_with(format!("已应用字体：{f}"), Tone::Success, None);
-                                                }
-                                                Err(e) => {
-                                                    toast_with(format!("应用字体失败：{e}"), Tone::Danger, None);
-                                                }
-                                            }
-                                        });
-                                    }
+                                    apply_font.run("Microsoft YaHei UI".to_string());
+                                })
+                            />
+                            <Button
+                                label="刷新列表"
+                                icon=IconName::REFRESH_CW
+                                variant=ButtonVariant::Plain
+                                size=Size::Sm
+                                on_click=Callback::new(move |_| {
+                                    load_fonts.run(true);
                                 })
                             />
                         </Cluster>
                     </SettingRow>
+                    <div style="padding:0 16px 12px;display:flex;flex-direction:column;gap:8px;">
+                        <div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--surface-well,rgba(128,128,138,0.08));border:1px solid var(--line-soft,rgba(128,128,138,0.14));">
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <div style="flex:1;min-width:180px;">
+                                    <SearchField
+                                        value=Signal::derive(move || font_search.get())
+                                        placeholder="搜索已安装的系统字体…"
+                                        on_input=Callback::new(move |v| font_search.set(v))
+                                    />
+                                </div>
+                                {move || {
+                                    let all = installed_fonts.get();
+                                    let q = font_search.get().trim().to_lowercase();
+                                    let matched = if q.is_empty() {
+                                        all.len()
+                                    } else {
+                                        all.iter().filter(|f| f.to_lowercase().contains(&q)).count()
+                                    };
+                                    (fonts_loaded.get() && fonts_error.get().is_none()).then(|| view! {
+                                        <span style="font-size:11.5px;color:var(--text-tertiary,rgba(128,128,138,0.85));white-space:nowrap;">
+                                            {if q.is_empty() {
+                                                format!("共 {} 种字体", all.len())
+                                            } else {
+                                                format!("匹配 {matched} / {}", all.len())
+                                            }}
+                                        </span>
+                                    })
+                                }}
+                            </div>
+                            <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;">
+                                {move || {
+                                    if fonts_loading.get() {
+                                        return view! {
+                                            <div style="padding:12px;text-align:center;font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));">"正在扫描系统已安装字体…"</div>
+                                        }.into_any();
+                                    }
+                                    if let Some(err) = fonts_error.get() {
+                                        return view! {
+                                            <div style="padding:10px;text-align:center;font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                                {format!("未能获取系统字体列表（{err}），仍可在下方手动输入字体名称应用。")}
+                                            </div>
+                                        }.into_any();
+                                    }
+                                    let all = installed_fonts.get();
+                                    if all.is_empty() {
+                                        return view! {
+                                            <div style="padding:10px;text-align:center;font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                                "暂未获取到已安装字体，可在下方手动输入字体名称应用。"
+                                            </div>
+                                        }.into_any();
+                                    }
+                                    let q = font_search.get().trim().to_lowercase();
+                                    let current = settings.get().theme.font_family;
+                                    let matched: Vec<String> = all
+                                        .into_iter()
+                                        .filter(|f| q.is_empty() || f.to_lowercase().contains(&q))
+                                        .collect();
+                                    if matched.is_empty() {
+                                        return view! {
+                                            <div style="padding:10px;text-align:center;font-size:12px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                                "没有匹配的系统字体，可在下方直接应用自定义字体名称。"
+                                            </div>
+                                        }.into_any();
+                                    }
+                                    let total_matched = matched.len();
+                                    let cap = 120usize;
+                                    let shown: Vec<String> = matched.into_iter().take(cap).collect();
+                                    view! {
+                                        {shown.into_iter().map(|font_name| {
+                                            let is_cur = current.eq_ignore_ascii_case(&font_name);
+                                            let css_ff = font_name.replace('\\', "\\\\").replace('\'', "\\'");
+                                            let click_name = font_name.clone();
+                                            let label_name = font_name.clone();
+                                            let btn_style = if is_cur {
+                                                format!(
+                                                    "width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;border:1px solid var(--accent,#007AFF);background:color-mix(in srgb, var(--accent,#007AFF) 12%, transparent);color:inherit;cursor:pointer;text-align:left;font-size:13px;font-family:'{css_ff}',sans-serif;"
+                                                )
+                                            } else {
+                                                format!(
+                                                    "width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;border:1px solid transparent;background:var(--surface-card,rgba(255,255,255,0.06));color:inherit;cursor:pointer;text-align:left;font-size:13px;font-family:'{css_ff}',sans-serif;"
+                                                )
+                                            };
+                                            view! {
+                                                <button
+                                                    type="button"
+                                                    style=btn_style
+                                                    on:click=move |_| apply_font.run(click_name.clone())
+                                                >
+                                                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{label_name}</span>
+                                                    {is_cur.then(|| view! { <Badge label="当前" variant=BadgeVariant::Accent /> })}
+                                                </button>
+                                            }
+                                        }).collect_view()}
+                                        {(total_matched > cap).then(|| view! {
+                                            <div style="padding:6px 8px;text-align:center;font-size:11px;color:var(--text-tertiary,rgba(128,128,138,0.85));">
+                                                {format!("已显示前 {cap} 种字体，输入关键词可筛选全部 {total_matched} 种字体")}
+                                            </div>
+                                        })}
+                                    }.into_any()
+                                }}
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--line-soft,rgba(128,128,138,0.14));">
+                                <div style="flex:1;min-width:150px;">
+                                    <Field
+                                        value=Signal::derive(move || font_input.get())
+                                        placeholder="或手动输入字体名称（如 Microsoft YaHei UI）"
+                                        on_input=Callback::new(move |v| font_input.set(v))
+                                    />
+                                </div>
+                                <Button
+                                    label="应用自定义"
+                                    variant=ButtonVariant::Secondary
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        let f = font_input.get_untracked();
+                                        apply_font.run(f);
+                                    })
+                                />
+                            </div>
+                        </div>
+                    </div>
                     <SettingRow label="默认卡片圆角" tip="未被单屏独立覆盖时使用的全局卡片圆角半径" wide=true>
                         <ValueSlider
                             value=Signal::derive(move || settings.get().dimensions.radius as f64)
@@ -2301,7 +2499,7 @@ pub fn AboutPage(settings: RwSignal<SettingsSnapshot>) -> impl IntoView {
                     <Cluster class="l-row--1">
                         {move || {
                             let v = settings.get().advanced.app_version;
-                            let lbl = if v.is_empty() { "v5.0.0".to_string() } else { format!("v{v}") };
+                            let lbl = if v.is_empty() { format!("v{}", env!("CARGO_PKG_VERSION")) } else { format!("v{v}") };
                             view! { <Badge label=lbl variant=BadgeVariant::Accent /> }
                         }}
                         <Badge label="GlassDesign v0.15" variant=BadgeVariant::Neutral />

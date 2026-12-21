@@ -269,6 +269,66 @@ public sealed partial class GlassUiBridgeService
         return arr;
     }
 
+    private static JsonObject GetSystemFonts()
+    {
+        var arr = new JsonArray();
+        foreach (var font in SystemFonts.GetFonts())
+        {
+            if (!string.IsNullOrWhiteSpace(font))
+                arr.Add(font);
+        }
+        return new JsonObject { ["fonts"] = arr };
+    }
+
+    private static JsonObject GetSystemTimeZones()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var arr = new JsonArray();
+        foreach (var tz in TimeZoneInfo.GetSystemTimeZones()
+                     .OrderBy(t => t.BaseUtcOffset)
+                     .ThenBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var offsetMinutes = (int)Math.Round(tz.GetUtcOffset(now).TotalMinutes);
+            arr.Add(new JsonObject
+            {
+                ["id"] = tz.Id,
+                ["displayName"] = tz.DisplayName,
+                ["offsetMinutes"] = offsetMinutes,
+            });
+        }
+        return new JsonObject { ["timeZones"] = arr };
+    }
+
+    private static JsonObject GetSystemBrowsers()
+    {
+        var arr = new JsonArray();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var browser in WebBrowsers.Detect())
+        {
+            var path = browser.Path ?? string.Empty;
+            var baseId = !string.IsNullOrWhiteSpace(path)
+                ? Path.GetFileNameWithoutExtension(path).ToLowerInvariant()
+                : browser.Name.ToLowerInvariant().Replace(' ', '-');
+            if (string.IsNullOrWhiteSpace(baseId))
+                baseId = "browser";
+
+            var id = baseId;
+            var suffix = 2;
+            while (!seenIds.Add(id))
+            {
+                id = $"{baseId}-{suffix++}";
+            }
+
+            arr.Add(new JsonObject
+            {
+                ["id"] = id,
+                ["name"] = browser.Name,
+                ["path"] = path,
+            });
+        }
+        return new JsonObject { ["browsers"] = arr };
+    }
+
     private JsonObject OpenSystemFolder(string? kind)
     {
         var folder = kind switch

@@ -544,7 +544,7 @@ pub fn RemindersPage() -> impl IntoView {
                                             on_click=Callback::new(move |_| adding_list.set(false))
                                         />
                                     </Cluster>
-                                    <div class="dc-color-swatches" style="margin-top: 8px;">
+                                    <div class="dc-color-swatches" style="margin-top: 8px; align-items: center; flex-wrap: wrap;">
                                         {["#007AFF", "#34C759", "#FF9500", "#FF3B30", "#AF52DE", "#5856D6"]
                                             .into_iter()
                                             .map(|hex| {
@@ -559,6 +559,11 @@ pub fn RemindersPage() -> impl IntoView {
                                                 }
                                             })
                                             .collect_view()}
+                                        <ColorWell
+                                            value=Signal::derive(move || new_list_color.get())
+                                            show_hex=true
+                                            on_change=Callback::new(move |hex: String| new_list_color.set(hex))
+                                        />
                                     </div>
                                 </div>
                             </Card>

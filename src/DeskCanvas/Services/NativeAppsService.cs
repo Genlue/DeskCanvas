@@ -120,6 +120,7 @@ public sealed partial class NativeAppsService : IDisposable
             "calendar.syncnow" => CalendarSyncNowAsync(ct),
 
             "clock.getstate" => ClockGetStateAsync(ct),
+            "clock.searchcity" => ClockSearchCityAsync(@params, ct),
             "clock.saveworldcities" => ClockSaveWorldCitiesAsync(@params, ct),
             "clock.savealarms" => ClockSaveAlarmsAsync(@params, ct),
 

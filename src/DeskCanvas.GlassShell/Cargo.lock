@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "deskcanvas-glass-shell"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "glass-design-host",
  "serde",
@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "deskcanvas-glass-ui"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "glass-design",
  "js-sys",

@@ -160,6 +160,37 @@ public sealed partial class GlassUiBridgeService
                     try { requestedH = Math.Clamp(kv.Value.GetValue<int>(), 1, 24); } catch { }
                     continue;
                 }
+                if (kv.Key.StartsWith("__showDrive:", StringComparison.OrdinalIgnoreCase) && kv.Value != null)
+                {
+                    var driveKey = kv.Key["__showDrive:".Length..].Trim().TrimEnd('\\', '/').ToUpperInvariant();
+                    if (!string.IsNullOrEmpty(driveKey))
+                    {
+                        var show = true;
+                        try { show = kv.Value.GetValue<bool>(); } catch { }
+                        var hidden = new List<string>();
+                        if (modelObj["HiddenDrives"] is JsonArray existingHidden)
+                        {
+                            foreach (var item in existingHidden)
+                            {
+                                var s = item?.GetValue<string>()?.Trim().TrimEnd('\\', '/').ToUpperInvariant();
+                                if (!string.IsNullOrEmpty(s) && !hidden.Contains(s, StringComparer.OrdinalIgnoreCase))
+                                    hidden.Add(s);
+                            }
+                        }
+                        hidden.RemoveAll(s => string.Equals(s, driveKey, StringComparison.OrdinalIgnoreCase));
+                        if (!show) hidden.Add(driveKey);
+                        hidden.Sort(StringComparer.OrdinalIgnoreCase);
+                        var nextArr = new JsonArray();
+                        foreach (var s in hidden) nextArr.Add(s);
+                        modelObj["HiddenDrives"] = nextArr;
+                    }
+                    continue;
+                }
+                if (string.Equals(kv.Key, "_placeSearch", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Key, "_info", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
                 modelObj[kv.Key] = kv.Value?.DeepClone();
             }
 

@@ -59,11 +59,15 @@ public class MyMemoryTranslationEngine : ITranslationEngine
             bool hasJapanese = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u3040-\u30ff]");
             bool hasKorean = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\uac00-\ud7af]");
             bool hasRussian = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u0400-\u04ff]");
+            bool hasArabic = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u0600-\u06ff]");
+            bool hasThai = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u0e00-\u0e7f]");
             bool hasChinese = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u4e00-\u9fa5]");
 
             s = hasJapanese ? "ja"
                 : hasKorean ? "ko"
                 : hasRussian ? "ru"
+                : hasArabic ? "ar"
+                : hasThai ? "th"
                 : hasChinese ? "zh-CN"
                 : "en";
 
@@ -79,14 +83,24 @@ public class MyMemoryTranslationEngine : ITranslationEngine
     private static string NormalizeLang(string lang, bool isSource) => lang.ToLowerInvariant() switch
     {
         "auto" => isSource ? "autodetect" : "zh-CN",
-        "zh" or "zh-cn" or "zh-hans" => "zh-CN",
+        "zh" or "zh-cn" or "zh-hans" or "zh-chs" => "zh-CN",
+        "zh-tw" or "zh-hk" or "zh-hant" or "zh-cht" => "zh-TW",
         "en" => "en",
         "ja" => "ja",
         "ko" => "ko",
         "fr" => "fr",
         "de" => "de",
         "es" => "es",
+        "pt" => "pt",
+        "it" => "it",
         "ru" => "ru",
+        "ar" => "ar",
+        "nl" => "nl",
+        "pl" => "pl",
+        "vi" => "vi",
+        "th" => "th",
+        "id" => "id",
+        "tr" => "tr",
         _ => lang
     };
 }

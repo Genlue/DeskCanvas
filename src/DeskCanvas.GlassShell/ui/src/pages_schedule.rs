@@ -867,7 +867,7 @@ pub fn SchedulePage() -> impl IntoView {
                                             />
                                         </div>
                                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-                                            <div style="display:flex;align-items:center;gap:8px;">
+                                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                                 <span style="font-size:12px;color:var(--ink-2);">"颜色标签："</span>
                                                 {COURSE_COLORS.iter().map(|(hex, label)| {
                                                     let h = hex.to_string();
@@ -884,6 +884,11 @@ pub fn SchedulePage() -> impl IntoView {
                                                         />
                                                     }
                                                 }).collect_view()}
+                                                <ColorWell
+                                                    value=Signal::derive(move || f_color.get())
+                                                    show_hex=true
+                                                    on_change=Callback::new(move |hex: String| f_color.set(hex))
+                                                />
                                             </div>
                                             <Cluster class="l-row--1">
                                                 {editing_idx.get().map(|idx| view! {

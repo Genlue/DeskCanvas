@@ -1,7 +1,11 @@
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Threading;
 using DeskCanvas.Contracts;
+using DeskCanvas.Core;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 
@@ -14,15 +18,291 @@ namespace DeskWidgets.Views;
 public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
 {
     public override string? LinkedNativeAppId => "clock";
+    private const string ClockStateFileName = "clock_state.json";
+    private const int PollEveryTicks = 10; // ~2s fallback check (10 * 200ms)
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
     private WorldClockModel model => Model;
+
+    private readonly DispatcherTimer reloadDebounceTimer;
+    private FileSystemWatcher? stateWatcher;
+    private string? watchedPath;
+    private IReadOnlyList<WorldClockCity>? syncedCities;
+    private bool lastKnownExists;
+    private DateTime lastKnownWriteUtc = DateTime.MinValue;
+    private long lastKnownLength = -1;
+    private bool profileEventSubscribed;
+    private int pollTickCounter;
 
     public WorldClockView() : this(new WorldClockModel(), null) { }
 
     public WorldClockView(WorldClockModel model, IWidgetSession? session = null) : base(model, session)
     {
-        RegisterTimer(TimeSpan.FromMilliseconds(200), InvalidateVisual);
+        reloadDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        reloadDebounceTimer.Tick += OnReloadDebounceTick;
+        ReloadClockState(force: true);
+        RegisterTimer(TimeSpan.FromMilliseconds(200), OnClockTick);
+    }
+
+    protected override void OnAttached()
+    {
+        SubscribeProfileChanged();
+        SetupWatcher();
+        if (ReloadClockState(force: true))
+            InvalidateVisual();
+    }
+
+    protected override void OnDetached()
+    {
+        UnsubscribeProfileChanged();
+        reloadDebounceTimer.Stop();
+        DisposeWatcher();
+    }
+
+    protected override void OnDispose()
+    {
+        UnsubscribeProfileChanged();
+        reloadDebounceTimer.Stop();
+        reloadDebounceTimer.Tick -= OnReloadDebounceTick;
+        DisposeWatcher();
+    }
+
+    private void OnClockTick()
+    {
+        if (++pollTickCounter >= PollEveryTicks)
+        {
+            pollTickCounter = 0;
+            CheckClockStateChanged();
+        }
+        InvalidateVisual();
+    }
+
+    private void SubscribeProfileChanged()
+    {
+        if (profileEventSubscribed || IsDisposed) return;
+        Const.ActiveProfileChanged += OnActiveProfileChanged;
+        profileEventSubscribed = true;
+    }
+
+    private void UnsubscribeProfileChanged()
+    {
+        if (!profileEventSubscribed) return;
+        Const.ActiveProfileChanged -= OnActiveProfileChanged;
+        profileEventSubscribed = false;
+    }
+
+    private void OnActiveProfileChanged(string _)
+    {
+        if (IsDisposed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsDisposed) return;
+            if (IsAttached) SetupWatcher();
+            else watchedPath = GetClockStatePath();
+            if (ReloadClockState(force: true))
+                InvalidateVisual();
+        });
+    }
+
+    private static string GetClockStatePath() => Path.Combine(Const.ActiveProfileFolder, ClockStateFileName);
+
+    private void SetupWatcher()
+    {
+        DisposeWatcher();
+        var path = GetClockStatePath();
+        watchedPath = path;
+
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+                return;
+
+            var watcher = new FileSystemWatcher(dir, ClockStateFileName)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                EnableRaisingEvents = true,
+            };
+            watcher.Changed += OnStateFileChanged;
+            watcher.Created += OnStateFileChanged;
+            watcher.Deleted += OnStateFileChanged;
+            watcher.Renamed += OnStateFileRenamed;
+            stateWatcher = watcher;
+        }
+        catch
+        {
+            // Lightweight timestamp poll covers environments where FileSystemWatcher is unavailable.
+        }
+    }
+
+    private void DisposeWatcher()
+    {
+        var watcher = stateWatcher;
+        stateWatcher = null;
+        if (watcher == null) return;
+        try
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Changed -= OnStateFileChanged;
+            watcher.Created -= OnStateFileChanged;
+            watcher.Deleted -= OnStateFileChanged;
+            watcher.Renamed -= OnStateFileRenamed;
+            watcher.Dispose();
+        }
+        catch { }
+    }
+
+    private void OnStateFileChanged(object sender, FileSystemEventArgs e) => ScheduleReloadFromBackground();
+
+    private void OnStateFileRenamed(object sender, RenamedEventArgs e) => ScheduleReloadFromBackground();
+
+    private void ScheduleReloadFromBackground()
+    {
+        if (IsDisposed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsDisposed || !IsAttached) return;
+            reloadDebounceTimer.Stop();
+            reloadDebounceTimer.Start();
+        });
+    }
+
+    private void OnReloadDebounceTick(object? sender, EventArgs e)
+    {
+        reloadDebounceTimer.Stop();
+        if (IsDisposed) return;
+        if (ReloadClockState(force: true))
+            InvalidateVisual();
+    }
+
+    private void CheckClockStateChanged()
+    {
+        var path = GetClockStatePath();
+        if (!string.Equals(path, watchedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            SetupWatcher();
+            ReloadClockState(force: true);
+            return;
+        }
+
+        if (stateWatcher == null)
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                SetupWatcher();
+        }
+
+        var exists = File.Exists(path);
+        var writeUtc = DateTime.MinValue;
+        long length = -1;
+        if (exists)
+        {
+            try
+            {
+                var fi = new FileInfo(path);
+                writeUtc = fi.LastWriteTimeUtc;
+                length = fi.Length;
+            }
+            catch
+            {
+                return;
+            }
+        }
+
+        if (exists != lastKnownExists || writeUtc != lastKnownWriteUtc || length != lastKnownLength)
+            ReloadClockState(force: false);
+    }
+
+    private bool ReloadClockState(bool force)
+    {
+        var path = GetClockStatePath();
+        var exists = File.Exists(path);
+        if (!exists)
+        {
+            var changed = syncedCities != null || lastKnownExists || force;
+            syncedCities = null;
+            lastKnownExists = false;
+            lastKnownWriteUtc = DateTime.MinValue;
+            lastKnownLength = -1;
+            return changed;
+        }
+
+        DateTime writeUtc;
+        long length;
+        try
+        {
+            var fi = new FileInfo(path);
+            writeUtc = fi.LastWriteTimeUtc;
+            length = fi.Length;
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!force && lastKnownExists && writeUtc == lastKnownWriteUtc && length == lastKnownLength)
+            return false;
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(stream);
+            var parsed = ParseWorldCities(doc.RootElement);
+            syncedCities = parsed is { Count: > 0 } ? parsed : null;
+            lastKnownExists = true;
+            lastKnownWriteUtc = writeUtc;
+            lastKnownLength = length;
+            return true;
+        }
+        catch (IOException)
+        {
+            // Transient lock/mid-write: keep previous snapshot so next debounce/poll retries.
+            return false;
+        }
+        catch
+        {
+            syncedCities = null;
+            lastKnownExists = true;
+            lastKnownWriteUtc = writeUtc;
+            lastKnownLength = length;
+            return true;
+        }
+    }
+
+    private static List<WorldClockCity>? ParseWorldCities(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (!root.TryGetProperty("worldCities", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var list = new List<WorldClockCity>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            var tzId = ReadJsonString(item, "ianaTimeZone") ?? ReadJsonString(item, "timeZoneId");
+            if (string.IsNullOrWhiteSpace(tzId)) continue;
+
+            var cityName = ReadJsonString(item, "cityName") ?? ReadJsonString(item, "displayName");
+            var shortName = ReadJsonString(item, "shortName") ?? ReadJsonString(item, "shortCode");
+
+            var displayName = !string.IsNullOrWhiteSpace(cityName) ? cityName : shortName;
+            if (string.IsNullOrWhiteSpace(displayName)) continue;
+
+            var shortCode = !string.IsNullOrWhiteSpace(shortName) ? shortName : displayName;
+            list.Add(new WorldClockCity(displayName.Trim(), shortCode.Trim(), tzId.Trim()));
+        }
+        return list;
+    }
+
+    private static string? ReadJsonString(JsonElement obj, string propertyName)
+    {
+        if (obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String)
+        {
+            var val = prop.GetString();
+            return string.IsNullOrWhiteSpace(val) ? null : val;
+        }
+        return null;
     }
 
     public override void Render(DrawingContext context)
@@ -49,7 +329,9 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             ? WidgetHelper.ResolveTintColor(this, Colors.White)
             : WidgetHelper.ResolveMonoColor(this, Colors.White);
 
-        var cities = model.Cities is { Count: > 0 } ? model.Cities : new WorldClockModel().Cities;
+        var cities = syncedCities is { Count: > 0 }
+            ? syncedCities
+            : (model.Cities is { Count: > 0 } ? model.Cities : new WorldClockModel().Cities);
         var localNow = DateTime.Now;
 
         if (size == DiscreteSize.Medium4x2)
@@ -235,13 +517,34 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
     private static DateTime? ConvertToCityTime(DateTime localNow, string tzId)
     {
         if (string.IsNullOrWhiteSpace(tzId)) return null;
+        var tz = ResolveTimeZone(tzId);
+        if (tz == null) return null;
         try
         {
-            var tz = TimeZoneInfo.FindSystemTimeZoneById(tzId);
             return TimeZoneInfo.ConvertTime(localNow, tz);
         }
         catch
         {
+            return null;
+        }
+    }
+
+    private static TimeZoneInfo? ResolveTimeZone(string tzId)
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(tzId);
+        }
+        catch
+        {
+            if (TimeZoneInfo.TryConvertIanaIdToWindowsId(tzId, out var winId))
+            {
+                try { return TimeZoneInfo.FindSystemTimeZoneById(winId); } catch { }
+            }
+            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(tzId, out var ianaId))
+            {
+                try { return TimeZoneInfo.FindSystemTimeZoneById(ianaId); } catch { }
+            }
             return null;
         }
     }

@@ -321,18 +321,22 @@ pub fn WeatherPage() -> impl IntoView {
     });
 
     spawn_local(async move {
-        if let Ok(st) = ipc_call::<WeatherStateDto>("weather.getstate", json!({})).await {
-            let first = st.cities.first().cloned();
-            let use_f = st.use_fahrenheit;
-            if let Some(c) = first {
-                selected_id.set(c.id.clone());
-                fetch_for_city.run((c, use_f));
-            } else {
-                loading.set(false);
+        match ipc_call::<WeatherStateDto>("weather.getstate", json!({})).await {
+            Ok(st) => {
+                let first = st.cities.first().cloned();
+                let use_f = st.use_fahrenheit;
+                if let Some(c) = first {
+                    selected_id.set(c.id.clone());
+                    fetch_for_city.run((c, use_f));
+                } else {
+                    loading.set(false);
+                }
+                state.set(st);
             }
-            state.set(st);
-        } else {
-            loading.set(false);
+            Err(e) => {
+                loading.set(false);
+                toast_with(format!("加载天气城市列表失败：{e}"), Tone::Danger, None);
+            }
         }
     });
 
@@ -344,13 +348,20 @@ pub fn WeatherPage() -> impl IntoView {
             return;
         }
         spawn_local(async move {
-            if let Ok(resp) = ipc_call::<GeoSearchResponse>(
+            match ipc_call::<GeoSearchResponse>(
                 "weather.searchcity",
                 json!({ "query": trimmed }),
             )
             .await
             {
-                search_results.set(resp.results);
+                Ok(resp) => {
+                    if search_q.get_untracked().trim() == trimmed {
+                        search_results.set(resp.results);
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("搜索城市失败：{e}"), Tone::Danger, None);
+                }
             }
         });
     });

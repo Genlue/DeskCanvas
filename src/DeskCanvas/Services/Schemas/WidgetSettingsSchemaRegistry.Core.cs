@@ -1,5 +1,10 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DeskCanvas.Core;
 using DeskCanvas.Core.Models;
 
 namespace DeskCanvas.Services;
@@ -28,10 +33,10 @@ internal static partial class WidgetSettingsSchemaRegistry
         sec.Fields.Add(Field(
             "CityName",
             "城市名称",
-            "text",
+            "city-search",
             JsonValue.Create(c.GetString("CityName", "")),
-            hint: "输入城市名（如 成都、上海、Tokyo），留空则自动跟随「常规 → 默认地区」",
-            placeholder: "留空跟随默认地区"));
+            hint: "搜索并选择城市（自动同步经纬度），留空则自动跟随「常规 → 默认地区」",
+            placeholder: "输入城市名搜索，留空跟随默认地区"));
         if (!isSun && !isMoon)
         {
             sec.Fields.Add(Field(
@@ -55,23 +60,34 @@ internal static partial class WidgetSettingsSchemaRegistry
             : "时钟 I";
 
         var sec = c.Section("时钟显示");
+        var currentTz = c.GetString("TimeZoneId", "");
         sec.Fields.Add(Field("TimeZoneId", "时区", "select",
-            JsonValue.Create(c.GetString("TimeZoneId", "")),
-            options: [
-                ("", "跟随系统本地时区"),
-                ("China Standard Time", "北京 / 上海 (UTC+8)"),
-                ("Tokyo Standard Time", "东京 (UTC+9)"),
-                ("Pacific Standard Time", "库比蒂诺 / 洛杉矶 (PST)"),
-                ("Eastern Standard Time", "纽约 (EST)"),
-                ("GMT Standard Time", "伦敦 (GMT)"),
-                ("Romance Standard Time", "巴黎 (CET)"),
-                ("AUS Eastern Standard Time", "悉尼 (AEST)"),
-            ]));
+            JsonValue.Create(currentTz),
+            options: BuildSystemTimeZoneOptions(currentTz)));
         if (!isClockII)
         {
             sec.Fields.Add(Field("ShowSecondHand", "显示秒针", "switch",
                 JsonValue.Create(c.GetBool("ShowSecondHand", true))));
         }
+    }
+
+    private static (string Value, string Label)[] BuildSystemTimeZoneOptions(string currentTz)
+    {
+        var list = new List<(string Value, string Label)> { ("", "跟随系统本地时区") };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" };
+
+        foreach (var tz in TimeZoneInfo.GetSystemTimeZones()
+                     .OrderBy(t => t.BaseUtcOffset)
+                     .ThenBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            if (seen.Add(tz.Id))
+                list.Add((tz.Id, tz.DisplayName));
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentTz) && seen.Add(currentTz))
+            list.Add((currentTz, currentTz));
+
+        return [.. list];
     }
 
     private static void BuildWorldClock(SchemaContext c)
@@ -81,7 +97,7 @@ internal static partial class WidgetSettingsSchemaRegistry
         var sec = c.Section("说明");
         sec.Fields.Add(Field("_info", "城市管理", "info",
             JsonValue.Create("点击桌面世界时钟组件可打开时钟应用管理城市"),
-            hint: "当前展示库比蒂诺、东京、悉尼、巴黎四个城市"));
+            hint: "自动同步「时钟」原生应用中的世界时钟城市列表（可在时钟应用中搜索添加全球任意城市）"));
     }
 
     private static void BuildCalendar(SchemaContext c, string subLower)
@@ -177,9 +193,64 @@ internal static partial class WidgetSettingsSchemaRegistry
         c.Category = "任务效率";
         c.Title = subLower.Contains("single") ? "备忘录 · 单条" : "备忘录 · 文件夹";
         var sec = c.Section("备忘录显示");
-        sec.Fields.Add(Field("FolderName", "显示的分组名称", "text",
-            JsonValue.Create(c.GetString("FolderName", "备忘录")),
-            hint: "填写备忘录应用中的分组名，留空默认显示全部备忘录"));
+        var currentFolder = c.GetString("FolderName", "");
+        sec.Fields.Add(Field("FolderName", "显示的分组名称", "select",
+            JsonValue.Create(currentFolder),
+            hint: "自动读取备忘录应用中的分组，选择「全部 / 默认」显示全部备忘录",
+            options: BuildNoteFolderOptions(currentFolder)));
+    }
+
+    private static (string Value, string Label)[] BuildNoteFolderOptions(string currentFolder)
+    {
+        var list = new List<(string Value, string Label)> { ("", "全部 / 默认") };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" };
+
+        try
+        {
+            var notesDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DeskCanvasNotes");
+            if (Directory.Exists(notesDir))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(notesDir))
+                {
+                    var name = Path.GetFileName(dir);
+                    if (!string.IsNullOrWhiteSpace(name) && !name.StartsWith(".", StringComparison.Ordinal) && seen.Add(name))
+                        list.Add((name, name));
+                }
+
+                var metaPath = Path.Combine(notesDir, ".deskcanvas-notes-meta.json");
+                if (File.Exists(metaPath))
+                {
+                    var root = JsonNode.Parse(File.ReadAllText(metaPath)) as JsonObject;
+                    if (root?["groups"] is JsonArray groups)
+                    {
+                        foreach (var g in groups)
+                        {
+                            var name = g?.GetValue<string>()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
+                                list.Add((name, name));
+                        }
+                    }
+                    if (root?["noteGroups"] is JsonObject noteGroups)
+                    {
+                        foreach (var kv in noteGroups)
+                        {
+                            var name = kv.Value?.GetValue<string>()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
+                                list.Add((name, name));
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep default option when notes folder cannot be read.
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentFolder) && seen.Add(currentFolder))
+            list.Add((currentFolder, currentFolder));
+
+        return [.. list];
     }
 
     private static void BuildReminders(SchemaContext c)
@@ -187,10 +258,46 @@ internal static partial class WidgetSettingsSchemaRegistry
         c.Category = "任务效率";
         c.Title = "提醒事项";
         var sec = c.Section("列表显示");
-        sec.Fields.Add(Field("ListTitle", "显示列表名称", "text",
-            JsonValue.Create(c.GetString("ListTitle", "提醒事项"))));
+        var currentList = c.GetString("ListTitle", "");
+        sec.Fields.Add(Field("ListTitle", "显示列表名称", "select",
+            JsonValue.Create(currentList),
+            hint: "自动读取提醒事项应用中的列表",
+            options: BuildReminderListOptions(currentList)));
         sec.Fields.Add(Field("ShowCompleted", "显示已完成事项", "switch",
             JsonValue.Create(c.GetBool("ShowCompleted", false))));
+    }
+
+    private static (string Value, string Label)[] BuildReminderListOptions(string currentList)
+    {
+        var list = new List<(string Value, string Label)> { ("", "全部 / 默认") };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" };
+
+        try
+        {
+            var path = Const.RemindersFile;
+            if (File.Exists(path))
+            {
+                var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+                if (root?["lists"] is JsonArray lists)
+                {
+                    foreach (var item in lists.OfType<JsonObject>())
+                    {
+                        var name = item["name"]?.GetValue<string>()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
+                            list.Add((name, name));
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep default option when reminders file cannot be read.
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentList) && seen.Add(currentList))
+            list.Add((currentList, currentList));
+
+        return [.. list];
     }
 
     private static void BuildTimetable(SchemaContext c)
@@ -277,6 +384,114 @@ internal static partial class WidgetSettingsSchemaRegistry
         drives.Fields.Add(Field("ShowRemovableDrives", "显示可移动磁盘 (U 盘等)", "switch", JsonValue.Create(c.GetBool("ShowRemovableDrives", true))));
         drives.Fields.Add(Field("ShowNetworkDrives", "显示网络映射驱动器", "switch", JsonValue.Create(c.GetBool("ShowNetworkDrives", false))));
         drives.Fields.Add(Field("DoubleClickToOpen", "双击磁盘在资源管理器中打开", "switch", JsonValue.Create(c.GetBool("DoubleClickToOpen", true))));
+
+        AddPerDriveVisibilityFields(c);
+    }
+
+    private static void AddPerDriveVisibilityFields(SchemaContext c)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (c.Raw is { ValueKind: JsonValueKind.Object } obj &&
+            obj.TryGetProperty("HiddenDrives", out var hiddenProp) &&
+            hiddenProp.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in hiddenProp.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var key = item.GetString()?.Trim().TrimEnd('\\', '/').ToUpperInvariant();
+                    if (!string.IsNullOrEmpty(key)) hidden.Add(key);
+                }
+            }
+        }
+
+        string systemRoot = string.Empty;
+        try { systemRoot = (Path.GetPathRoot(Environment.SystemDirectory) ?? string.Empty).TrimEnd('\\', '/'); } catch { }
+
+        var readyDrives = new List<(string Key, string Label, string Hint, int SortOrder)>();
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Network))
+                        continue;
+                    if (!d.IsReady)
+                        continue;
+                    var total = d.TotalSize;
+                    if (total <= 0)
+                        continue;
+                    var free = Math.Clamp(d.AvailableFreeSpace, 0L, total);
+                    var key = d.Name.Trim().TrimEnd('\\', '/').ToUpperInvariant();
+                    var isSystem = !string.IsNullOrEmpty(systemRoot) &&
+                                   string.Equals(key, systemRoot, StringComparison.OrdinalIgnoreCase);
+                    var kindLabel = isSystem
+                        ? "系统"
+                        : d.DriveType switch
+                        {
+                            DriveType.Removable => "可移动磁盘",
+                            DriveType.Network => "网络磁盘",
+                            _ => "本地磁盘",
+                        };
+                    var vol = string.IsNullOrWhiteSpace(d.VolumeLabel) ? kindLabel : d.VolumeLabel.Trim();
+                    var fmt = string.IsNullOrWhiteSpace(d.DriveFormat) ? string.Empty : d.DriveFormat.Trim().ToUpperInvariant();
+                    var hintParts = new List<string> { kindLabel };
+                    if (!string.IsNullOrEmpty(fmt)) hintParts.Add(fmt);
+                    hintParts.Add($"{FormatDriveBytes(free)} 可用 / {FormatDriveBytes(total)}");
+                    var order = isSystem ? 0 : d.DriveType switch
+                    {
+                        DriveType.Fixed => 1,
+                        DriveType.Removable => 2,
+                        _ => 3,
+                    };
+                    readyDrives.Add((key, $"显示 {key} {vol}", string.Join(" · ", hintParts), order));
+                }
+                catch
+                {
+                    // Skip unavailable or unauthorized drives.
+                }
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        if (readyDrives.Count == 0) return;
+
+        var perDriveSec = c.Section("各驱动器显示");
+        foreach (var d in readyDrives.OrderBy(x => x.SortOrder).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            perDriveSec.Fields.Add(Field(
+                $"__showDrive:{d.Key}",
+                d.Label,
+                "switch",
+                JsonValue.Create(!hidden.Contains(d.Key)),
+                hint: d.Hint));
+        }
+    }
+
+    private static string FormatDriveBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 GB";
+        const double kb = 1024.0;
+        const double mb = kb * 1024.0;
+        const double gb = mb * 1024.0;
+        const double tb = gb * 1024.0;
+        if (bytes >= tb)
+        {
+            var val = bytes / tb;
+            return val >= 10 ? $"{val:0.#} TB" : $"{val:0.##} TB";
+        }
+        if (bytes >= gb)
+        {
+            var val = bytes / gb;
+            return val >= 100 ? $"{val:0} GB" : $"{val:0.#} GB";
+        }
+        if (bytes >= mb)
+            return $"{bytes / mb:0} MB";
+        return "< 1 MB";
     }
 
     private static JsonObject BuildControlCenterCanvasPayload(SchemaContext c, WidgetLayout widget)

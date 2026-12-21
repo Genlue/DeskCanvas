@@ -443,7 +443,7 @@ pub fn OnboardingShell(
                 </ToolbarLead>
                 <ToolbarPills>
                     <Cluster class="l-row--1">
-                        <Badge label="v5.0.0" variant=BadgeVariant::Accent />
+                        <Badge label=format!("v{}", env!("CARGO_PKG_VERSION")) variant=BadgeVariant::Accent />
                         <Capsule size=CapsuleSize::Round>
                             <ThemeToggle
                                 on_change=Callback::new(move |mode: ThemeMode| {
@@ -461,7 +461,7 @@ pub fn OnboardingShell(
             </Toolbar>
 
             <Main>
-                <div style="display:flex;flex-direction:column;height:100%;min-height:0;">
+                <div style="display:flex;flex-direction:column;height:100%;min-height:0;padding-top:var(--toolbar-h, 58px);box-sizing:border-box;">
                     // Step indicator bar
                     <div style="padding:10px 24px 12px;border-bottom:1px solid rgba(128,128,138,0.14);display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
                         {STEP_LABELS.iter().enumerate().map(|(idx, lbl)| {
@@ -520,9 +520,8 @@ pub fn OnboardingShell(
                         }).collect_view()}
                     </div>
 
-                    <div style="flex:1;min-height:0;overflow:hidden;">
-                        <ScrollArea>
-                            <div style="padding:18px 24px 24px;max-width:780px;margin:0 auto;box-sizing:border-box;">
+                    <div style="flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;">
+                        <div style="padding:18px 24px 24px;max-width:780px;margin:0 auto;box-sizing:border-box;">
                                 <Stack>
                                     {move || match step.get() {
                                         // ── Step 1: Welcome & v4 Upgrade Migration Summary ──
@@ -1093,7 +1092,6 @@ pub fn OnboardingShell(
                                     }}
                                 </Stack>
                             </div>
-                        </ScrollArea>
                     </div>
 
                     // Bottom wizard navigation bar

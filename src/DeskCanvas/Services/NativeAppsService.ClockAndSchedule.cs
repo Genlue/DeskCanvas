@@ -60,11 +60,86 @@ public sealed partial class NativeAppsService
         };
     }
 
+    private static int? ResolveLiveUtcOffsetMinutes(string? ianaTimeZone)
+    {
+        if (string.IsNullOrWhiteSpace(ianaTimeZone)) return null;
+        try
+        {
+            var tz = TimeZoneInfo.FindSystemTimeZoneById(ianaTimeZone);
+            return (int)Math.Round(tz.GetUtcOffset(DateTimeOffset.UtcNow).TotalMinutes);
+        }
+        catch
+        {
+            if (TimeZoneInfo.TryConvertIanaIdToWindowsId(ianaTimeZone, out var winId))
+            {
+                try
+                {
+                    var tz = TimeZoneInfo.FindSystemTimeZoneById(winId);
+                    return (int)Math.Round(tz.GetUtcOffset(DateTimeOffset.UtcNow).TotalMinutes);
+                }
+                catch { }
+            }
+            return null;
+        }
+    }
+
     private async Task<JsonNode?> ClockGetStateAsync(CancellationToken ct)
     {
         await _clockLock.WaitAsync(ct).ConfigureAwait(false);
-        try { return ReadOrSeedClockState(); }
+        try
+        {
+            var state = ReadOrSeedClockState();
+            if (state["worldCities"] is JsonArray cities)
+            {
+                foreach (var node in cities.OfType<JsonObject>())
+                {
+                    var tzId = Str(node, "ianaTimeZone");
+                    if (ResolveLiveUtcOffsetMinutes(tzId) is int liveOffset)
+                        node["utcOffsetMinutes"] = liveOffset;
+                }
+            }
+            return state;
+        }
         finally { _clockLock.Release(); }
+    }
+
+    private static async Task<JsonNode?> ClockSearchCityAsync(JsonObject? @params, CancellationToken ct)
+    {
+        var query = (Str(@params, "query") ?? string.Empty).Trim();
+        var results = new JsonArray();
+        if (query.Length < 1) return new JsonObject { ["results"] = results };
+
+        var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+        var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=12&language={Uri.EscapeDataString(lang)}&format=json";
+        using var resp = await WeatherHttp.GetAsync(url, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("results", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                var name = item.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                var tzId = item.TryGetProperty("timezone", out var tzProp) ? tzProp.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(tzId)) continue;
+                var admin1 = item.TryGetProperty("admin1", out var a1) ? a1.GetString() ?? "" : "";
+                var country = item.TryGetProperty("country", out var co) ? co.GetString() ?? "" : "";
+                var region = string.Join(" · ", new[] { admin1, country }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                var offsetMin = ResolveLiveUtcOffsetMinutes(tzId) ?? 0;
+                var slug = $"{tzId.ToLowerInvariant().Replace('/', '-')}-{name.ToLowerInvariant().Replace(' ', '-')}";
+                results.Add(new JsonObject
+                {
+                    ["id"] = slug,
+                    ["cityName"] = name,
+                    ["shortName"] = name,
+                    ["region"] = region,
+                    ["ianaTimeZone"] = tzId,
+                    ["utcOffsetMinutes"] = offsetMin,
+                });
+            }
+        }
+        return new JsonObject { ["results"] = results };
     }
 
     private async Task<JsonNode?> ClockSaveWorldCitiesAsync(JsonObject? @params, CancellationToken ct)
@@ -73,8 +148,16 @@ public sealed partial class NativeAppsService
         try
         {
             var state = ReadOrSeedClockState();
-            if (@params?["worldCities"] is JsonArray cities)
-                state["worldCities"] = cities.DeepClone();
+            if (@params?["worldCities"] is JsonArray cities && cities.DeepClone() is JsonArray cloned)
+            {
+                foreach (var node in cloned.OfType<JsonObject>())
+                {
+                    var tzId = Str(node, "ianaTimeZone");
+                    if (ResolveLiveUtcOffsetMinutes(tzId) is int liveOffset)
+                        node["utcOffsetMinutes"] = liveOffset;
+                }
+                state["worldCities"] = cloned;
+            }
             await AtomicWriteTextAsync(ClockStatePath, state.ToJsonString(WriteJsonOptions), ct).ConfigureAwait(false);
             return state.DeepClone();
         }

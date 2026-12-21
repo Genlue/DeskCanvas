@@ -51,6 +51,29 @@ struct ClockStateDto {
     alarms: Vec<AlarmDto>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClockSearchResultItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    city_name: String,
+    #[serde(default)]
+    short_name: String,
+    #[serde(default)]
+    region: String,
+    #[serde(default)]
+    iana_time_zone: String,
+    #[serde(default)]
+    utc_offset_minutes: i32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ClockSearchResultDto {
+    #[serde(default)]
+    results: Vec<ClockSearchResultItem>,
+}
+
 const CITY_PRESETS: &[(&str, &str, &str, i32)] = &[
     ("asia-shanghai", "上海", "Asia/Shanghai", 480),
     ("asia-tokyo", "东京", "Asia/Tokyo", 540),
@@ -99,6 +122,9 @@ pub fn ClockPage() -> impl IntoView {
     let cities = RwSignal::new(Vec::<WorldCityDto>::new());
     let alarms = RwSignal::new(Vec::<AlarmDto>::new());
     let adding_city = RwSignal::new(false);
+    let city_query = RwSignal::new(String::new());
+    let city_search_results = RwSignal::new(Vec::<ClockSearchResultItem>::new());
+    let city_searching = RwSignal::new(false);
 
     // Alarm composer
     let alm_hour = RwSignal::new("08".to_string());
@@ -253,7 +279,113 @@ pub fn ClockPage() -> impl IntoView {
 
                                 {move || adding_city.get().then(|| view! {
                                     <Card>
-                                        <div class="dc-native-card-pad">
+                                        <div class="dc-native-card-pad" style="display:flex;flex-direction:column;gap:12px;">
+                                            <div style="display:flex;align-items:center;gap:8px;">
+                                                <div style="flex:1;min-width:0;">
+                                                    <SearchField
+                                                        placeholder="搜索全球任意城市（如 迪拜、首尔、孟买、伦敦）…"
+                                                        value=Signal::derive(move || city_query.get())
+                                                        on_input=Callback::new(move |q: String| {
+                                                            city_query.set(q.clone());
+                                                            let trimmed = q.trim().to_string();
+                                                            if trimmed.is_empty() {
+                                                                city_search_results.set(Vec::new());
+                                                                city_searching.set(false);
+                                                                return;
+                                                            }
+                                                            city_searching.set(true);
+                                                            spawn_local(async move {
+                                                                match ipc_call::<ClockSearchResultDto>(
+                                                                    "clock.searchcity",
+                                                                    json!({ "query": trimmed }),
+                                                                ).await {
+                                                                    Ok(res) => {
+                                                                        if city_query.get_untracked().trim() == trimmed {
+                                                                            city_search_results.set(res.results);
+                                                                        }
+                                                                    }
+                                                                    Err(e) => {
+                                                                        toast_with(format!("搜索城市失败：{e}"), Tone::Danger, None);
+                                                                    }
+                                                                }
+                                                                if city_query.get_untracked().trim() == trimmed {
+                                                                    city_searching.set(false);
+                                                                }
+                                                            });
+                                                        })
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            {move || {
+                                                let q = city_query.get();
+                                                let searching = city_searching.get();
+                                                let hits = city_search_results.get();
+                                                if q.trim().is_empty() {
+                                                    return view! { <span /> }.into_any();
+                                                }
+                                                if searching && hits.is_empty() {
+                                                    return view! {
+                                                        <div style="font-size:12px;opacity:0.68;padding:4px 2px;">"正在搜索全球城市…"</div>
+                                                    }.into_any();
+                                                }
+                                                if hits.is_empty() {
+                                                    return view! {
+                                                        <div style="font-size:12px;opacity:0.68;padding:4px 2px;">"未找到匹配城市，请尝试中文或英文名称"</div>
+                                                    }.into_any();
+                                                }
+                                                view! {
+                                                    <div style="display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto;">
+                                                        {hits.into_iter().map(|hit| {
+                                                            let offset_sign = if hit.utc_offset_minutes >= 0 { "+" } else { "-" };
+                                                            let abs_m = hit.utc_offset_minutes.abs();
+                                                            let oh = abs_m / 60;
+                                                            let om = abs_m % 60;
+                                                            let utc_label = if om == 0 {
+                                                                format!("UTC{offset_sign}{oh}")
+                                                            } else {
+                                                                format!("UTC{offset_sign}{oh}:{om:02}")
+                                                            };
+                                                            let sub_text = if hit.region.is_empty() {
+                                                                hit.iana_time_zone.clone()
+                                                            } else {
+                                                                format!("{} · {}", hit.region, hit.iana_time_zone)
+                                                            };
+                                                            let hit_click = hit.clone();
+                                                            view! {
+                                                                <button
+                                                                    type="button"
+                                                                    style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(128,128,138,0.16);background:rgba(128,128,138,0.06);color:inherit;text-align:left;cursor:pointer;font:inherit;"
+                                                                    on:click=move |_| {
+                                                                        let mut next = cities.get_untracked();
+                                                                        if !next.iter().any(|c| c.id == hit_click.id) {
+                                                                            next.push(WorldCityDto {
+                                                                                id: hit_click.id.clone(),
+                                                                                city_name: hit_click.city_name.clone(),
+                                                                                short_name: hit_click.short_name.clone(),
+                                                                                iana_time_zone: hit_click.iana_time_zone.clone(),
+                                                                                utc_offset_minutes: hit_click.utc_offset_minutes,
+                                                                            });
+                                                                            persist_cities.run(next);
+                                                                            toast_with(format!("已添加「{}」", hit_click.city_name), Tone::Success, None);
+                                                                        } else {
+                                                                            toast_with(format!("「{}」已在列表中", hit_click.city_name), Tone::Info, None);
+                                                                        }
+                                                                    }
+                                                                >
+                                                                    <div style="min-width:0;">
+                                                                        <div style="font-size:13px;font-weight:600;">{hit.city_name}</div>
+                                                                        <div style="font-size:11.5px;opacity:0.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{sub_text}</div>
+                                                                    </div>
+                                                                    <Badge label=utc_label variant=BadgeVariant::Neutral />
+                                                                </button>
+                                                            }
+                                                        }).collect_view()}
+                                                    </div>
+                                                }.into_any()
+                                            }}
+
+                                            <div style="font-size:11.5px;opacity:0.64;">"热门城市快捷添加"</div>
                                             <Cluster class="l-row--1">
                                                 {CITY_PRESETS.iter().map(|&(id, name, iana, offset)| {
                                                     view! {

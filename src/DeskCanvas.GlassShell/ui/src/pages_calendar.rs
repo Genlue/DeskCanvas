@@ -844,7 +844,7 @@ pub fn CalendarPage() -> impl IntoView {
                                                         on_change=Callback::new(move |v| ev_all_day.set(v))
                                                     />
                                                 </Cluster>
-                                                <div class="dc-color-swatches">
+                                                <div class="dc-color-swatches" style="align-items: center; flex-wrap: wrap;">
                                                     {EVENT_COLORS.iter().map(|&hex| {
                                                         let active = move || ev_color.get() == hex;
                                                         let style = format!("background:{hex};");
@@ -857,6 +857,11 @@ pub fn CalendarPage() -> impl IntoView {
                                                             />
                                                         }
                                                     }).collect_view()}
+                                                    <ColorWell
+                                                        value=Signal::derive(move || ev_color.get())
+                                                        show_hex=true
+                                                        on_change=Callback::new(move |hex: String| ev_color.set(hex))
+                                                    />
                                                 </div>
                                             </div>
                                             <div style="margin-top: 10px;">

@@ -56,14 +56,24 @@ public class DeepLXTranslationEngine : ITranslationEngine
     private static string NormalizeLang(string lang) => lang.ToLowerInvariant() switch
     {
         "auto" => "auto",
-        "zh" or "zh-cn" or "zh-hans" => "ZH",
+        "zh" or "zh-cn" or "zh-hans" or "zh-chs" => "ZH",
+        "zh-tw" or "zh-hk" or "zh-hant" or "zh-cht" => "ZH-HANT",
         "en" => "EN",
         "ja" => "JA",
         "ko" => "KO",
         "fr" => "FR",
         "de" => "DE",
         "es" => "ES",
+        "pt" => "PT",
+        "it" => "IT",
         "ru" => "RU",
+        "ar" => "AR",
+        "nl" => "NL",
+        "pl" => "PL",
+        "vi" => "VI",
+        "th" => "TH",
+        "id" => "ID",
+        "tr" => "TR",
         _ => lang.ToUpperInvariant()
     };
 }

@@ -110,6 +110,8 @@ public class YoudaoTranslationEngine : ITranslationEngine
             bool hasJapanese = Regex.IsMatch(text, @"[\u3040-\u30ff]");
             bool hasKorean = Regex.IsMatch(text, @"[\uac00-\ud7af]");
             bool hasRussian = Regex.IsMatch(text, @"[\u0400-\u04ff]");
+            bool hasArabic = Regex.IsMatch(text, @"[\u0600-\u06ff]");
+            bool hasThai = Regex.IsMatch(text, @"[\u0e00-\u0e7f]");
             bool hasChinese = Regex.IsMatch(text, @"[\u4e00-\u9fa5]");
 
             if (hasJapanese)
@@ -123,6 +125,14 @@ public class YoudaoTranslationEngine : ITranslationEngine
             else if (hasRussian)
             {
                 s = "RU";
+            }
+            else if (hasArabic)
+            {
+                s = "AR";
+            }
+            else if (hasThai)
+            {
+                s = "TH";
             }
             else if (hasChinese)
             {
@@ -145,14 +155,24 @@ public class YoudaoTranslationEngine : ITranslationEngine
 
     private static string Normalize(string lang) => lang.ToLowerInvariant() switch
     {
-        "zh" or "zh-cn" or "zh-hans" => "ZH_CN",
+        "zh" or "zh-cn" or "zh-hans" or "zh-chs" => "ZH_CN",
+        "zh-tw" or "zh-hk" or "zh-hant" or "zh-cht" => "ZH_TW",
         "en" => "EN",
         "ja" => "JA",
         "ko" => "KR",
         "fr" => "FR",
         "de" => "DE",
         "es" => "ES",
+        "pt" => "PT",
+        "it" => "IT",
         "ru" => "RU",
+        "ar" => "AR",
+        "nl" => "NL",
+        "pl" => "PL",
+        "vi" => "VI",
+        "th" => "TH",
+        "id" => "ID",
+        "tr" => "TR",
         _ => "AUTO"
     };
 }

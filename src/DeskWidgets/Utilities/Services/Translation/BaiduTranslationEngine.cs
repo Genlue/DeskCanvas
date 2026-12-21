@@ -93,14 +93,24 @@ public class BaiduTranslationEngine : ITranslationEngine
     private static string NormalizeLang(string lang) => lang.ToLowerInvariant() switch
     {
         "auto" => "auto",
-        "zh" or "zh-cn" or "zh-hans" => "zh",
+        "zh" or "zh-cn" or "zh-hans" or "zh-chs" => "zh",
+        "zh-tw" or "zh-hk" or "zh-hant" or "zh-cht" => "cht",
         "en" => "en",
         "ja" => "jp",
         "ko" => "kor",
         "fr" => "fra",
         "de" => "de",
         "es" => "spa",
+        "pt" => "pt",
+        "it" => "it",
         "ru" => "ru",
+        "ar" => "ara",
+        "nl" => "nl",
+        "pl" => "pl",
+        "vi" => "vie",
+        "th" => "th",
+        "id" => "id",
+        "tr" => "tr",
         _ => lang
     };
 }

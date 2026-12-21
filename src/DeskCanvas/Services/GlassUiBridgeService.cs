@@ -194,11 +194,16 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         this.legacySettingsFallback = legacySettingsFallback;
     }
 
+    private const int PipeListenerCount = 8;
+
     public void Start()
     {
         if (listenerTask != null || disposed) return;
         cts = new CancellationTokenSource();
-        listenerTask = Task.Run(() => ListenLoopAsync(cts.Token));
+        var ct = cts.Token;
+        listenerTask = Task.WhenAll(
+            Enumerable.Range(0, PipeListenerCount)
+                .Select(_ => Task.Run(() => ListenLoopAsync(ct), ct)));
     }
 
     private readonly HashSet<int> launchedPids = [];
@@ -543,6 +548,9 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "system.openUrl" => OpenSystemUrl(@params?["url"]?.GetValue<string>()),
                 "system.openNativeApp" => new JsonObject { ["ok"] = TryOpenNativeApp(@params?["app"]?.GetValue<string>() ?? string.Empty) },
                 "system.runningProcesses" => GetRunningProcesses(),
+                "system.fonts" => GetSystemFonts(),
+                "system.timeZones" => GetSystemTimeZones(),
+                "system.browsers" => GetSystemBrowsers(),
                 "region.search" => await SearchRegionAsync(@params?["query"]?.GetValue<string>()).ConfigureAwait(false),
                 "region.setDefault" => await SetDefaultRegionAsync(@params).ConfigureAwait(false),
                 "region.clearDefault" => await ClearDefaultRegionAsync().ConfigureAwait(false),

@@ -127,7 +127,7 @@ internal static partial class WidgetSettingsSchemaRegistry
         var src = c.Section("图片来源");
         src.Fields.Add(Field("FolderPath", "相册文件夹", "folder",
             JsonValue.Create(c.GetString("FolderPath", ""))));
-        src.Fields.Add(Field("ImagePath", "单张图片路径", "text",
+        src.Fields.Add(Field("ImagePath", "单张图片路径", "image",
             JsonValue.Create(c.GetString("ImagePath", ""))));
 
         var disp = c.Section("轮播与显示");
@@ -156,6 +156,10 @@ internal static partial class WidgetSettingsSchemaRegistry
         c.Title = "地图";
 
         var loc = c.Section("位置与底图");
+        loc.Fields.Add(Field("_placeSearch", "搜索地点", "place-search",
+            JsonValue.Create(c.GetString("LocationName", "")),
+            hint: "搜索真实地点并自动填充名称、副标题与经纬度",
+            placeholder: "输入地名、地址或地标…"));
         loc.Fields.Add(Field("LocationName", "地点名称", "text",
             JsonValue.Create(c.GetString("LocationName", "北京 · 故宫博物院"))));
         loc.Fields.Add(Field("LocationSubtitle", "副标题", "text",
@@ -263,16 +267,23 @@ internal static partial class WidgetSettingsSchemaRegistry
         lang.Fields.Add(Field("SourceLanguage", "默认源语言", "select",
             JsonValue.Create(c.GetString("SourceLanguage", "auto")),
             options: [
-                ("auto", "自动检测"), ("zh", "简体中文"), ("en", "英语"),
+                ("auto", "自动检测"),
+                ("zh", "简体中文"), ("zh-TW", "繁体中文"), ("en", "英语"),
                 ("ja", "日语"), ("ko", "韩语"), ("fr", "法语"),
-                ("de", "德语"), ("es", "西班牙语"), ("ru", "俄语"),
+                ("de", "德语"), ("es", "西班牙语"), ("pt", "葡萄牙语"),
+                ("it", "意大利语"), ("ru", "俄语"), ("ar", "阿拉伯语"),
+                ("nl", "荷兰语"), ("pl", "波兰语"), ("vi", "越南语"),
+                ("th", "泰语"), ("id", "印尼语"), ("tr", "土耳其语"),
             ]));
         lang.Fields.Add(Field("TargetLanguage", "默认目标语言", "select",
             JsonValue.Create(c.GetString("TargetLanguage", "zh")),
             options: [
-                ("zh", "简体中文"), ("en", "英语"), ("ja", "日语"),
-                ("ko", "韩语"), ("fr", "法语"), ("de", "德语"),
-                ("es", "西班牙语"), ("ru", "俄语"),
+                ("zh", "简体中文"), ("zh-TW", "繁体中文"), ("en", "英语"),
+                ("ja", "日语"), ("ko", "韩语"), ("fr", "法语"),
+                ("de", "德语"), ("es", "西班牙语"), ("pt", "葡萄牙语"),
+                ("it", "意大利语"), ("ru", "俄语"), ("ar", "阿拉伯语"),
+                ("nl", "荷兰语"), ("pl", "波兰语"), ("vi", "越南语"),
+                ("th", "泰语"), ("id", "印尼语"), ("tr", "土耳其语"),
             ]));
         lang.Fields.Add(Field("Engine", "翻译引擎", "select",
             JsonValue.Create(c.GetString("Engine", "Youdao")),
