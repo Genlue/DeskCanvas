@@ -611,9 +611,7 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         }).NormalizeForSurface();
     }
 
-    public bool IsFreeformSpanWidget =>
-        ContentPresenter?.Content?.GetType().Name is "FolderView" or "BigFolderView" or "MacOSFolderView" or "MacOSBigFolderView"
-        || widgetLayoutProvider.Get().SubType is "FolderView" or "BigFolderView" or "MacOSFolderView" or "MacOSBigFolderView";
+    public bool IsFreeformSpanWidget => ContentPresenter?.Content is not null and not IFixedSizeWidget;
 
     public IReadOnlyList<(int Columns, int Rows, string Label)> GetContextMenuSizeOptions()
     {

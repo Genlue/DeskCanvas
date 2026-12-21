@@ -64,17 +64,29 @@ public sealed class GlassUiBridgeService : IGlassUiShellService
         return $"{columns}×{rows}";
     }
 
-    private static bool IsFreeformSpanWidget(WidgetLayout widget, Views.Widget? liveWindow)
+    private bool IsFreeformSpanWidget(WidgetLayout widget, Views.Widget? liveWindow)
     {
-        static bool IsFolderSubType(string? name) =>
-            string.Equals(name, "FolderView", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "BigFolderView", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "MacOSFolderView", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "MacOSBigFolderView", StringComparison.OrdinalIgnoreCase);
+        if (liveWindow?.Content != null)
+            return liveWindow.Content is not DeskCanvas.Core.Interfaces.IFixedSizeWidget;
 
-        var sub = (widget.SubType ?? string.Empty).Trim();
-        if (IsFolderSubType(sub)) return true;
-        return IsFolderSubType(liveWindow?.Content?.GetType().Name);
+        try
+        {
+            var assembly = assemblyProvider.LoadAssembly(widget.Type);
+            var sub = (widget.SubType ?? string.Empty).Trim();
+            var attr = assembly.GetCustomAttributes<WidgetInfoAttribute>()
+                .FirstOrDefault(a =>
+                    string.Equals(a.ViewType.Name, sub, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(a.LegacySubTypes)
+                        && a.LegacySubTypes.Split(',').Any(l => string.Equals(l.Trim(), sub, StringComparison.OrdinalIgnoreCase))));
+            if (attr != null)
+                return !typeof(DeskCanvas.Core.Interfaces.IFixedSizeWidget).IsAssignableFrom(attr.ViewType);
+        }
+        catch
+        {
+            // Fall through to non-freeform default.
+        }
+
+        return false;
     }
 
     private IReadOnlyList<(int Columns, int Rows, string Label)> ResolveAllowedDiscreteSpans(WidgetLayout widget, Views.Widget? liveWindow)
@@ -533,10 +545,7 @@ public sealed class GlassUiBridgeService : IGlassUiShellService
                                 ?? widgetInfo.ViewType.Name;
                     var slug = Slug(widgetInfo.ViewType.Name);
 
-                    bool isFreeform = widgetInfo.ViewType.Name.Equals("FolderView", StringComparison.OrdinalIgnoreCase)
-                        || widgetInfo.ViewType.Name.Equals("BigFolderView", StringComparison.OrdinalIgnoreCase)
-                        || widgetInfo.ViewType.Name.Equals("MacOSFolderView", StringComparison.OrdinalIgnoreCase)
-                        || widgetInfo.ViewType.Name.Equals("MacOSBigFolderView", StringComparison.OrdinalIgnoreCase);
+                    bool isFreeform = !typeof(DeskCanvas.Core.Interfaces.IFixedSizeWidget).IsAssignableFrom(widgetInfo.ViewType);
 
                     IReadOnlyList<(int Columns, int Rows)> rawSpans = widgetInfo.PresetSpans.Count > 0
                         ? widgetInfo.PresetSpans
