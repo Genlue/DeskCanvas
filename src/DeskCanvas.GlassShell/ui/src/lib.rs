@@ -900,6 +900,78 @@ fn render_widget_field(
             .into_any();
             wrap_row(true, ctrl)
         }
+        "image" => {
+            #[derive(serde::Deserialize, Default)]
+            struct PickImageResp {
+                #[serde(default)]
+                picked: bool,
+                #[serde(default)]
+                path: String,
+            }
+            let val_sig = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
+            let key_pick = key.clone();
+            let key_clear = key.clone();
+            let key_apply = key.clone();
+            let ctrl = view! {
+                <div class="dc-field-row" style="gap:6px;">
+                    <div class="dc-field-grow">
+                        <Field
+                            value=Signal::derive(move || val_sig.get())
+                            placeholder="未选择图片（留空使用默认封面）"
+                            on_input=Callback::new(move |v| val_sig.set(v))
+                        />
+                    </div>
+                    <Button
+                        label="选择图片"
+                        icon=IconName::FOLDER_OPEN
+                        variant=ButtonVariant::Primary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| {
+                            let k = key_pick.clone();
+                            spawn_local(async move {
+                                if let Ok(res) = ipc_call::<PickImageResp>(
+                                    "system.pickImage",
+                                    serde_json::json!({ "title": "选择默认封面图片" }),
+                                ).await {
+                                    if res.picked && !res.path.is_empty() {
+                                        val_sig.set(res.path.clone());
+                                        save_field.run((k, Value::String(res.path)));
+                                    }
+                                }
+                            });
+                        })
+                    />
+                    {move || {
+                        if val_sig.get().trim().is_empty() {
+                            view! { <span /> }.into_any()
+                        } else {
+                            let kc = key_clear.clone();
+                            view! {
+                                <Button
+                                    label="清除"
+                                    variant=ButtonVariant::Secondary
+                                    size=Size::Sm
+                                    on_click=Callback::new(move |_| {
+                                        val_sig.set(String::new());
+                                        save_field.run((kc.clone(), Value::String(String::new())));
+                                    })
+                                />
+                            }.into_any()
+                        }
+                    }}
+                    <Button
+                        label="应用"
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| {
+                            save_field.run((key_apply.clone(), Value::String(val_sig.get_untracked())));
+                        })
+                    />
+                </div>
+            }
+            .into_any();
+            wrap_row(true, ctrl)
+        }
         _ => {
             let val_sig = RwSignal::new(f.value.as_str().unwrap_or_default().to_string());
             let ctrl = view! {

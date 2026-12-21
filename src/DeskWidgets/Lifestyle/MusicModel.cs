@@ -16,4 +16,13 @@ public sealed class MusicModel
 
     /// <summary>Use full-bleed album cover on Small (2×2) like native iOS Apple Music widget.</summary>
     public bool FullBleedSmallArt { get; set; } = true;
+
+    /// <summary>Optional local image path used as the default cover art when idle or when a track has no thumbnail.</summary>
+    public string DefaultCoverPath { get; set; } = string.Empty;
+
+    /// <summary>Custom primary line text shown when no media is playing.</summary>
+    public string DefaultTitle { get; set; } = "Apple Music";
+
+    /// <summary>Custom secondary line text shown when no media is playing.</summary>
+    public string DefaultSubtitle { get; set; } = "轻点播放音乐";
 }

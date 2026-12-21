@@ -59,6 +59,8 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
     private Bitmap? albumBitmap;
     private byte[]? lastThumbBytes;
+    private Bitmap? defaultCoverBitmap;
+    private string? loadedDefaultCoverPath;
     private Color artDominant = AppleMusicRed;
     private Color artSecondary = AppleMusicDeep;
 
@@ -91,6 +93,39 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         PointerMoved += OnPointerMoved;
         PointerExited += OnPointerExited;
         PointerPressed += OnPointerPressed;
+
+        ReloadDefaultCoverIfNeeded();
+    }
+
+    protected override void OnModelUpdated(MusicModel previous, MusicModel current, WidgetLayout layout)
+    {
+        ReloadDefaultCoverIfNeeded();
+    }
+
+    private void ReloadDefaultCoverIfNeeded()
+    {
+        var path = (model.DefaultCoverPath ?? string.Empty).Trim();
+        if (string.Equals(path, loadedDefaultCoverPath, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        loadedDefaultCoverPath = path;
+        var oldBmp = defaultCoverBitmap;
+        defaultCoverBitmap = null;
+
+        if (!string.IsNullOrEmpty(path) && File.Exists(path))
+        {
+            try
+            {
+                using var fs = File.OpenRead(path);
+                defaultCoverBitmap = new Bitmap(fs);
+            }
+            catch
+            {
+                defaultCoverBitmap = null;
+            }
+        }
+
+        oldBmp?.Dispose();
     }
 
     protected override void OnAttached()
@@ -373,17 +408,22 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
         using var cardClip = context.PushClip(new RoundedRect(rect, radius));
 
+        ReloadDefaultCoverIfNeeded();
+
         bool hasTrack = currentTrack.HasTrack;
-        string title = hasTrack ? currentTrack.Title : "Apple Music";
+        var effectiveArt = hasTrack ? (albumBitmap ?? defaultCoverBitmap) : defaultCoverBitmap;
+        string defaultTitle = !string.IsNullOrWhiteSpace(model.DefaultTitle) ? model.DefaultTitle : "Apple Music";
+        string defaultSubtitle = !string.IsNullOrWhiteSpace(model.DefaultSubtitle) ? model.DefaultSubtitle : "轻点播放音乐";
+        string title = hasTrack ? currentTrack.Title : defaultTitle;
         string artist = hasTrack
             ? (!string.IsNullOrWhiteSpace(currentTrack.Artist)
                 ? currentTrack.Artist
                 : (!string.IsNullOrWhiteSpace(currentTrack.AlbumTitle) ? currentTrack.AlbumTitle : "正在播放"))
-            : "轻点播放音乐";
+            : defaultSubtitle;
 
-        // 1. Paint backdrop according to visual mode & ThemeStyle
-        bool isFullBleedSmall = size == DiscreteSize.Small2x2 && model.FullBleedSmallArt && albumBitmap != null && hasTrack;
-        PaintBackdrop(context, rect, mode, isDark, hasTrack, isFullBleedSmall);
+        // 1. Paint backdrop according to visual mode, Dark Mode & ThemeStyle
+        bool isFullBleedSmall = size == DiscreteSize.Small2x2 && model.FullBleedSmallArt && effectiveArt != null;
+        PaintBackdrop(context, rect, mode, isDark, hasTrack, isFullBleedSmall, effectiveArt);
 
         // Foreground palette
         Color inkPrimary;
@@ -408,7 +448,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
             pillHoverBg = Color.FromArgb(88, 255, 255, 255);
             badgeAccent = Colors.White;
         }
-        else if (string.Equals(model.ThemeStyle, "Minimal", StringComparison.OrdinalIgnoreCase) && !isFullBleedSmall)
+        else if ((isDark || string.Equals(model.ThemeStyle, "Minimal", StringComparison.OrdinalIgnoreCase)) && !isFullBleedSmall)
         {
             inkPrimary = WidgetHelper.FullColorPrimaryInk(isDark);
             inkSecondary = WidgetHelper.FullColorSecondaryInk(isDark);
@@ -428,23 +468,23 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         switch (size)
         {
             case DiscreteSize.Small2x2:
-                RenderSmall2x2(context, w, h, title, artist, hasTrack, isFullBleedSmall, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
+                RenderSmall2x2(context, w, h, title, artist, effectiveArt, isDark, isFullBleedSmall, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
                 break;
             case DiscreteSize.Medium4x2:
-                RenderMedium4x2(context, w, h, title, artist, hasTrack, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
+                RenderMedium4x2(context, w, h, title, artist, hasTrack, effectiveArt, isDark, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
                 break;
             default:
-                RenderLarge4x4(context, w, h, title, artist, hasTrack, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
+                RenderLarge4x4(context, w, h, title, artist, hasTrack, effectiveArt, isDark, inkPrimary, inkSecondary, pillBg, pillHoverBg, badgeAccent);
                 break;
         }
     }
 
-    private void PaintBackdrop(DrawingContext context, Rect rect, VisualMode mode, bool isDark, bool hasTrack, bool isFullBleedSmall)
+    private void PaintBackdrop(DrawingContext context, Rect rect, VisualMode mode, bool isDark, bool hasTrack, bool isFullBleedSmall, Bitmap? effectiveArt)
     {
-        if (isFullBleedSmall && albumBitmap != null)
+        if (isFullBleedSmall && effectiveArt != null)
         {
             // Full-bleed aspect-fill album cover
-            DrawAspectFillBitmap(context, albumBitmap, rect, 0);
+            DrawAspectFillBitmap(context, effectiveArt, rect, 0);
 
             // Subtle top vignette for badge readability + rich bottom scrim for title/controls
             var scrim = new LinearGradientBrush
@@ -466,7 +506,8 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         if (mode != VisualMode.FullColor)
             return;
 
-        if (string.Equals(model.ThemeStyle, "Minimal", StringComparison.OrdinalIgnoreCase))
+        // Dark mode uses the same dark card backdrop as other full-color widgets
+        if (isDark || string.Equals(model.ThemeStyle, "Minimal", StringComparison.OrdinalIgnoreCase))
         {
             context.FillRectangle(new SolidColorBrush(WidgetHelper.FullColorCardBackground(isDark)), rect);
             return;
@@ -518,7 +559,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
     private void RenderSmall2x2(
         DrawingContext context, double w, double h,
-        string title, string artist, bool hasTrack, bool isFullBleed,
+        string title, string artist, Bitmap? effectiveArt, bool isDark, bool isFullBleed,
         Color inkPrimary, Color inkSecondary, Color pillBg, Color pillHoverBg, Color badgeAccent)
     {
         double pad = Math.Clamp(w * 0.085, 12, 16);
@@ -533,7 +574,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         {
             double artSize = Math.Clamp(Math.Min(w, h) * 0.42, 54, 78);
             var artRect = new Rect(pad, pad, artSize, artSize);
-            DrawAlbumArtCard(context, artRect, 12, hasTrack);
+            DrawAlbumArtCard(context, artRect, 12, effectiveArt, isDark);
         }
 
         // Bottom-right floating Play/Pause pill
@@ -553,13 +594,13 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
     private void RenderMedium4x2(
         DrawingContext context, double w, double h,
-        string title, string artist, bool hasTrack,
+        string title, string artist, bool hasTrack, Bitmap? effectiveArt, bool isDark,
         Color inkPrimary, Color inkSecondary, Color pillBg, Color pillHoverBg, Color badgeAccent)
     {
         double pad = Math.Clamp(h * 0.095, 13, 18);
         double artSize = Math.Max(64, h - pad * 2);
         var artRect = new Rect(pad, pad, artSize, artSize);
-        DrawAlbumArtCard(context, artRect, Math.Clamp(artSize * 0.13, 10, 18), hasTrack);
+        DrawAlbumArtCard(context, artRect, Math.Clamp(artSize * 0.13, 10, 18), effectiveArt, isDark);
 
         double rightX = artRect.Right + Math.Clamp(w * 0.04, 12, 18);
         double rightW = Math.Max(60, w - rightX - pad);
@@ -617,7 +658,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
     private void RenderLarge4x4(
         DrawingContext context, double w, double h,
-        string title, string artist, bool hasTrack,
+        string title, string artist, bool hasTrack, Bitmap? effectiveArt, bool isDark,
         Color inkPrimary, Color inkSecondary, Color pillBg, Color pillHoverBg, Color badgeAccent)
     {
         double pad = Math.Clamp(w * 0.06, 18, 24);
@@ -643,7 +684,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         double bottomReserve = 148;
         double artSize = Math.Clamp(Math.Min(w - pad * 2, h - coverAreaTop - bottomReserve), 96, 224);
         var artRect = new Rect((w - artSize) * 0.5, coverAreaTop, artSize, artSize);
-        DrawAlbumArtCard(context, artRect, Math.Clamp(artSize * 0.11, 14, 22), hasTrack);
+        DrawAlbumArtCard(context, artRect, Math.Clamp(artSize * 0.11, 14, 22), effectiveArt, isDark);
 
         // Title & Artist
         double infoY = artRect.Bottom + 16;
@@ -677,11 +718,11 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
             hoveredControl == "next" ? pillHoverBg : Colors.Transparent, inkPrimary, iconScale: 0.58);
     }
 
-    private void DrawAlbumArtCard(DrawingContext context, Rect rect, double radius, bool hasTrack)
+    private void DrawAlbumArtCard(DrawingContext context, Rect rect, double radius, Bitmap? effectiveArt, bool isDark)
     {
-        if (albumBitmap != null && hasTrack)
+        if (effectiveArt != null)
         {
-            DrawAspectFillBitmap(context, albumBitmap, rect, radius);
+            DrawAspectFillBitmap(context, effectiveArt, rect, radius);
             var rimGeo = WidgetHelper.CreateContinuousSquircle(rect, radius, 0.6);
             context.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)), 0.75), rimGeo);
         }
@@ -692,18 +733,22 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
 
             if (mode == VisualMode.FullColor)
             {
-                // Clean white album tile with signature Apple Music red note
                 var tileBrush = new LinearGradientBrush
                 {
                     StartPoint = new RelativePoint(0.0, 0.0, RelativeUnit.Relative),
                     EndPoint = new RelativePoint(0.0, 1.0, RelativeUnit.Relative),
-                    GradientStops =
-                    [
-                        new GradientStop(Color.Parse("#FFFFFF"), 0.0),
-                        new GradientStop(Color.Parse("#F2F2F7"), 1.0),
-                    ]
+                    GradientStops = isDark
+                        ? [
+                            new GradientStop(Color.Parse("#2C2C2E"), 0.0),
+                            new GradientStop(Color.Parse("#222224"), 1.0),
+                          ]
+                        : [
+                            new GradientStop(Color.Parse("#FFFFFF"), 0.0),
+                            new GradientStop(Color.Parse("#F2F2F7"), 1.0),
+                          ]
                 };
-                context.DrawGeometry(tileBrush, new Pen(new SolidColorBrush(Color.FromArgb(32, 0, 0, 0)), 0.75), tileGeo);
+                var borderColor = isDark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(32, 0, 0, 0);
+                context.DrawGeometry(tileBrush, new Pen(new SolidColorBrush(borderColor), 0.75), tileGeo);
 
                 double iconSize = rect.Width * 0.50;
                 DrawVectorIcon(context, AppleMusicNoteGeo,
@@ -897,5 +942,7 @@ public sealed class MusicView : FixedWidgetBase<MusicModel>
         mediaService.Dispose();
         albumBitmap?.Dispose();
         albumBitmap = null;
+        defaultCoverBitmap?.Dispose();
+        defaultCoverBitmap = null;
     }
 }

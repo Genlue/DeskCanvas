@@ -106,6 +106,17 @@ internal static partial class WidgetSettingsSchemaRegistry
             JsonValue.Create(c.GetBool("ShowProgressBar", true))));
         sec.Fields.Add(Field("ShowPlayerBadge", "显示播放来源标签", "switch",
             JsonValue.Create(c.GetBool("ShowPlayerBadge", false))));
+
+        var idle = c.Section("默认封面与文案");
+        idle.Fields.Add(Field("DefaultCoverPath", "默认封面图片", "image",
+            JsonValue.Create(c.GetString("DefaultCoverPath", "")),
+            hint: "未播放或当前曲目无封面时显示；留空则使用默认音符封面"));
+        idle.Fields.Add(Field("DefaultTitle", "默认第一行文字", "text",
+            JsonValue.Create(c.GetString("DefaultTitle", "Apple Music")),
+            hint: "未播放时显示的主标题"));
+        idle.Fields.Add(Field("DefaultSubtitle", "默认第二行文字", "text",
+            JsonValue.Create(c.GetString("DefaultSubtitle", "轻点播放音乐")),
+            hint: "未播放时显示的副标题"));
     }
 
     private static void BuildPhoto(SchemaContext c)

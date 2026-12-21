@@ -384,4 +384,83 @@ public sealed partial class GlassUiBridgeService
         return tcs.Task;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct COMDLG_FILTERSPEC
+    {
+        [MarshalAs(UnmanagedType.LPWStr)] public string pszName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pszSpec;
+    }
+
+    private static Task<JsonObject> PickImageFileAsync(string? title)
+    {
+        var tcs = new TaskCompletionSource<JsonObject>();
+        var thread = new Thread(() =>
+        {
+            IntPtr filterPtr = IntPtr.Zero;
+            var specs = new COMDLG_FILTERSPEC[]
+            {
+                new() { pszName = "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)", pszSpec = "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" },
+                new() { pszName = "所有文件 (*.*)", pszSpec = "*.*" },
+            };
+            try
+            {
+                var dialog = (IFolderOpenDialog)new FolderOpenDialogCoClass();
+                dialog.GetOptions(out uint options);
+                const uint FOS_FORCEFILESYSTEM = 0x00000040;
+                const uint FOS_PATHMUSTEXIST = 0x00000800;
+                const uint FOS_FILEMUSTEXIST = 0x00001000;
+                const uint SIGDN_FILESYSPATH = 0x80058000;
+                dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST);
+
+                int structSize = Marshal.SizeOf<COMDLG_FILTERSPEC>();
+                filterPtr = Marshal.AllocCoTaskMem(structSize * specs.Length);
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    Marshal.StructureToPtr(specs[i], IntPtr.Add(filterPtr, i * structSize), false);
+                }
+                dialog.SetFileTypes((uint)specs.Length, filterPtr);
+                dialog.SetFileTypeIndex(1);
+
+                if (!string.IsNullOrWhiteSpace(title))
+                    dialog.SetTitle(title);
+
+                var hr = dialog.Show(IntPtr.Zero);
+                if (hr == 0)
+                {
+                    dialog.GetResult(out var item);
+                    if (item != null)
+                    {
+                        item.GetDisplayName(SIGDN_FILESYSPATH, out var selectedPath);
+                        if (!string.IsNullOrWhiteSpace(selectedPath))
+                        {
+                            tcs.TrySetResult(new JsonObject { ["picked"] = true, ["path"] = selectedPath });
+                            return;
+                        }
+                    }
+                }
+                tcs.TrySetResult(new JsonObject { ["picked"] = false, ["path"] = "" });
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult(new JsonObject { ["picked"] = false, ["path"] = "", ["error"] = ex.Message });
+            }
+            finally
+            {
+                if (filterPtr != IntPtr.Zero)
+                {
+                    int structSize = Marshal.SizeOf<COMDLG_FILTERSPEC>();
+                    for (int i = 0; i < specs.Length; i++)
+                    {
+                        Marshal.DestroyStructure<COMDLG_FILTERSPEC>(IntPtr.Add(filterPtr, i * structSize));
+                    }
+                    Marshal.FreeCoTaskMem(filterPtr);
+                }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        return tcs.Task;
+    }
+
 }

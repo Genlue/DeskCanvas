@@ -485,6 +485,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "appearance.refreshGlassWallpaper" => await RefreshGlassWallpaperAsync().ConfigureAwait(false),
                 "system.openFolder" => OpenSystemFolder(@params?["kind"]?.GetValue<string>()),
                 "system.pickFolder" => await PickFolderAsync(@params?["title"]?.GetValue<string>()),
+                "system.pickImage" => await PickImageFileAsync(@params?["title"]?.GetValue<string>()),
                 "system.openUrl" => OpenSystemUrl(@params?["url"]?.GetValue<string>()),
                 "system.openNativeApp" => new JsonObject { ["ok"] = TryOpenNativeApp(@params?["app"]?.GetValue<string>() ?? string.Empty) },
                 "system.runningProcesses" => GetRunningProcesses(),

@@ -724,28 +724,11 @@ public partial class Widget
         if (afterInputEvent)
             await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
 
-        // The span change rides the mod's bounce spring (动效交接 §6): a restrained ~3.8%
-        // overshoot before the window settles on the target span. 亚克力 re-cuts the region on
-        // every step of this window-level resize; the overshoot adds no new steps beyond what
-        // the old linear 300 ms already cost.
-        var spanEasing = SpringMotion.CreateEasing(SpringMotion.Bounce);
-        Transitions = new Transitions
-        {
-            new DoubleTransition { Property = WidthProperty, Duration = TimeSpan.FromMilliseconds(300), Easing = spanEasing },
-            new DoubleTransition { Property = HeightProperty, Duration = TimeSpan.FromMilliseconds(300), Easing = spanEasing }
-        };
-        gridService.SetSize(this, columns, rows);
-        await Task.Delay(320);
+        // Apply the target span directly in one atomic Win32 window resize.
+        // Animating top-level Window.Width/Height via Avalonia DoubleTransition causes Win32 WM_SIZE
+        // feedback to stall the interpolation right after the first step (~10px), leaving the widget
+        // frozen mid-twitch for 320ms before snapping to the final size.
         Transitions = null;
-        // Force the window onto the target size before any bookkeeping. The
-        // transition must not be trusted to have delivered: a headless probe
-        // under Avalonia 12.1.4 shows the interpolation can strand the effective
-        // value a fraction above the START size (353→354, the reported "creep")
-        // and that clearing Transitions does NOT reliably fall back to the local
-        // value when the platform resize round-trip has been re-writing Width
-        // during the animation. Re-asserting the span size after the collection
-        // is cleared lands exactly on target in both environments (verified by
-        // tests/_resizetransprobe) and is a no-op when the animation did finish.
         gridService.SetSize(this, columns, rows);
         AfterResize();
         SetMinMaxSize(true);
