@@ -46,13 +46,19 @@ Add-Type -AssemblyName System.Drawing
 
 if (-not ("DeskCanvas.NativeAppStamper" -as [type])) {
     $drawingRefs = if ($PSVersionTable.PSEdition -eq "Core") {
-        @(
-            "System.Drawing.Common",
-            "System.Drawing.Primitives",
-            "System.Collections",
-            "System.Runtime",
-            "System.Runtime.InteropServices"
-        )
+        $loaded = [AppDomain]::CurrentDomain.GetAssemblies() |
+            Where-Object {
+                -not $_.IsDynamic -and $_.Location -and (
+                    $_.GetName().Name -like "System.Drawing*" -or
+                    $_.GetName().Name -like "System.Private.Windows*" -or
+                    $_.GetName().Name -in @("System.Collections", "System.Runtime", "System.Runtime.InteropServices")
+                )
+            } |
+            ForEach-Object { $_.Location }
+        $drawingDir = Split-Path ([System.Drawing.Bitmap].Assembly.Location) -Parent
+        $siblings = Get-ChildItem -Path $drawingDir -Filter "System.Private.Windows*.dll" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }
+        @($loaded + $siblings | Where-Object { $_ } | Select-Object -Unique)
     } else {
         @("System.Drawing")
     }
