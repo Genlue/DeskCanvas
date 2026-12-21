@@ -122,14 +122,20 @@ public sealed class CalculatorView : FixedWidgetBase<CalculatorModel>
         Loaded += (_, _) => RebuildLayout(force: true);
         SizeChanged += OnSizeChanged;
         KeyDown += OnCalculatorKeyDown;
-        ActualThemeVariantChanged += (_, _) => Dispatcher.UIThread.Post(() => RebuildLayout(force: true));
-        ResourcesChanged += (_, _) => Dispatcher.UIThread.Post(() => RebuildLayout(force: true));
 
         RebuildLayout(force: true);
     }
 
     public CalculatorView(IWidgetLayoutProvider widgetLayoutProvider, CalculatorModel model)
         : this(model, widgetLayoutProvider) { }
+
+    protected override void OnThemeOrResourcesChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed) RebuildLayout(force: true);
+        });
+    }
 
     protected override void OnModelUpdated(CalculatorModel previous, CalculatorModel current, WidgetLayout layout)
     {

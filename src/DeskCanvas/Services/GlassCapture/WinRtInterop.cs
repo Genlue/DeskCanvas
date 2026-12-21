@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace DeskCanvas.Services.GlassCapture;
 
@@ -257,6 +258,109 @@ internal static unsafe class WinRtInterop
         if (access == IntPtr.Zero) return IntPtr.Zero;
         try { return GetDxgiInterface(access, Texture2DIid); }
         finally { Marshal.Release(access); }
+    }
+
+    // ---- frame-arrival event ---------------------------------------------------------------
+    // The frame pool's FrameArrived event lets the sampler react the moment the compositor
+    // delivers a frame instead of polling at a fixed cadence. WinRT delegates are plain COM
+    // objects (IUnknown + Invoke), so one hand-built handler object is enough; it only bumps a
+    // counter and invokes a managed sink that wakes the sampler (never doing capture work on the
+    // WGC callback thread).
+
+    private static readonly Guid UnknownIid = new("00000000-0000-0000-C000-000000000046");
+    private static readonly Guid InspectableIid = new("AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90");
+    private static readonly Guid AgileObjectIid = new("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90");
+
+    private static IntPtr frameVtable;
+    private static int frameArrivedCount;
+
+    /// <summary>Diagnostics: how many FrameArrived callbacks this process has received.</summary>
+    public static int FrameArrivedCount => Volatile.Read(ref frameArrivedCount);
+
+    /// <summary>
+    /// <c>IDirect3D11CaptureFramePool::add_FrameArrived</c> — slot 8. Allocates a tiny COM delegate
+    /// object holding <paramref name="onFrame"/> so each capture session gets its own sink (the
+    /// screen sampler and the wallpaper sampler must not steal each other's frames). Returns false
+    /// when the event could not be registered; callers then keep their timer-driven sampling.
+    /// </summary>
+    public static bool AddFrameArrived(IntPtr pool, Action onFrame)
+    {
+        if (pool == IntPtr.Zero) return false;
+        var vtbl = EnsureFrameVtable();
+        var obj = (IntPtr*)NativeMemory.Alloc(3 * (nuint)IntPtr.Size);
+        obj[0] = vtbl;
+        *(int*)((byte*)obj + IntPtr.Size) = 1;
+        obj[2] = GCHandle.ToIntPtr(GCHandle.Alloc(onFrame));
+        var vtblOfPool = *(IntPtr**)pool;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, long*, int>)vtblOfPool[8];
+        long token;
+        return fn(pool, (IntPtr)obj, &token) >= 0;
+    }
+
+    private static IntPtr EnsureFrameVtable()
+    {
+        if (frameVtable != IntPtr.Zero) return frameVtable;
+        var vtbl = (IntPtr*)NativeMemory.Alloc(4 * (nuint)IntPtr.Size);
+        vtbl[0] = (IntPtr)(delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, int>)&FrameArrivedQueryInterface;
+        vtbl[1] = (IntPtr)(delegate* unmanaged[Stdcall]<IntPtr, int>)&FrameArrivedAddRef;
+        vtbl[2] = (IntPtr)(delegate* unmanaged[Stdcall]<IntPtr, int>)&FrameArrivedRelease;
+        vtbl[3] = (IntPtr)(delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, int>)&FrameArrivedInvoke;
+        frameVtable = (IntPtr)vtbl;
+        return frameVtable;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
+    private static int FrameArrivedQueryInterface(IntPtr self, Guid* iid, IntPtr* ppv)
+    {
+        if (ppv == null) return unchecked((int)0x80004003);
+        var g = *iid;
+        if (g == UnknownIid || g == InspectableIid || g == AgileObjectIid)
+        {
+            var count = (int*)((byte*)self + IntPtr.Size);
+            Interlocked.Increment(ref *count);
+            *ppv = self;
+            return 0;
+        }
+        *ppv = IntPtr.Zero;
+        return unchecked((int)0x80004002);
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
+    private static int FrameArrivedAddRef(IntPtr self)
+    {
+        var count = (int*)((byte*)self + IntPtr.Size);
+        return Interlocked.Increment(ref *count);
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
+    private static int FrameArrivedRelease(IntPtr self)
+    {
+        var count = (int*)((byte*)self + IntPtr.Size);
+        var remaining = Interlocked.Decrement(ref *count);
+        if (remaining == 0)
+        {
+            try
+            {
+                var handle = ((IntPtr*)self)[2];
+                if (handle != IntPtr.Zero) GCHandle.FromIntPtr(handle).Free();
+                NativeMemory.Free((void*)self);
+            }
+            catch { }
+        }
+        return remaining;
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
+    private static int FrameArrivedInvoke(IntPtr self, IntPtr sender, IntPtr args)
+    {
+        Interlocked.Increment(ref frameArrivedCount);
+        try
+        {
+            var handle = ((IntPtr*)self)[2];
+            if (handle != IntPtr.Zero && GCHandle.FromIntPtr(handle).Target is Action sink) sink();
+        }
+        catch { }
+        return 0;
     }
 
     private static IntPtr ActivationFactory(string className, Guid iid)

@@ -34,17 +34,25 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
     {
         if (!string.IsNullOrWhiteSpace(model.PinnedNoteFile) && File.Exists(model.PinnedNoteFile))
         {
-            var fi = new FileInfo(model.PinnedNoteFile);
-            var lines = File.ReadLines(fi.FullName)
-                .Select(l => l.Trim().TrimStart('#').Trim())
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .Take(5)
-                .ToList();
-            pinnedNote = new NoteEntry(
-                fi.FullName,
-                lines.Count > 0 ? lines[0] : Path.GetFileNameWithoutExtension(fi.Name),
-                lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : string.Empty,
-                fi.LastWriteTime);
+            try
+            {
+                var fi = new FileInfo(model.PinnedNoteFile);
+                var lines = File.ReadLines(fi.FullName)
+                    .Select(l => l.Trim().TrimStart('#').Trim())
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .Take(5)
+                    .ToList();
+                pinnedNote = new NoteEntry(
+                    fi.FullName,
+                    lines.Count > 0 ? lines[0] : Path.GetFileNameWithoutExtension(fi.Name),
+                    lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : string.Empty,
+                    fi.LastWriteTime);
+            }
+            catch
+            {
+                var all = NotesLoader.LoadNotes(model.FolderPath, 1);
+                pinnedNote = all.Count > 0 ? all[0] : null;
+            }
         }
         else
         {

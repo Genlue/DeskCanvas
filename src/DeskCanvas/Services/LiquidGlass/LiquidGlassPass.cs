@@ -103,12 +103,23 @@ public static class LiquidGlassPass
             if (shape.IsPolygon) uniforms["verts"] = PackRing(shape);
 
             var children = new SKRuntimeEffectChildren(effect);
-            using var content = backdrop.Bitmap.ToShader(
+            // Reuse the backdrop's long-lived child shader when the host supplies one: the atlas
+            // texture then stays the same GPU resource across per-frame material rebuilds instead
+            // of being uploaded again with every new raster image.
+            SKShader? content = backdrop.ContentShader;
+            var ownsContent = content == null;
+            content ??= backdrop.Bitmap.ToShader(
                 SKShaderTileMode.Clamp, SKShaderTileMode.Clamp,
                 new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
-            children["content"] = content;
-
-            return effect.ToShader(uniforms, children);
+            try
+            {
+                children["content"] = content;
+                return effect.ToShader(uniforms, children);
+            }
+            finally
+            {
+                if (ownsContent) content.Dispose();
+            }
         }
         catch
         {

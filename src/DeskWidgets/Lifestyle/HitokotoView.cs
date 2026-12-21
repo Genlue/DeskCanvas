@@ -186,13 +186,13 @@ public sealed class HitokotoView : FixedWidgetBase<HitokotoModel>
 
         var primaryInk = mode switch
         {
-            VisualMode.ClearDimmed => Colors.White,
+            VisualMode.ClearDimmed => WidgetHelper.ResolveMonoColor(this, Colors.White),
             VisualMode.Tinted => WidgetHelper.ResolveTintRole(this, WidgetHelper.TintRole.Primary, Colors.White),
             _ => WidgetHelper.FullColorPrimaryInk(isDark),
         };
         var secondaryInk = mode switch
         {
-            VisualMode.ClearDimmed => Color.FromArgb(188, 255, 255, 255),
+            VisualMode.ClearDimmed => WidgetHelper.WithAlpha(WidgetHelper.ResolveMonoColor(this, Colors.White), 0.74),
             VisualMode.Tinted => WidgetHelper.ResolveTintRole(this, WidgetHelper.TintRole.Secondary, Color.FromArgb(190, 255, 255, 255)),
             _ => WidgetHelper.FullColorSecondaryInk(isDark),
         };

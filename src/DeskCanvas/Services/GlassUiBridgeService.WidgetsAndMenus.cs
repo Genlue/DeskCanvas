@@ -418,6 +418,12 @@ public sealed partial class GlassUiBridgeService
                     break;
                 case "remove_widget":
                 {
+                    var live = FindLiveWidgetWindow(instanceId);
+                    if (live != null)
+                    {
+                        live.RemoveFromIpc();
+                        break;
+                    }
                     var screensLayout = layoutProvider.Get();
                     var match = FindWidget(screensLayout, instanceId);
                     if (match == null || screensLayout == null) break;

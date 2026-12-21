@@ -62,8 +62,16 @@ public class Program
         }
         catch (Exception e)
         {
-            var fileName = Path.Combine(Const.DataFolder, "crash_log.txt");
-            File.WriteAllText(fileName, e.ToString());
+            try
+            {
+                Directory.CreateDirectory(Const.DataFolder);
+                var fileName = Path.Combine(Const.DataFolder, "crash_log.txt");
+                File.WriteAllText(fileName, e.ToString());
+            }
+            catch
+            {
+                // Best-effort crash logging must never mask the original exception.
+            }
             throw;
         }
     }

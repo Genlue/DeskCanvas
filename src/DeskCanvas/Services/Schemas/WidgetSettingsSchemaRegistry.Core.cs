@@ -79,7 +79,7 @@ internal static partial class WidgetSettingsSchemaRegistry
         c.Category = "时钟与日历";
         c.Title = "世界时钟";
         var sec = c.Section("说明");
-        sec.Fields.Add(Field("_info", "城市管理", "text",
+        sec.Fields.Add(Field("_info", "城市管理", "info",
             JsonValue.Create("点击桌面世界时钟组件可打开时钟应用管理城市"),
             hint: "当前展示库比蒂诺、东京、悉尼、巴黎四个城市"));
     }

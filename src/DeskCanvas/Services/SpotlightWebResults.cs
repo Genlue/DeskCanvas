@@ -286,11 +286,9 @@ public sealed class SpotlightWebResults
 
     private static HttpClient CreateClient()
     {
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All,
-            AllowAutoRedirect = true,
-        };
+        var handler = DeskCanvas.Core.Services.ProxySettings.CreateHandler();
+        handler.AutomaticDecompression = DecompressionMethods.All;
+        handler.AllowAutoRedirect = true;
 
         var client = new HttpClient(handler)
         {

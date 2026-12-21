@@ -155,6 +155,7 @@ public sealed partial class GlassUiBridgeService
                 ["fullscreenBehavior"] = (s.FullscreenBehavior ?? FullscreenBehavior.Hide).ToString(),
                 ["activeProfile"] = profileService.GetActiveProfile(),
                 ["profiles"] = profiles,
+                ["hasCompletedOnboarding"] = s.HasCompletedOnboarding || V4MigrationService.IsSentinelCompleted(),
             },
             ["advanced"] = new JsonObject
             {
@@ -183,6 +184,7 @@ public sealed partial class GlassUiBridgeService
         var runOnStartup = current.RunOnStartup;
         var showTrayIcon = current.ShowTrayIcon;
         var fullscreen = current.FullscreenBehavior;
+        var hasCompletedOnboarding = current.HasCompletedOnboarding;
         var httpProxy = current.HttpProxy;
         var updateInterval = current.UpdateInterval;
         var updateUrl = current.UpdateUrl;
@@ -392,6 +394,12 @@ public sealed partial class GlassUiBridgeService
             if (g["showTrayIcon"] is JsonValue sti) showTrayIcon = sti.GetValue<bool>();
             if (g["fullscreenBehavior"] is JsonValue fb && Enum.TryParse<FullscreenBehavior>(fb.GetValue<string>(), true, out var parsedFb))
                 fullscreen = parsedFb;
+            if (g["hasCompletedOnboarding"] is JsonValue hco)
+            {
+                hasCompletedOnboarding = hco.GetValue<bool>();
+                if (hasCompletedOnboarding)
+                    V4MigrationService.MarkSentinelCompleted();
+            }
         }
 
         if (patch["advanced"] is JsonObject adv)
@@ -416,6 +424,7 @@ public sealed partial class GlassUiBridgeService
             RunOnStartup = runOnStartup,
             ShowTrayIcon = showTrayIcon,
             FullscreenBehavior = fullscreen,
+            HasCompletedOnboarding = hasCompletedOnboarding,
             HttpProxy = httpProxy,
             UpdateInterval = updateInterval,
             UpdateUrl = updateUrl,

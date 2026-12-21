@@ -104,8 +104,6 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
-        ActualThemeVariantChanged += (_, _) => Dispatcher.UIThread.Post(RebuildView);
-        ResourcesChanged += (_, _) => Dispatcher.UIThread.Post(RebuildView);
 
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
@@ -117,6 +115,14 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
 
     public FolderView(IWidgetLayoutProvider widgetLayoutProvider, FolderModel model)
         : this(model, widgetLayoutProvider) { }
+
+    protected override void OnThemeOrResourcesChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed) RebuildView();
+        });
+    }
 
     protected override void OnModelUpdated(FolderModel previous, FolderModel current, WidgetLayout layout)
     {

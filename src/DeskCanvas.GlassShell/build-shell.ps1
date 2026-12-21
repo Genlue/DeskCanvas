@@ -1,6 +1,7 @@
 # Build DeskCanvas.GlassShell (Leptos 0.8 WASM + Tauri 2 + GlassDesign v0.15.0)
 param(
-    [switch]$SkipExport
+    [switch]$SkipExport,
+    [switch]$SkipNativeApps
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -62,7 +63,7 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $NativeAppsScript = Join-Path $Root "..\..\scripts\build-native-apps.ps1"
-    if (Test-Path $NativeAppsScript) {
+    if ((-not $SkipNativeApps) -and (Test-Path $NativeAppsScript)) {
         Write-Host "[5/5] Stamping 8 independent native app EXEs..." -ForegroundColor Cyan
         & $NativeAppsScript -SourceShellExe (Join-Path $Root "target\release\deskcanvas-glass-shell.exe")
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

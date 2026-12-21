@@ -40,15 +40,18 @@ public sealed record WeatherSnapshot(
     bool IsNight,
     IReadOnlyList<HourlyPoint> Hourly,
     IReadOnlyList<DailyPoint> Daily,
-    int ApparentTemp = 5,
-    double WindSpeedKmh = 4.0,
-    string PrecipitationSummary = "10天内无降水",
-    int? Aqi = 52,
+    int ApparentTemp = 0,
+    double WindSpeedKmh = 0.0,
+    string PrecipitationSummary = "--",
+    int? Aqi = null,
     DateTime? TodaySunrise = null,
     DateTime? TodaySunset = null,
     DateTime? TomorrowSunrise = null,
-    double Latitude = 30.8086,
-    double Longitude = 103.8878);
+    double Latitude = 0.0,
+    double Longitude = 0.0,
+    int? UtcOffsetSeconds = null,
+    bool IsUnavailable = false,
+    string? ErrorMessage = null);
 
 internal sealed class WeatherService
 {
@@ -123,12 +126,16 @@ internal sealed class WeatherService
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
             var root = doc.RootElement;
 
+            var utcOffsetSeconds = root.TryGetProperty("utc_offset_seconds", out var offsetEl) && offsetEl.ValueKind == JsonValueKind.Number
+                ? offsetEl.GetInt32()
+                : (int?)null;
+
             var cur = root.GetProperty("current");
             var curTemp = (int)Math.Round(cur.GetProperty("temperature_2m").GetDouble());
             var apparentTemp = cur.TryGetProperty("apparent_temperature", out var appEl)
                 ? (int)Math.Round(appEl.GetDouble())
                 : curTemp;
-            var windKmh = cur.TryGetProperty("wind_speed_10m", out var windEl) ? windEl.GetDouble() : 4.0;
+            var windKmh = cur.TryGetProperty("wind_speed_10m", out var windEl) ? windEl.GetDouble() : 0.0;
             var curCode = cur.GetProperty("weather_code").GetInt32();
             var isDay = cur.TryGetProperty("is_day", out var dayProp) && dayProp.GetInt32() == 1;
 
@@ -165,7 +172,9 @@ internal sealed class WeatherService
             var hTemps = hourlyEl.GetProperty("temperature_2m");
             var hCodes = hourlyEl.GetProperty("weather_code");
 
-            var now = DateTime.Now;
+            var now = utcOffsetSeconds.HasValue
+                ? DateTime.UtcNow.AddSeconds(utcOffsetSeconds.Value)
+                : DateTime.Now;
             var hourlyList = new List<HourlyPoint>(6);
             var insertedSunset = false;
 
@@ -215,11 +224,20 @@ internal sealed class WeatherService
                 TodaySunset: todaySunset,
                 TomorrowSunrise: tomorrowSunrise,
                 Latitude: lat,
-                Longitude: lon);
+                Longitude: lon,
+                UtcOffsetSeconds: utcOffsetSeconds);
         }
-        catch
+        catch (OperationCanceledException)
         {
-            return CreateFallbackSnapshot(string.IsNullOrWhiteSpace(model.CityName) ? "当前位置" : model.CityName);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var fallbackCity = string.IsNullOrWhiteSpace(model.CityName) ? "当前位置" : model.CityName.Trim();
+            var reason = ex is InvalidOperationException && !string.IsNullOrWhiteSpace(ex.Message)
+                ? ex.Message
+                : "暂无天气数据";
+            return CreateUnavailableSnapshot(fallbackCity, reason);
         }
     }
 
@@ -262,7 +280,7 @@ internal sealed class WeatherService
         }
         catch
         {
-            return "10天内无降水";
+            return "--";
         }
     }
 
@@ -284,6 +302,10 @@ internal sealed class WeatherService
                 return (int)Math.Round(aqiEl.GetDouble());
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch { }
         return null;
     }
@@ -303,26 +325,26 @@ internal sealed class WeatherService
                 first.GetProperty("longitude").GetDouble(),
                 first.TryGetProperty("name", out var n) ? (n.GetString() ?? city) : city);
         }
-        return (30.8086, 103.8878, city);
+        throw new InvalidOperationException($"未找到城市：{city}");
     }
 
     private static async Task<(double Lat, double Lon, string City)> ResolveIpLocationAsync(CancellationToken ct)
     {
-        try
+        using var resp = await Http.GetAsync("https://ipwho.is/?lang=zh-CN", ct);
+        resp.EnsureSuccessStatusCode();
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("success", out var okEl) && okEl.ValueKind == JsonValueKind.False)
+            throw new InvalidOperationException("定位失败");
+
+        if (root.TryGetProperty("latitude", out var latEl) && latEl.ValueKind == JsonValueKind.Number &&
+            root.TryGetProperty("longitude", out var lonEl) && lonEl.ValueKind == JsonValueKind.Number)
         {
-            using var resp = await Http.GetAsync("http://ip-api.com/json/?lang=zh-CN", ct);
-            resp.EnsureSuccessStatusCode();
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-            var root = doc.RootElement;
-            if (root.TryGetProperty("lat", out var latEl) && root.TryGetProperty("lon", out var lonEl))
-            {
-                var city = root.TryGetProperty("city", out var cityEl) ? cityEl.GetString() : null;
-                return (latEl.GetDouble(), lonEl.GetDouble(), string.IsNullOrWhiteSpace(city) ? "当前位置" : city);
-            }
+            var city = root.TryGetProperty("city", out var cityEl) ? cityEl.GetString() : null;
+            return (latEl.GetDouble(), lonEl.GetDouble(), string.IsNullOrWhiteSpace(city) ? "当前位置" : city);
         }
-        catch { }
-        return (30.8086, 103.8878, "成都");
+        throw new InvalidOperationException("定位失败");
     }
 
     private static string FormatChineseWeekday(string isoDate, int index)
@@ -363,11 +385,38 @@ internal sealed class WeatherService
         3 => "阴",
         45 or 48 => "雾",
         51 or 53 or 55 => "毛毛雨",
+        56 or 57 => "冻毛毛雨",
         61 or 63 or 65 or 80 or 81 or 82 => "小雨",
+        66 or 67 => "冻雨",
         71 or 73 or 75 or 85 or 86 => "降雪",
+        77 => "米雪",
         95 or 96 or 99 => "雷阵雨",
         _ => "大部多云",
     };
+
+    public static WeatherSnapshot CreateUnavailableSnapshot(string city, string errorMessage = "暂无数据") =>
+        new(
+            CityName: string.IsNullOrWhiteSpace(city) ? "当前位置" : city,
+            CurrentTemp: 0,
+            TodayHigh: 0,
+            TodayLow: 0,
+            ConditionText: errorMessage,
+            CurrentGlyph: WeatherGlyphKind.Cloudy,
+            IsNight: false,
+            Hourly: [],
+            Daily: [],
+            ApparentTemp: 0,
+            WindSpeedKmh: 0.0,
+            PrecipitationSummary: "--",
+            Aqi: null,
+            TodaySunrise: null,
+            TodaySunset: null,
+            TomorrowSunrise: null,
+            Latitude: 0.0,
+            Longitude: 0.0,
+            UtcOffsetSeconds: null,
+            IsUnavailable: true,
+            ErrorMessage: errorMessage);
 
     public static WeatherSnapshot CreateFallbackSnapshot(string city)
     {

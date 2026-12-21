@@ -64,8 +64,10 @@ public static class LiquidGlassRenderer
             if (source == null) return null;
             try
             {
+                var pixelScale = frame.PixelScale > 0f && float.IsFinite(frame.PixelScale) ? frame.PixelScale : 1f;
                 var p = LiquidGlassEffect.BuildParams(frame, source.Scale,
-                    regionX: source.RegionX, regionY: source.RegionY);
+                    regionX: (int)MathF.Round(source.RegionX * pixelScale),
+                    regionY: (int)MathF.Round(source.RegionY * pixelScale));
                 var shape = LiquidGlassShape.RoundedRect(new SKSize(p.Width, p.Height), p.Radius);
                 var backdrop = new LiquidGlassBackdrop(source.Backdrop,
                     new SKPoint(p.SourceOriginX, p.SourceOriginY), p.SourceScale,

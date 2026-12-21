@@ -89,13 +89,14 @@ public sealed class WeatherForecastView : WeatherWidgetBase
             9.5 * s,
             primaryBrush);
 
-        var tempFt = WeatherDrawHelper.MakeText($"{snapshot.CurrentTemp}°", 44.0 * s, FontWeight.Light, primaryBrush);
+        var unavail = snapshot.IsUnavailable;
+        var tempFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.CurrentTemp}°", 44.0 * s, FontWeight.Light, primaryBrush);
         ctx.DrawText(tempFt, new Point(pad - 1.5 * s, pad + cityFt.Height - 3.0 * s));
 
         var hlTempFontSize = 18.0 * s;
         var hlLabelFontSize = 8.4 * s;
-        var highValFt = WeatherDrawHelper.MakeText($"{snapshot.TodayHigh}°", hlTempFontSize, FontWeight.Regular, primaryBrush);
-        var lowValFt = WeatherDrawHelper.MakeText($"{snapshot.TodayLow}°", hlTempFontSize, FontWeight.Regular, primaryBrush);
+        var highValFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.TodayHigh}°", hlTempFontSize, FontWeight.Regular, primaryBrush);
+        var lowValFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.TodayLow}°", hlTempFontSize, FontWeight.Regular, primaryBrush);
         var hlRowY = h - pad - highValFt.Height;
 
         var condFt = WeatherDrawHelper.MakeText(snapshot.ConditionText, 12.8 * s, FontWeight.Medium, primaryBrush);
@@ -227,7 +228,8 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         DrawShadowedText(ctx, cityFt, new Point(padX, padY), mode);
         DrawLocationArrow(ctx, new Point(padX + cityFt.Width + 5, padY + 4), 10.0, primaryBrush);
 
-        var tempFt = MakeText($"{snapshot.CurrentTemp}°", 42.0, FontWeight.Light, primaryBrush);
+        var unavail = snapshot.IsUnavailable;
+        var tempFt = MakeText(unavail ? "--°" : $"{snapshot.CurrentTemp}°", 42.0, FontWeight.Light, primaryBrush);
         DrawShadowedText(ctx, tempFt, new Point(padX - 2, padY + 15), mode);
 
         var rightX = w - padX;
@@ -236,8 +238,8 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         var condFt = MakeText(snapshot.ConditionText, 12.5, FontWeight.SemiBold, primaryBrush);
         DrawShadowedText(ctx, condFt, new Point(rightX - condFt.Width, padY + 23), mode);
 
-        var loValFt = MakeText($"{snapshot.TodayLow}°", 16.0, FontWeight.Medium, primaryBrush);
-        var hiValFt = MakeText($"{snapshot.TodayHigh}°", 16.0, FontWeight.Medium, primaryBrush);
+        var loValFt = MakeText(unavail ? "--°" : $"{snapshot.TodayLow}°", 16.0, FontWeight.Medium, primaryBrush);
+        var hiValFt = MakeText(unavail ? "--°" : $"{snapshot.TodayHigh}°", 16.0, FontWeight.Medium, primaryBrush);
         var lblZui = MakeText("最", 7.8, FontWeight.SemiBold, secondaryBrush);
         var lblDi = MakeText("低", 7.8, FontWeight.SemiBold, secondaryBrush);
         var lblGao = MakeText("高", 7.8, FontWeight.SemiBold, secondaryBrush);

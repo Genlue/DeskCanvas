@@ -444,8 +444,10 @@ public sealed partial class NativeAppsService
             }
 
             await AtomicWriteTextAsync(path, body, ct).ConfigureAwait(false);
-            var pinned = LoadPinnedSet().Contains(id);
-            return BuildNoteDetail(new FileInfo(path), "notes", pinned, body);
+            var meta = LoadNotesMeta();
+            var pinned = meta.Pinned.Contains(id);
+            var grp = meta.NoteGroups.TryGetValue(id, out var gName) ? gName : string.Empty;
+            return BuildNoteDetail(new FileInfo(path), "notes", pinned, body, grp);
         }
         finally { _notesLock.Release(); }
     }
@@ -462,8 +464,11 @@ public sealed partial class NativeAppsService
             EnsureNotesDirs();
             var normal = Path.Combine(NotesDir, id);
             var trash = Path.Combine(NotesTrashDir, id);
-            var pinned = LoadPinnedSet();
-            if (pinned.Remove(id)) await SavePinnedSetAsync(pinned, ct).ConfigureAwait(false);
+            var meta = LoadNotesMeta();
+            var metaChanged = meta.Pinned.Remove(id);
+            if (permanent || !File.Exists(normal))
+                metaChanged |= meta.NoteGroups.Remove(id);
+            if (metaChanged) await SaveNotesMetaAsync(meta, ct).ConfigureAwait(false);
 
             if (permanent)
             {
@@ -523,9 +528,12 @@ public sealed partial class NativeAppsService
         try
         {
             Process.Start(new ProcessStartInfo { FileName = NotesDir, UseShellExecute = true });
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
         }
-        catch { }
-        return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+        catch (Exception ex)
+        {
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = false, ["error"] = ex.Message });
+        }
     }
 
     private async Task<JsonNode?> NotesDuplicateAsync(JsonObject? @params, CancellationToken ct)
@@ -547,7 +555,15 @@ public sealed partial class NativeAppsService
                 fileName = $"{stem}_副本{n++}.md";
             var destPath = Path.Combine(NotesDir, fileName);
             await AtomicWriteTextAsync(destPath, content, ct).ConfigureAwait(false);
-            return BuildNoteDetail(new FileInfo(destPath), "notes", false, content);
+            var meta = LoadNotesMeta();
+            var grp = string.Empty;
+            if (meta.NoteGroups.TryGetValue(id, out var srcGroup) && !string.IsNullOrWhiteSpace(srcGroup))
+            {
+                grp = srcGroup;
+                meta.NoteGroups[fileName] = grp;
+                await SaveNotesMetaAsync(meta, ct).ConfigureAwait(false);
+            }
+            return BuildNoteDetail(new FileInfo(destPath), "notes", false, content, grp);
         }
         finally { _notesLock.Release(); }
     }

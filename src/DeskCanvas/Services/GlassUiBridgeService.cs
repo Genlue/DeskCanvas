@@ -106,8 +106,12 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
             try
             {
                 var assembly = assemblyProvider.LoadAssembly(widget.Type);
+                var sub = (widget.SubType ?? string.Empty).Trim();
                 var attr = assembly.GetCustomAttributes<WidgetInfoAttribute>()
-                    .FirstOrDefault(a => string.Equals(a.ViewType.Name, widget.SubType, StringComparison.Ordinal));
+                    .FirstOrDefault(a =>
+                        string.Equals(a.ViewType.Name, sub, StringComparison.OrdinalIgnoreCase)
+                        || (!string.IsNullOrWhiteSpace(a.LegacySubTypes)
+                            && a.LegacySubTypes.Split(',').Any(l => string.Equals(l.Trim(), sub, StringComparison.OrdinalIgnoreCase))));
                 if (attr != null)
                 {
                     if (attr.PresetSpans.Count > 0)
@@ -197,6 +201,8 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         listenerTask = Task.Run(() => ListenLoopAsync(cts.Token));
     }
 
+    private readonly HashSet<int> launchedPids = [];
+
     public void OpenAppSettings(string? initialPage = null)
     {
         var args = string.IsNullOrWhiteSpace(initialPage)
@@ -206,6 +212,18 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         if (!TryLaunchShell(args, singleInstanceKey: "settings"))
         {
             GlassDiagnostics.Event("[glass-shell] failed to launch deskcanvas-glass-shell.exe for settings (legacy Avalonia settings fallback disabled)");
+        }
+    }
+
+    public void OpenOnboarding(bool migrated = false)
+    {
+        var args = migrated
+            ? "--mode onboarding --page migrated"
+            : "--mode onboarding";
+
+        if (!TryLaunchShell(args, singleInstanceKey: "onboarding"))
+        {
+            GlassDiagnostics.Event("[glass-shell] failed to launch deskcanvas-glass-shell.exe for onboarding");
         }
     }
 
@@ -309,11 +327,29 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
             });
             if (proc == null) return false;
 
-            if (!string.IsNullOrWhiteSpace(singleInstanceKey))
+            lock (shellProcessesLock)
             {
-                lock (shellProcessesLock)
+                launchedPids.Add(proc.Id);
+                if (!string.IsNullOrWhiteSpace(singleInstanceKey))
                 {
                     runningShells[singleInstanceKey] = proc;
+                }
+                else
+                {
+                    // Prune exited entries when launching transient menus.
+                    var deadKeys = new List<string>();
+                    foreach (var kv in runningShells)
+                    {
+                        var dead = false;
+                        try { dead = kv.Value.HasExited; } catch { dead = true; }
+                        if (dead)
+                        {
+                            try { kv.Value.Dispose(); } catch { }
+                            deadKeys.Add(kv.Key);
+                        }
+                    }
+                    foreach (var k in deadKeys) runningShells.Remove(k);
+                    proc.Dispose();
                 }
             }
             return true;
@@ -422,19 +458,30 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
 
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
     {
-        await using (pipe)
-        using (var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true))
-        await using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true })
+        try
         {
-            while (!ct.IsCancellationRequested && pipe.IsConnected)
+            await using (pipe)
+            using (var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true))
+            await using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true })
             {
-                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-                if (line == null) break;
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                while (!ct.IsCancellationRequested && pipe.IsConnected)
+                {
+                    var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    if (line == null) break;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
 
-                var response = await DispatchJsonRpcAsync(line).ConfigureAwait(false);
-                await writer.WriteLineAsync(response).ConfigureAwait(false);
+                    var response = await DispatchJsonRpcAsync(line).ConfigureAwait(false);
+                    await writer.WriteLineAsync(response).ConfigureAwait(false);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
+        catch (IOException)
+        {
+            // Client disconnected abruptly (broken pipe).
         }
     }
 
@@ -450,7 +497,14 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
 
             JsonNode? result = method switch
             {
-                "host.ping" => new JsonObject { ["ok"] = true, ["version"] = "2.2-macos-glass" },
+                "host.ping" => new JsonObject
+                {
+                    ["ok"] = true,
+                    ["version"] = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "5.0.0",
+                },
+                "onboarding.getState" => BuildOnboardingState(),
+                "onboarding.complete" => await CompleteOnboardingAsync().ConfigureAwait(false),
+                "onboarding.open" => OpenOnboardingRpc(@params),
                 "settings.get" => BuildSettingsSnapshot(),
                 "settings.patch" => await ApplySettingsPatchAsync(@params).ConfigureAwait(false),
                 "gallery.list" => BuildGalleryCatalog(),
@@ -514,14 +568,80 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         }
     }
 
+    private JsonObject BuildOnboardingState()
+    {
+        var completed = appSettingsProvider.Get().HasCompletedOnboarding || V4MigrationService.IsSentinelCompleted();
+        var report = V4MigrationService.ReadReport();
+
+        var migratedArr = new JsonArray();
+        var skippedArr = new JsonArray();
+        if (report != null)
+        {
+            foreach (var item in report.MigratedItems)
+            {
+                migratedArr.Add(new JsonObject
+                {
+                    ["instanceId"] = item.InstanceId,
+                    ["oldType"] = item.OldType,
+                    ["oldSubType"] = item.OldSubType,
+                    ["newType"] = item.NewType,
+                    ["newSubType"] = item.NewSubType,
+                });
+            }
+            foreach (var item in report.SkippedItems)
+            {
+                skippedArr.Add(new JsonObject
+                {
+                    ["instanceId"] = item.InstanceId,
+                    ["oldType"] = item.OldType,
+                    ["oldSubType"] = item.OldSubType,
+                    ["reason"] = item.Reason,
+                });
+            }
+        }
+
+        return new JsonObject
+        {
+            ["hasCompletedOnboarding"] = completed,
+            ["isV4Upgrade"] = report?.IsV4Upgrade ?? false,
+            ["migratedCount"] = report?.MigratedCount ?? 0,
+            ["skippedCount"] = report?.SkippedCount ?? 0,
+            ["backupPath"] = report?.BackupPath,
+            ["migratedItems"] = migratedArr,
+            ["skippedItems"] = skippedArr,
+        };
+    }
+
+    private async Task<JsonNode> CompleteOnboardingAsync()
+    {
+        V4MigrationService.MarkSentinelCompleted();
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var current = appSettingsProvider.Get();
+            if (!current.HasCompletedOnboarding)
+                appSettingsProvider.Save(current with { HasCompletedOnboarding = true });
+        });
+        return new JsonObject { ["ok"] = true };
+    }
+
+    private JsonObject OpenOnboardingRpc(JsonObject? @params)
+    {
+        var migrated = @params?["migrated"]?.GetValue<bool>() ?? false;
+        OpenOnboarding(migrated);
+        return new JsonObject { ["opened"] = true };
+    }
+
     /// <summary>结束所有由 DeskCanvas 启动的 GlassShell 与独立原生应用壳进程。</summary>
     public void TerminateAllShells()
     {
         List<Process> toKill;
+        int[] pidsToKill;
         lock (shellProcessesLock)
         {
             toKill = runningShells.Values.ToList();
             runningShells.Clear();
+            pidsToKill = launchedPids.ToArray();
+            launchedPids.Clear();
         }
 
         foreach (var proc in toKill)
@@ -538,36 +658,14 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
             }
         }
 
-        // 兜底清理同名独立原生应用与设置壳进程，确保退出主程序时无残留窗口。
-        string[] shellProcNames =
-        [
-            "deskcanvas-glass-shell",
-            "DeskCanvas.Notes",
-            "DeskCanvas.Reminders",
-            "DeskCanvas.Calendar",
-            "DeskCanvas.Clock",
-            "DeskCanvas.Weather",
-            "DeskCanvas.Maps",
-            "DeskCanvas.Schedule",
-            "DeskCanvas.Clipboard",
-        ];
-        foreach (var name in shellProcNames)
+        // Kill any transient child PIDs we spawned (menus/dialogs) without touching unrelated processes.
+        foreach (var pid in pidsToKill)
         {
             try
             {
-                foreach (var p in Process.GetProcessesByName(name))
-                {
-                    try
-                    {
-                        if (!p.HasExited)
-                            p.Kill(entireProcessTree: true);
-                    }
-                    catch { }
-                    finally
-                    {
-                        try { p.Dispose(); } catch { }
-                    }
-                }
+                using var p = Process.GetProcessById(pid);
+                if (!p.HasExited)
+                    p.Kill(entireProcessTree: true);
             }
             catch { }
         }
@@ -580,6 +678,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         try { cts?.Cancel(); } catch { }
         cts?.Dispose();
         TerminateAllShells();
+        nativeApps.Dispose();
     }
 }
 

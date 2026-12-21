@@ -59,7 +59,8 @@ public sealed class WeatherDetailsView : WeatherWidgetBase
             9.0 * s,
             primaryBrush);
 
-        var tempFt = WeatherDrawHelper.MakeText($"{snapshot.CurrentTemp}°", 36.0 * s, FontWeight.Regular, primaryBrush);
+        var unavail = snapshot.IsUnavailable;
+        var tempFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.CurrentTemp}°", 36.0 * s, FontWeight.Regular, primaryBrush);
         context.DrawText(tempFt, new Point(pad - 1.0 * s, pad + cityFt.Height - 4.0 * s));
 
         // Top-right: Weather glyph + high + low
@@ -72,21 +73,22 @@ public sealed class WeatherDetailsView : WeatherWidgetBase
             mode,
             primaryColor);
 
-        var hiFt = WeatherDrawHelper.MakeText($"{snapshot.TodayHigh}°", 12.2 * s, FontWeight.SemiBold, primaryBrush);
-        var loFt = WeatherDrawHelper.MakeText($"{snapshot.TodayLow}°", 12.2 * s, FontWeight.Medium, lowBrush);
+        var hiFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.TodayHigh}°", 12.2 * s, FontWeight.SemiBold, primaryBrush);
+        var loFt = WeatherDrawHelper.MakeText(unavail ? "--°" : $"{snapshot.TodayLow}°", 12.2 * s, FontWeight.Medium, lowBrush);
         var hiY = pad + glyphSize + 1.0 * s;
         context.DrawText(hiFt, new Point(w - pad - hiFt.Width, hiY));
         context.DrawText(loFt, new Point(w - pad - loFt.Width, hiY + hiFt.Height - 1.5 * s));
 
         // 4 detail rows
-        var beaufort = WeatherDrawHelper.WindKmhToBeaufort(snapshot.WindSpeedKmh);
-        var aqiText = snapshot.Aqi.HasValue ? snapshot.Aqi.Value.ToString() : "--";
+        var windText = unavail ? "--" : $"{WeatherDrawHelper.WindKmhToBeaufort(snapshot.WindSpeedKmh)} 级";
+        var aqiText = !unavail && snapshot.Aqi.HasValue ? snapshot.Aqi.Value.ToString() : "--";
+        var feelsText = unavail ? "--°" : $"{snapshot.ApparentTemp}°";
         (string Label, string Value)[] rows =
         [
-            ("降水", string.IsNullOrWhiteSpace(snapshot.PrecipitationSummary) ? "10天内无降水" : snapshot.PrecipitationSummary),
-            ("风", $"{beaufort} 级"),
+            ("降水", unavail || string.IsNullOrWhiteSpace(snapshot.PrecipitationSummary) ? "--" : snapshot.PrecipitationSummary),
+            ("风", windText),
             ("AQI", aqiText),
-            ("体感温度", $"{snapshot.ApparentTemp}°"),
+            ("体感温度", feelsText),
         ];
 
         var rowsTop = h * 0.475;

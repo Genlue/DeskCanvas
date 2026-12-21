@@ -96,11 +96,39 @@ internal sealed class GlassSource : IDisposable
     /// <summary>See <see cref="RegionX"/>.</summary>
     public int RegionY { get; }
 
+    // The atlas as a child shader. Built once and reused by every material created against this
+    // source: SKBitmap.ToShader mints a new raster image per call, and a fresh image each frame
+    // means a fresh 5120×2712 GPU upload per frame while a card is dragged. One shared shader
+    // keeps Skia's texture cache hit instead.
+    private SKShader? contentShader;
+    private readonly object contentGate = new();
+
+    /// <summary>
+    /// The atlas child shader for this source, built on first use and valid for the source's
+    /// lifetime. Cast to <c>LiquidGlassBackdrop.ContentShader</c> so nobody has to own it.
+    /// </summary>
+    public SKShader ContentShader
+    {
+        get
+        {
+            var existing = Volatile.Read(ref contentShader);
+            if (existing != null) return existing;
+            lock (contentGate)
+            {
+                return contentShader ??= backdrop.ToShader(
+                    SKShaderTileMode.Clamp, SKShaderTileMode.Clamp,
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+            }
+        }
+    }
+
     public void AddRef() => Interlocked.Increment(ref references);
 
     public void Dispose()
     {
         if (Interlocked.Decrement(ref references) > 0) return;
+        try { contentShader?.Dispose(); } catch { }
+        contentShader = null;
         try { backdrop.Dispose(); } catch { }
     }
 }
@@ -139,9 +167,19 @@ internal static class LiquidGlassSourceCache
         var glass = frame.Theme.EffectiveGlass;
         var scale = Math.Clamp((float)(glass.BackdropClarity / 100.0), MinBackdropScale, 1f);
 
+        // The frame's own coordinates are physical pixels scaled by PixelScale (the CPU fallback
+        // renders large cards at reduced quality). A live patch is still physical pixels, so its
+        // extent in frame coordinates is patch.Size * PixelScale — matching DrawWallpaper, which
+        // paints the patch at image.Width * PixelScale. Static snapshots already report their
+        // extent through the frame's DesktopWidth/Height.
+        var pixelScale = frame.PixelScale > 0f && float.IsFinite(frame.PixelScale) ? frame.PixelScale : 1f;
         var patch = wallpaper.LiveCapture ? wallpaper.CachedBitmap : null;
-        var sourceWidth = patch?.Width ?? (int)desktopWidth;
-        var sourceHeight = patch?.Height ?? (int)desktopHeight;
+        var sourceWidth = patch != null
+            ? Math.Max(1, (int)MathF.Ceiling(patch.Width * pixelScale))
+            : (int)desktopWidth;
+        var sourceHeight = patch != null
+            ? Math.Max(1, (int)MathF.Ceiling(patch.Height * pixelScale))
+            : (int)desktopHeight;
         var width = Math.Max(1, (int)MathF.Ceiling(sourceWidth * scale));
         var height = Math.Max(1, (int)MathF.Ceiling(sourceHeight * scale));
         var backdropScale = frame.EffectiveBackdropScale;

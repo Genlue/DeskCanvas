@@ -67,6 +67,14 @@ public readonly record struct LiquidGlassBackdrop
     /// <summary>True when a packed mip atlas is attached.</summary>
     public bool HasAtlas => LevelRects is { Length: > 0 };
 
+    /// <summary>
+    /// An optional pre-built child shader for <see cref="Bitmap"/>, owned by the caller and never
+    /// disposed by the pass. Passing the same instance every frame is what keeps the Atlas texture
+    /// resident on the GPU: <see cref="SKBitmap.ToShader"/> creates a fresh raster image each call,
+    /// so a material rebuilt per frame would otherwise re-upload the whole backdrop every draw.
+    /// </summary>
+    public SKShader? ContentShader { get; init; }
+
     /// <summary>Size of the sampled area in destination (render) pixels.</summary>
     public SKSize SizeInDestinationPixels => new(BaseSize.Width / Scale, BaseSize.Height / Scale);
 

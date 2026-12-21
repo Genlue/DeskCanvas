@@ -16,12 +16,28 @@ namespace DeskCanvas.Services.GlassCapture;
 /// </summary>
 internal static class CaptureSpace
 {
-    /// <summary>The whole virtual desktop, in physical pixels.</summary>
-    public static CaptureRect VirtualScreen() => CaptureRect.FromSize(
-        NativeMethods.GetSystemMetrics(NativeMethods.SmXVirtualScreen),
-        NativeMethods.GetSystemMetrics(NativeMethods.SmYVirtualScreen),
-        NativeMethods.GetSystemMetrics(NativeMethods.SmCxVirtualScreen),
-        NativeMethods.GetSystemMetrics(NativeMethods.SmCyVirtualScreen));
+    /// <summary>
+    /// The whole virtual desktop, in physical pixels. The DPI context is pinned to
+    /// per-monitor-v2 for the call: this runs on worker threads (capture, atlas builds) whose
+    /// default awareness virtualises the metrics — a 2560×1440 desktop then reads as 1920×1080,
+    /// clipping a full-desktop capture and making every region in the wrong coordinate space.
+    /// </summary>
+    public static CaptureRect VirtualScreen()
+    {
+        var previous = NativeMethods.SetThreadDpiAwarenessContext(NativeMethods.DpiAwarenessPerMonitorV2);
+        try
+        {
+            return CaptureRect.FromSize(
+                NativeMethods.GetSystemMetrics(NativeMethods.SmXVirtualScreen),
+                NativeMethods.GetSystemMetrics(NativeMethods.SmYVirtualScreen),
+                NativeMethods.GetSystemMetrics(NativeMethods.SmCxVirtualScreen),
+                NativeMethods.GetSystemMetrics(NativeMethods.SmCyVirtualScreen));
+        }
+        finally
+        {
+            NativeMethods.SetThreadDpiAwarenessContext(previous);
+        }
+    }
 
     /// <summary>The monitor's bounds in virtual-desktop physical pixels.</summary>
     public static CaptureRect MonitorBounds(IntPtr monitor)

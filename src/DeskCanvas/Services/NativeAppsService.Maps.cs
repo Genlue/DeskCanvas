@@ -16,9 +16,15 @@ public sealed partial class NativeAppsService
 
     private static HttpClient CreateMapsHttpClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskCanvas-Maps/1.0 (Windows; NativeApp)");
-        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("zh-CN,zh;q=0.9,en;q=0.8");
+        var client = new HttpClient(DeskCanvas.Core.Services.ProxySettings.CreateHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "5.0.0";
+        var lang = CultureInfo.CurrentUICulture.Name;
+        if (string.IsNullOrWhiteSpace(lang)) lang = "en-US";
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"DeskCanvas-Maps/{version} (Windows; NativeApp)");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd($"{lang},en;q=0.8");
         return client;
     }
 
@@ -130,11 +136,9 @@ public sealed partial class NativeAppsService
         await _mapsLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var dir = Path.GetDirectoryName(MapsStatePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var payload = @params["state"] is JsonObject stateObj ? stateObj : @params;
             var json = payload.ToJsonString(WriteJsonOptions);
-            await File.WriteAllTextAsync(MapsStatePath, json, ct).ConfigureAwait(false);
+            await AtomicWriteTextAsync(MapsStatePath, json, ct).ConfigureAwait(false);
             return new JsonObject { ["ok"] = true };
         }
         finally
@@ -152,10 +156,12 @@ public sealed partial class NativeAppsService
 
         try
         {
+            var acceptLang = CultureInfo.CurrentUICulture.Name;
+            if (string.IsNullOrWhiteSpace(acceptLang)) acceptLang = "en";
             var uri = new UriBuilder("https", "nominatim.openstreetmap.org")
             {
                 Path = "/search",
-                Query = $"format=json&addressdetails=1&accept-language=zh-CN,zh,en&limit=10&q={Uri.EscapeDataString(query)}",
+                Query = $"format=json&addressdetails=1&accept-language={Uri.EscapeDataString(acceptLang)},en&limit=10&q={Uri.EscapeDataString(query)}",
             }.Uri;
             using var resp = await MapsHttp.GetAsync(uri, ct).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode)
@@ -211,10 +217,12 @@ public sealed partial class NativeAppsService
 
         try
         {
+            var acceptLang = CultureInfo.CurrentUICulture.Name;
+            if (string.IsNullOrWhiteSpace(acceptLang)) acceptLang = "en";
             var uri = new UriBuilder("https", "nominatim.openstreetmap.org")
             {
                 Path = "/reverse",
-                Query = $"format=json&zoom=14&addressdetails=1&accept-language=zh-CN,zh,en&lat={lat.ToString("F6", inv)}&lon={lon.ToString("F6", inv)}",
+                Query = $"format=json&zoom=14&addressdetails=1&accept-language={Uri.EscapeDataString(acceptLang)},en&lat={lat.ToString("F6", inv)}&lon={lon.ToString("F6", inv)}",
             }.Uri;
             using var resp = await MapsHttp.GetAsync(uri, ct).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode)
@@ -357,7 +365,8 @@ public sealed partial class NativeAppsService
         var speedMps = profile switch { "foot" => 1.35, "bike" => 4.2, _ => 11.5 };
         return new JsonObject
         {
-            ["ok"] = true,
+            ["ok"] = false,
+            ["estimated"] = true,
             ["distanceMeters"] = straightMeters,
             ["durationSeconds"] = straightMeters / speedMps,
             ["points"] = new JsonArray

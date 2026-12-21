@@ -57,13 +57,18 @@ public static class WidgetBundle
         Directory.CreateDirectory(Const.WidgetsFolder);
 
         var root = Path.GetFullPath(Const.WidgetsFolder);
+        var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
         foreach (var entry in zip.Entries)
         {
             var destination = Path.Combine(root, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
 
             // Guard against path traversal (zip is self-produced, but stay defensive).
-            if (!Path.GetFullPath(destination).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            var fullDest = Path.GetFullPath(destination);
+            if (!fullDest.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(fullDest, root, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             if (entry.FullName.EndsWith('/'))

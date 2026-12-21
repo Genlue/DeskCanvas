@@ -54,8 +54,23 @@ public static partial class LiquidGlassWallpaper
                 // Live sampling on: reuse the frame while it is fresh (so every widget samples
                 // the same instant), otherwise grab a new one. Live sampling off: a slow refresh —
                 // "静态材质" is a cadence, not a freeze (see below).
-                if (liveSamplingEnabled && CaptureOnce() is { } live && live.LiveCapture)
-                    return live;
+                if (liveSamplingEnabled)
+                {
+                    // A drag is the one moment live sampling switches model: the glass footprint
+                    // sweeps across the desktop, so a region patch is outgrown by the card on
+                    // every move and the backdrop clamps/snaps until the probe catches up. Hold
+                    // one screen-anchored, full-desktop frame for the drag (re-cropped from the
+                    // capture session's held texture) — the moving card then samples it in the
+                    // same frame it is painted (LiquidGlassSurface.TryResolveLiveFrame), and
+                    // region-limited live sampling resumes as soon as the drag ends.
+                    if (LiquidGlassSurface.DragActive && !SnapshotCoversDesktop(cached))
+                    {
+                        var frozen = CaptureOnce(force: true);
+                        if (frozen != null) return frozen;
+                    }
+                    if (CaptureOnce() is { } live && live.LiveCapture)
+                        return live;
+                }
 
                 if (!liveSamplingEnabled)
                 {
@@ -76,7 +91,7 @@ public static partial class LiquidGlassWallpaper
                     else
                     {
                         var now = Environment.TickCount64;
-                        var interest = GlassInterest.SamplingRegion();
+                        var interest = StaticCaptureInterest();
                         // Refresh on the slow clock, and as soon as the glass has moved outside
                         // what the last capture was asked for (a card that just appeared, a layout
                         // that grew). Tracking the requested rect — not the patch we actually got —
@@ -220,6 +235,40 @@ public static partial class LiquidGlassWallpaper
         }
     }
 
+    /// <summary>
+    /// The region a frozen capture is taken for. With live sampling off the desktop is captured as
+    /// one screen-anchored frame — the <b>whole virtual desktop</b> — instead of a patch around the
+    /// glass currently on screen.
+    /// <para>
+    /// This is what makes dragging a widget smooth. A patch only covers where the cards were when
+    /// it was taken: while a card moves across the desktop it keeps outgrowing the patch, and the
+    /// period between the first outgrow and the next allowed re-capture (the static retry cooldown,
+    /// plus the capture's own cost) is spent clamping every outside sample to the patch edge —
+    /// the backdrop visibly judders and snaps each time a fresh patch lands. A whole-desktop frame
+    /// never outgrows anything, so a drag does not capture, re-crop or rebuild the shared atlas at
+    /// all: the material stays anchored to desktop coordinates and the glass simply slides over it.
+    /// </para>
+    /// <para>With live sampling on (animated wallpapers) the union of the glass footprints stays
+    /// the sampling unit, because a whole-desktop readback per frame is not affordable there.</para>
+    /// </summary>
+    private static CaptureRect StaticCaptureInterest() =>
+        !liveSamplingEnabled || LiquidGlassSurface.DragActive
+            ? GlassInterest.VirtualScreen
+            : GlassInterest.SamplingRegion();
+
+    /// <summary>
+    /// True when the shared snapshot already covers the whole virtual desktop in desktop pixels
+    /// (the frame a drag freeze needs). A region patch or the static-file fallback answers false.
+    /// </summary>
+    private static bool SnapshotCoversDesktop(WallpaperSnapshot? snapshot)
+    {
+        if (snapshot is not { LiveCapture: true } || snapshot.CachedBitmap is not { } bmp) return false;
+        var desktop = GlassInterest.VirtualScreen;
+        return snapshot.RegionX <= desktop.Left && snapshot.RegionY <= desktop.Top
+            && snapshot.RegionX + bmp.Width >= desktop.Right
+            && snapshot.RegionY + bmp.Height >= desktop.Bottom;
+    }
+
     private static WallpaperSnapshot? CaptureOnce(bool force = false)
     {
         // A captured frame stays valid until something explicitly invalidates it — the live sampler
@@ -236,43 +285,64 @@ public static partial class LiquidGlassWallpaper
         // what the glass ASKED for, not for whatever the layout had grown to by the time the grab
         // returned — recording it afterwards is how a patch stayed "covered" while the layout had
         // already outgrown it.
-        var interest = GlassInterest.SamplingRegion();
+        var interest = StaticCaptureInterest();
         Volatile.Write(ref lastFrozenAttemptAt, Environment.TickCount64);
 
         // Two attempts: a wallpaper host can vanish mid-transition (monitor hot-plug, a
         // wallpaper engine restarting) and re-resolving usually succeeds on the second try.
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var bmp = DesktopCapturer.CaptureBitmap(out var flat, out var region, out _, freshOnly: false,
-                out var pooled);
+            var bmp = DesktopCapturer.CaptureBitmap(out var flat, out var region, out var unchanged,
+                freshOnly: true, out var pooled, fullDesktop: !liveSamplingEnabled || LiquidGlassSurface.DragActive);
+            if (unchanged)
+            {
+                // Nothing new arrived from the capture source and the region did not move: the
+                // frame already in hand still covers what this round was asked for. Re-arming the
+                // slow clock is the whole cost of the round — no GPU copy, no readback, no atlas
+                // rebuild, so the periodic static refresh cannot hitch a moving card.
+                WallpaperSnapshot? kept = null;
+                lock (Gate)
+                {
+                    if (cached is { LiveCapture: true })
+                    {
+                        MarkFrozenCaptureLocked(interest);
+                        kept = cached;
+                    }
+                }
+                if (kept != null) return kept;
+                continue;
+            }
             var jumped = false;
 
             if (bmp != null && !flat)
             {
                 var identity = DesktopCapturer.SampleGrid(bmp, IdentityColumns, IdentityRows);
-                if (MatchesLastPublished(identity) && stale != null)
+                if (MatchesLastPublished(identity)
+                    && (cached is { LiveCapture: true } || stale is { LiveCapture: true }))
                 {
                     // The desktop is pixel-identical to the frame the surfaces already render
-                    // from (stale is exactly that frame — Invalidate parks the outgoing one
-                    // there). Publishing would rebuild every card for zero visual change, and
-                    // returning nothing would drop the caller to the static-file fallback —
-                    // different pixels entirely. Promote stale back to cached so subsequent
-                    // Get() calls reuse it directly instead of re-capturing on every widget.
+                    // from. Publishing a replacement would look exactly the same yet force every
+                    // card to rebuild its atlas and re-upload the backdrop, so keep the snapshot
+                    // that is already shared (promoting stale when an invalidation parked the
+                    // outgoing frame there).
                     PatchBitmapPool.Release(bmp, pooled);
                     firstUnusableAt = 0;
-                    WallpaperSnapshot? restored;
+                    WallpaperSnapshot? kept;
                     lock (Gate)
                     {
                         // Also reached off the Gate by the static pacer, so the swap is locked like
                         // the publish below.
-                        restored = stale ?? cached;
-                        cached = restored;
-                        stale = null;
-                        cachedKey = null;
-                        MarkFrozenCaptureLocked(interest);
+                        kept = cached is { LiveCapture: true } ? cached : stale;
+                        if (cached == null && stale != null)
+                        {
+                            cached = stale;
+                            stale = null;
+                            cachedKey = null;
+                        }
+                        if (kept != null) MarkFrozenCaptureLocked(interest);
                     }
                     Interlocked.Exchange(ref lastCaptureAt, Environment.TickCount64);
-                    return restored;
+                    if (kept != null) return kept;
                 }
 
                 var samples = DesktopCapturer.SampleGrid(bmp);
@@ -444,13 +514,21 @@ public static partial class LiquidGlassWallpaper
         if (ForcedProbeOverride is { } forcedOutcome) return (ProbeOutcome)forcedOutcome;
         if (!forced && !ProbeWanted) return ProbeOutcome.Unusable;
 
+        if (liveSamplingEnabled && LiquidGlassSurface.DragActive)
+        {
+            // The drag freeze owns the shared snapshot (see GetShared): a probe publishing a
+            // region patch would tear the full-desktop frame the moving cards sample from.
+            TraceProbe(ProbeOutcome.Silent, "drag freeze — screen-anchored frame held");
+            return ProbeOutcome.Silent;
+        }
+
         SKBitmap? bmp = null;
         var pooled = false;
         var published = false;
         try
         {
             bmp = DesktopCapturer.CaptureBitmap(out var flat, out var region, out var unchanged, freshOnly: true,
-                out pooled);
+                out pooled, fullDesktop: !liveSamplingEnabled);
 
             if (unchanged)
             {

@@ -83,9 +83,14 @@ public sealed class CalendarListView : FixedWidgetBase<CalendarModel>
 
     private async Task ReloadEventsAsync()
     {
-        loadCts?.Cancel();
+        var prev = loadCts;
         loadCts = new CancellationTokenSource();
         var ct = loadCts.Token;
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
         var today = DateTime.Today;
         try
         {
@@ -194,16 +199,24 @@ public sealed class CalendarListView : FixedWidgetBase<CalendarModel>
             [today] = [],
         };
 
+        var horizon = today.AddDays(14);
         foreach (var ev in events)
         {
-            var d = ev.Start.Date < today ? today : ev.Start.Date;
-            if (d > today.AddDays(14)) continue;
-            if (!map.TryGetValue(d, out var list))
+            var startDay = ev.Start.Date < today ? today : ev.Start.Date;
+            var rawEndDay = ev.IsAllDay ? ev.End.Date.AddDays(-1) : ev.End.Date;
+            if (rawEndDay < ev.Start.Date) rawEndDay = ev.Start.Date;
+            var endDay = rawEndDay > horizon ? horizon : rawEndDay;
+            if (startDay > horizon) continue;
+
+            for (var d = startDay; d <= endDay; d = d.AddDays(1))
             {
-                list = [];
-                map[d] = list;
+                if (!map.TryGetValue(d, out var list))
+                {
+                    list = [];
+                    map[d] = list;
+                }
+                list.Add(ev);
             }
-            list.Add(ev);
         }
 
         return map.Select(kv => (kv.Key, kv.Key == today, kv.Value)).ToList();

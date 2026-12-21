@@ -154,14 +154,20 @@ public sealed class TranslatorView : FixedWidgetBase<TranslatorModel>
 
         Loaded += (_, _) => RebuildLayout(force: true);
         SizeChanged += OnSizeChanged;
-        ActualThemeVariantChanged += (_, _) => Dispatcher.UIThread.Post(() => RebuildLayout(force: true));
-        ResourcesChanged += (_, _) => Dispatcher.UIThread.Post(() => RebuildLayout(force: true));
 
         RebuildLayout(force: true);
     }
 
     public TranslatorView(IWidgetLayoutProvider widgetLayoutProvider, TranslatorModel model)
         : this(model, widgetLayoutProvider) { }
+
+    protected override void OnThemeOrResourcesChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed) RebuildLayout(force: true);
+        });
+    }
 
     protected override void OnModelUpdated(TranslatorModel previous, TranslatorModel current, WidgetLayout layout)
     {
@@ -849,6 +855,7 @@ public sealed class TranslatorView : FixedWidgetBase<TranslatorModel>
             currentOutput = string.Empty;
             Dispatcher.UIThread.Post(() =>
             {
+                if (IsDisposed || cts.IsCancellationRequested) return;
                 outputText.Text = $"翻译失败：{ex.Message}";
                 outputText.Opacity = 0.72;
             });

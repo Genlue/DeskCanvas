@@ -29,16 +29,17 @@ public sealed partial class ControlCenterView
     {
         if (type is ControlItemType.Brightness or ControlItemType.Volume)
         {
-            var val = type == ControlItemType.Brightness ? snapshot.Brightness : snapshot.Volume;
+            var supported = type == ControlItemType.Brightness ? snapshot.BrightnessSupported : snapshot.Volume.HasValue;
+            var val = type == ControlItemType.Brightness ? snapshot.Brightness : (snapshot.Volume ?? 0);
             var muted = type == ControlItemType.Volume && snapshot.IsMuted;
 
             if (rect.Width > rect.Height * 1.15)
             {
-                DrawHorizontalSlider(ctx, rect, type, shape, val, muted, radius, iconScale, mode, fgColor, model.ShowSliderPercent);
+                DrawHorizontalSlider(ctx, rect, type, shape, val, muted, supported, radius, iconScale, mode, fgColor, model.ShowSliderPercent);
             }
             else
             {
-                DrawVerticalSlider(ctx, rect, type, shape, val, muted, radius, iconScale, mode, fgColor, model.ShowSliderPercent);
+                DrawVerticalSlider(ctx, rect, type, shape, val, muted, supported, radius, iconScale, mode, fgColor, model.ShowSliderPercent);
             }
             return;
         }

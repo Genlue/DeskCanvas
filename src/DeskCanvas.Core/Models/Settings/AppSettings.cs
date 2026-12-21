@@ -45,6 +45,9 @@ namespace DeskCanvas.Core.Models.Settings;
 /// then reads <see cref="LauncherSettings"/> defaults, which keep the feature off until the user
 /// enables it.
 /// </param>
+/// <param name="HasCompletedOnboarding">
+/// Whether the user has completed the v5.0.0 onboarding wizard for this profile.
+/// </param>
 public record AppSettings(
     Theme Theme,
     Theme[] Templates,
@@ -68,7 +71,8 @@ public record AppSettings(
     FocusLinkSettings? FocusLink = null,
     FullscreenBehavior? FullscreenBehavior = null,
     DefaultRegion? DefaultRegion = null,
-    LauncherSettings? Launcher = null)
+    LauncherSettings? Launcher = null,
+    bool HasCompletedOnboarding = false)
 {
     /// <summary>
     /// Gets the saved theme configuration for the specified surface, falling back to default presets.

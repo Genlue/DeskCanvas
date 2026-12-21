@@ -9,7 +9,7 @@
     BuildWidgetsBundle MSBuild target in src\DeskCanvas\DeskCanvas.csproj.
 
 .PARAMETER WidgetsSourceDir
-    Directory containing the widget projects (src\Widgets).
+    Directory containing the DeskWidgets project (src\DeskWidgets).
 
 .PARAMETER StageDir
     Temporary flat staging directory for the widget publish output.
@@ -40,9 +40,7 @@ $ErrorActionPreference = "Stop"
 if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
-# 1. Publish MacOSWidgets and its 3 runtime service dependency libraries (Music, Toolbox, Folders).
-#    All legacy non-macOS widgets have been removed; those 3 assemblies remain only as service libraries
-#    without WidgetInfo registrations.
+# 1. Publish the unified DeskWidgets assembly (31 widgets).
 $allowedProjects = @(
     'DeskWidgets.csproj'
 )

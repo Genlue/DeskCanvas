@@ -361,7 +361,7 @@ public sealed class PhotoView : FixedWidgetBase<PhotoModel>
     {
         var ink = mode switch
         {
-            VisualMode.ClearDimmed => Color.FromArgb(165, 255, 255, 255),
+            VisualMode.ClearDimmed => WidgetHelper.WithAlpha(WidgetHelper.ResolveMonoColor(this, Colors.White), 0.65),
             VisualMode.Tinted => WidgetHelper.WithAlpha(WidgetHelper.ResolveTintColor(this, Colors.White), 0.72),
             _ => isDark ? Color.FromArgb(110, 255, 255, 255) : Color.FromArgb(95, 60, 60, 67),
         };

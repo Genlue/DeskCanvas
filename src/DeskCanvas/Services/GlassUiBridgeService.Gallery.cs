@@ -511,14 +511,42 @@ public sealed partial class GlassUiBridgeService
             var (sourceScreen, idx, widget) = match.Value;
             if (sourceScreen.Id == targetScreen.Id) return;
 
+            var live = FindLiveWidgetWindow(instanceId);
+            if (live != null)
+            {
+                try { live.Close(); } catch { }
+            }
+
             var nextSourceList = new List<WidgetLayout>(sourceScreen.Layout);
             nextSourceList.RemoveAt(idx);
-            var nextTargetList = new List<WidgetLayout>(targetScreen.Layout) { widget with { X = 40, Y = 40 } };
+            var removedLayout = layoutProvider.Get()
+                .UpsertScreen(sourceScreen with { Layout = nextSourceList });
+            layoutProvider.Save(removedLayout);
 
-            var updated = layoutProvider.Get()
-                .UpsertScreen(sourceScreen with { Layout = nextSourceList })
-                .UpsertScreen(targetScreen with { Layout = nextTargetList });
-            layoutProvider.Save(updated);
+            // Compute a valid target cell on the destination screen via GridMetrics.
+            var area = attached.Screen.WorkingArea;
+            var settings = appSettingsProvider.Get();
+            var grid = targetScreen.Grid ?? settings.Grid ?? GridSettings.Default;
+            var frame = GridMetrics.FrameFor(grid, area.X, area.Y, area.Width, area.Height, attached.Screen.Scaling);
+            var cols = Math.Max(1, (int)Math.Round(widget.Width * frame.Scaling / Math.Max(1.0, frame.Cell)));
+            var rows = Math.Max(1, (int)Math.Round(widget.Height * frame.Scaling / Math.Max(1.0, frame.Cell)));
+            var relativeTarget = targetScreen.Key == null
+                ? targetScreen.Layout.Select(item => item with { X = item.X - area.X, Y = item.Y - area.Y }).ToList()
+                : targetScreen.Layout;
+            var (col, row) = GridMetrics.FindFirstFitCell(relativeTarget, frame, cols, rows);
+            if (col < 0) { col = 0; row = 0; }
+            var targetX = frame.GridX + col * frame.Cell;
+            var targetY = frame.GridY + row * frame.Cell;
+            if (targetScreen.Key == null)
+            {
+                targetX += area.X;
+                targetY += area.Y;
+            }
+
+            var placedWidget = widget with { X = targetX, Y = targetY };
+            var newWindow = widgetFactory.Add(targetScreen, placedWidget);
+            newWindow.Show();
+            (newWindow as Views.Widget)?.PlayPlacementEntrance();
             moved = true;
         });
 

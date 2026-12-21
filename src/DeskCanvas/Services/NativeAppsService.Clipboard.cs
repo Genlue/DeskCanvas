@@ -58,9 +58,21 @@ public sealed partial class NativeAppsService
         {
             Directory.CreateDirectory(ClipboardStorageDir);
             var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = false });
-            File.WriteAllText(ClipboardHistoryPath, json);
+            var tmp = $"{ClipboardHistoryPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                File.Move(tmp, ClipboardHistoryPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            GlassDiagnostics.Event($"[clipboard] failed to save history: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private static bool IsLinkText(string? text) =>

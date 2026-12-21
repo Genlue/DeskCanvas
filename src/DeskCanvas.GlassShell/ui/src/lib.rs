@@ -6,6 +6,7 @@ mod pages_control_center_editor;
 mod pages_gallery;
 mod pages_maps;
 mod pages_notes;
+mod pages_onboarding;
 mod pages_reminders;
 mod pages_schedule;
 mod pages_system;
@@ -31,6 +32,7 @@ use pages_control_center_editor::ControlCenterCanvasEditor;
 use pages_gallery::GalleryPage;
 use pages_maps::MapsPage;
 use pages_notes::NotesPage;
+use pages_onboarding::OnboardingShell;
 use pages_reminders::RemindersPage;
 use pages_schedule::SchedulePage;
 use pages_weather::WeatherPage;
@@ -40,11 +42,59 @@ use pages_system::{
 };
 use ui_helpers::{GlassContextMenuHost, GlassContextMenuState, SettingRow, ValueSlider};
 
-#[wasm_bindgen(inline_js = "export function set_shell_mode(m) { document.documentElement.setAttribute('data-shell-mode', m); } export function get_shell_theme() { try { return localStorage.getItem('dc_shell_theme') || 'system'; } catch (_) { return 'system'; } } export function set_shell_theme(m) { try { localStorage.setItem('dc_shell_theme', m); } catch (_) {} }")]
+#[wasm_bindgen(inline_js = "export function set_shell_mode(m) { document.documentElement.setAttribute('data-shell-mode', m); } export function get_shell_theme() { try { return localStorage.getItem('dc_shell_theme') || 'system'; } catch (_) { return 'system'; } } export function set_shell_theme(m) { try { localStorage.setItem('dc_shell_theme', m); } catch (_) {} } export function dc_prefers_dark() { try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (_) { return false; } } export function dc_set_root_var(k, v) { document.documentElement.style.setProperty(k, v); }")]
 extern "C" {
     fn set_shell_mode(mode: &str);
     fn get_shell_theme() -> String;
     pub(crate) fn set_shell_theme(mode: &str);
+    pub(crate) fn dc_prefers_dark() -> bool;
+    fn dc_set_root_var(key: &str, val: &str);
+}
+
+#[derive(Clone, Copy)]
+struct HostAccent(RwSignal<Option<String>>);
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+        Some((r, g, b))
+    } else if h.len() == 3 {
+        let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&h[1..2], 16).ok()? * 17;
+        let b = u8::from_str_radix(&h[2..3], 16).ok()? * 17;
+        Some((r, g, b))
+    } else {
+        None
+    }
+}
+
+fn mix_channel(a: u8, b: u8, t: f64) -> u8 {
+    ((a as f64) * (1.0 - t) + (b as f64) * t).round().clamp(0.0, 255.0) as u8
+}
+
+fn apply_accent_css(hex: &str, is_dark: bool) {
+    let Some((r, g, b)) = parse_hex_rgb(hex) else {
+        return;
+    };
+    let (hr, hg, hb) = if is_dark {
+        (mix_channel(r, 255, 0.14), mix_channel(g, 255, 0.14), mix_channel(b, 255, 0.14))
+    } else {
+        (mix_channel(r, 0, 0.12), mix_channel(g, 0, 0.12), mix_channel(b, 0, 0.12))
+    };
+    let lum = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64) / 255.0;
+    let text_on = if lum > 0.62 { "#141518" } else { "#ffffff" };
+    let soft_a = if is_dark { 0.22 } else { 0.14 };
+    let ring_a = if is_dark { 0.42 } else { 0.30 };
+
+    dc_set_root_var("--accent", &format!("rgb({r}, {g}, {b})"));
+    dc_set_root_var("--accent-hover", &format!("rgb({hr}, {hg}, {hb})"));
+    dc_set_root_var("--accent-soft", &format!("rgba({r}, {g}, {b}, {soft_a})"));
+    dc_set_root_var("--accent-ring", &format!("rgba({r}, {g}, {b}, {ring_a})"));
+    dc_set_root_var("--accent-rgb", &format!("{r} {g} {b}"));
+    dc_set_root_var("--text-on-accent", text_on);
 }
 
 #[wasm_bindgen(start)]
@@ -52,15 +102,18 @@ pub fn start() {
     glass_design::bootstrap(App);
 }
 
-/// 仅同步宿主界面强调色；软件设置窗口的深浅模式完全独立于桌面小组件。
-fn apply_host_theme(theme: Option<Theme>, s: &SettingsSnapshot) {
-    if let Some(t) = theme {
-        if let Some(hex) = s.theme.host_accent_color.clone() {
-            let trimmed = hex.trim();
-            if !trimmed.is_empty() && t.accent.get_untracked() != trimmed {
-                let leaked: &'static str = Box::leak(trimmed.to_string().into_boxed_str());
-                t.accent.set(leaked);
-            }
+/// 仅同步宿主界面强调色（零内存泄漏，不调用 `Box::leak`）；深浅模式独立于桌面小组件。
+fn apply_host_theme(host_accent: Option<HostAccent>, s: &SettingsSnapshot) {
+    if let Some(ha) = host_accent {
+        let next = s
+            .theme
+            .host_accent_color
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.to_string());
+        if ha.0.get_untracked() != next {
+            ha.0.set(next);
         }
     }
 }
@@ -70,6 +123,9 @@ fn App() -> impl IntoView {
     let ctx_menu = GlassContextMenuState::new();
     provide_context(ctx_menu);
 
+    let host_accent = HostAccent(RwSignal::new(None));
+    provide_context(host_accent);
+
     if let Some(t) = use_context::<Theme>() {
         let saved = match get_shell_theme().as_str() {
             "dark" => ThemeMode::Dark,
@@ -77,6 +133,18 @@ fn App() -> impl IntoView {
             _ => ThemeMode::System,
         };
         t.set_mode(saved);
+
+        Effect::new(move |_| {
+            let mode = t.mode.get();
+            if let Some(hex) = host_accent.0.get() {
+                let is_dark = match mode {
+                    ThemeMode::Dark => true,
+                    ThemeMode::Light => false,
+                    ThemeMode::System => dc_prefers_dark(),
+                };
+                apply_accent_css(&hex, is_dark);
+            }
+        });
     }
 
     let ctx = RwSignal::new(None::<LaunchContext>);
@@ -87,6 +155,13 @@ fn App() -> impl IntoView {
         ctx.set(Some(launch));
     });
 
+    let on_accent = Callback::new(move |hex: Option<String>| {
+        let cleaned = hex.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.to_string());
+        if host_accent.0.get_untracked() != cleaned {
+            host_accent.0.set(cleaned);
+        }
+    });
+
     view! {
         {move || match ctx.get() {
             None => view! { <div style="width:100vw;height:100vh;" /> }.into_any(),
@@ -94,6 +169,7 @@ fn App() -> impl IntoView {
                 "context-menu" => view! { <ContextMenuShell launch=launch /> }.into_any(),
                 "widget-settings" => view! { <WidgetSettingsShell launch=launch /> }.into_any(),
                 "native-app" => view! { <NativeAppShell launch=launch /> }.into_any(),
+                "onboarding" => view! { <OnboardingShell on_accent=on_accent /> }.into_any(),
                 _ => view! { <SettingsShell launch=launch /> }.into_any(),
             },
         }}
@@ -117,7 +193,7 @@ fn category_icon(key: &str) -> IconName {
 
 #[component]
 fn SettingsShell(launch: LaunchContext) -> impl IntoView {
-    let theme = use_context::<Theme>();
+    let host_accent = use_context::<HostAccent>();
     let initial_page = match launch.page.as_deref() {
         Some("general") => "general",
         Some("appearance") => "appearance",
@@ -138,14 +214,23 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
     let catalog = RwSignal::new(GalleryCatalogResult::default());
     let screens = RwSignal::new(ScreensListResult::default());
     let connected = RwSignal::new(false);
+    let conn_error = RwSignal::new(Option::<String>::None);
     let shown = RwSignal::new(false);
+    let today_day = js_sys::Date::new_0().get_date().to_string();
 
     let reload_all = Callback::new(move |_| {
         spawn_local(async move {
-            if let Ok(s) = ipc_call::<SettingsSnapshot>("settings.get", serde_json::json!({})).await {
-                apply_host_theme(theme, &s);
-                settings.set(s);
-                connected.set(true);
+            match ipc_call::<SettingsSnapshot>("settings.get", serde_json::json!({})).await {
+                Ok(s) => {
+                    apply_host_theme(host_accent, &s);
+                    settings.set(s);
+                    connected.set(true);
+                    conn_error.set(None);
+                }
+                Err(e) => {
+                    connected.set(false);
+                    conn_error.set(Some(e));
+                }
             }
             if !shown.get_untracked() {
                 shown.set(true);
@@ -172,7 +257,7 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
 
     Effect::new(move |_| {
         let s = settings.get();
-        apply_host_theme(theme, &s);
+        apply_host_theme(host_accent, &s);
     });
 
     let patch_settings = Callback::new(move |patch: Value| {
@@ -227,12 +312,15 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                                 on_click=Callback::new(move |_| {
                                     refresh_screens.run(());
                                     spawn_local(async move {
-                                        let _ = ipc_call::<Value>(
+                                        match ipc_call::<Value>(
                                             "menu.execute",
                                             serde_json::json!({ "action": "refresh_widgets" }),
                                         )
-                                        .await;
-                                        toast_with("已刷新桌面组件", Tone::Success, None);
+                                        .await
+                                        {
+                                            Ok(_) => { toast_with("已刷新桌面组件", Tone::Success, None); }
+                                            Err(e) => { toast_with(format!("刷新失败：{e}"), Tone::Danger, None); }
+                                        }
                                     });
                                 })
                             />
@@ -278,6 +366,8 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                 {move || {
                     let sub = if connected.get() {
                         format!("方案：{}", settings.get().general.active_profile)
+                    } else if conn_error.get().is_some() {
+                        "未连接到宿主进程".to_string()
                     } else {
                         "正在连接宿主…".to_string()
                     };
@@ -400,7 +490,7 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                                 <svg viewBox="0 0 36 36" width="34" height="34">
                                     <rect width="36" height="36" rx="9" fill="#FFFFFF"/>
                                     <path d="M0 9C0 4.03 4.03 0 9 0H27C31.97 0 36 4.03 36 9V11.5H0V9Z" fill="#FF3B30"/>
-                                    <text x="18" y="27.5" text-anchor="middle" font-size="15" font-weight="700" fill="#1C1C1E" font-family="-apple-system,Segoe UI,sans-serif">"20"</text>
+                                    <text x="18" y="27.5" text-anchor="middle" font-size="15" font-weight="700" fill="#1C1C1E" font-family="-apple-system,Segoe UI,sans-serif">{today_day.clone()}</text>
                                 </svg>
                             </span>
                             <span class="dc-mac-app-lbl">"日历"</span>
@@ -562,6 +652,24 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
             <Main>
                 <ScrollArea>
                     <Stack>
+                        {move || conn_error.get().map(|err| view! {
+                            <Card>
+                                <div style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                                    <InlineMessage
+                                        tone=Tone::Danger
+                                        title="无法连接到 DeskCanvas 宿主进程"
+                                        description=err
+                                    />
+                                    <Button
+                                        label="重新连接"
+                                        icon=IconName::REFRESH_CW
+                                        variant=ButtonVariant::Primary
+                                        size=Size::Sm
+                                        on_click=Callback::new(move |_| reload_all.run(()))
+                                    />
+                                </div>
+                            </Card>
+                        })}
                         {move || match active_page.get().as_str() {
                             "general" => view! { <GeneralPage settings=settings patch=patch_settings /> }.into_any(),
                             "appearance" => view! { <AppearancePage settings=settings patch=patch_settings /> }.into_any(),
@@ -605,12 +713,12 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
 
 #[component]
 fn NativeAppShell(launch: LaunchContext) -> impl IntoView {
-    let theme = use_context::<Theme>();
+    let host_accent = use_context::<HostAccent>();
     let app_id = launch.page.clone().unwrap_or_else(|| "notes".to_string());
 
     spawn_local(async move {
         if let Ok(s) = ipc_call::<SettingsSnapshot>("settings.get", serde_json::json!({})).await {
-            apply_host_theme(theme, &s);
+            apply_host_theme(host_accent, &s);
         }
         show_window().await;
     });
@@ -1001,7 +1109,7 @@ fn render_widget_field(
 
 #[component]
 fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
-    let theme = use_context::<Theme>();
+    let host_accent = use_context::<HostAccent>();
     let instance_id = launch.instance_id.unwrap_or_default();
     let schema = RwSignal::new(WidgetSchemaResult::default());
     let loaded = RwSignal::new(false);
@@ -1009,7 +1117,7 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
 
     spawn_local(async move {
         if let Ok(s) = ipc_call::<SettingsSnapshot>("settings.get", serde_json::json!({})).await {
-            apply_host_theme(theme, &s);
+            apply_host_theme(host_accent, &s);
         }
         if let Ok(res) = ipc_call::<WidgetSchemaResult>(
             "widgets.getSchema",
@@ -1190,7 +1298,7 @@ fn WidgetSettingsShell(launch: LaunchContext) -> impl IntoView {
 
 #[component]
 fn ContextMenuShell(launch: LaunchContext) -> impl IntoView {
-    let theme = use_context::<Theme>();
+    let host_accent = use_context::<HostAccent>();
     let target = launch.target.unwrap_or_else(|| "widget".to_string());
     let instance_id = launch.instance_id.clone();
     let actions = RwSignal::new(MenuActionsResult::default());
@@ -1202,7 +1310,7 @@ fn ContextMenuShell(launch: LaunchContext) -> impl IntoView {
     let i_load = instance_id.clone();
     spawn_local(async move {
         if let Ok(s) = ipc_call::<SettingsSnapshot>("settings.get", serde_json::json!({})).await {
-            apply_host_theme(theme, &s);
+            apply_host_theme(host_accent, &s);
         }
         let mut win_w = 248.0_f64;
         let mut win_h = 220.0_f64;

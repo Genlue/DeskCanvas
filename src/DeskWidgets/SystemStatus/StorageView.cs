@@ -22,7 +22,7 @@ public sealed partial class StorageView : FixedWidgetBase<StorageModel>
 
     private StorageModel model => Model;
     private bool disposed => IsDisposed;
-    private readonly string owner = $"macos-storage-{Guid.NewGuid():N}";
+    private readonly string owner = $"storage-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
 
     private IReadOnlyList<DriveEntry> drives;
@@ -38,7 +38,7 @@ public sealed partial class StorageView : FixedWidgetBase<StorageModel>
     public StorageView(StorageModel model, IWidgetSession? session = null)
         : base(model, session)
     {
-        drives = StorageService.CreatePreviewDrives();
+        drives = IsPreviewMode ? StorageService.CreatePreviewDrives() : [];
         RegisterTimer(TimeSpan.FromSeconds(10), TriggerPoll);
     }
 

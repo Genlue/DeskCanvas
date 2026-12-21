@@ -199,6 +199,21 @@ pub fn GeneralPage(
                         })
                     />
                 </SettingRow>
+                <SettingRow label="首次运行引导" tip="随时重新打开 DeskCanvas 5.0 新手引导向导，重新配置外观、城市或推荐组件" wide=true>
+                    <Button
+                        label="重新打开新手引导"
+                        icon=IconName::SPARKLES
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| {
+                            spawn_local(async move {
+                                if let Err(e) = ipc_call::<Value>("onboarding.open", serde_json::json!({})).await {
+                                    toast_with(format!("打开引导失败：{e}"), Tone::Danger, None);
+                                }
+                            });
+                        })
+                    />
+                </SettingRow>
             </Card>
 
             <SectionTitle>"软件更新"</SectionTitle>
@@ -283,7 +298,7 @@ pub fn AppearancePage(
         });
     });
 
-    let add_whitelist_proc = Callback::new(move |raw: String| {
+    let add_whitelist_proc = Callback::new(move |(raw, clear_manual): (String, bool)| {
         let cleaned = raw.trim().trim_end_matches(".exe").trim_end_matches(".EXE").trim().to_string();
         if cleaned.is_empty() {
             return;
@@ -294,8 +309,23 @@ pub fn AppearancePage(
             return;
         }
         list.push(cleaned.clone());
-        patch.run(serde_json::json!({ "theme": { "focusLink": { "whitelist": list } } }));
-        toast_with(format!("已将「{cleaned}」加入变暗白名单"), Tone::Success, None);
+        spawn_local(async move {
+            match ipc_call::<SettingsSnapshot>(
+                "settings.patch",
+                serde_json::json!({ "theme": { "focusLink": { "whitelist": list } } }),
+            ).await {
+                Ok(updated) => {
+                    settings.set(updated);
+                    if clear_manual {
+                        wl_manual_input.set(String::new());
+                    }
+                    toast_with(format!("已将「{cleaned}」加入变暗白名单"), Tone::Success, None);
+                }
+                Err(e) => {
+                    toast_with(format!("添加白名单失败：{e}"), Tone::Danger, None);
+                }
+            }
+        });
     });
 
     let remove_whitelist_proc = Callback::new(move |name: String| {
@@ -531,8 +561,7 @@ pub fn AppearancePage(
                                             size=Size::Sm
                                             on_click=Callback::new(move |_| {
                                                 let v = wl_manual_input.get_untracked();
-                                                add_whitelist_proc.run(v);
-                                                wl_manual_input.set(String::new());
+                                                add_whitelist_proc.run((v, true));
                                             })
                                         />
                                     </div>
@@ -581,7 +610,7 @@ pub fn AppearancePage(
                                                                         label="添加"
                                                                         variant=ButtonVariant::Secondary
                                                                         size=Size::Sm
-                                                                        on_click=Callback::new(move |_| add_whitelist_proc.run(p_add.clone()))
+                                                                        on_click=Callback::new(move |_| add_whitelist_proc.run((p_add.clone(), false)))
                                                                     />
                                                                 }.into_any()
                                                             }}
@@ -644,8 +673,10 @@ pub fn AppearancePage(
                             size=Size::Sm
                             on_click=Callback::new(move |_| {
                                 spawn_local(async move {
-                                    let _ = ipc_call::<Value>("appearance.refreshGlassWallpaper", serde_json::json!({})).await;
-                                    toast_with("已刷新桌面壁纸折射采样", Tone::Info, None);
+                                    match ipc_call::<Value>("appearance.refreshGlassWallpaper", serde_json::json!({})).await {
+                                        Ok(_) => { toast_with("已刷新桌面壁纸折射采样", Tone::Info, None); }
+                                        Err(e) => { toast_with(format!("刷新壁纸采样失败：{e}"), Tone::Danger, None); }
+                                    }
                                 });
                             })
                         />
@@ -714,12 +745,12 @@ pub fn AppearancePage(
                             })
                         />
                     </SettingRow>
-                    <SettingRow label="磨砂柔化" tip="联动控制折射边缘模糊度与通透磨砂感，调低锐利通透，调高柔和雾面" wide=true>
+                    <SettingRow label="磨砂柔化" tip="按默认比例联动控制折射边缘模糊度与通透磨砂感，调低锐利通透，调高柔和雾面" wide=true>
                         <ValueSlider
                             value=Signal::derive(move || settings.get().theme.liquid_glass.edge_blur_scale)
                             min=0.0 max=200.0 step=1.0 unit="%"
                             on_change=Callback::new(move |v: f64| {
-                                let clarity = (v * 0.35).clamp(0.0, 100.0);
+                                let clarity = (v * 0.72).clamp(0.0, 100.0);
                                 patch.run(serde_json::json!({
                                     "theme": {
                                         "liquidGlass": {
@@ -731,19 +762,20 @@ pub fn AppearancePage(
                             })
                         />
                     </SettingRow>
-                    <SettingRow label="高光与镜面亮边" tip="统一调节边缘镜面亮边、高光反射、环形弥散与暗弧轮廓强度" wide=true>
+                    <SettingRow label="高光与镜面亮边" tip="按默认光学比例联动调节镜面亮边、高光反射、环形弥散与暗弧轮廓强度" wide=true>
                         <ValueSlider
                             value=Signal::derive(move || settings.get().theme.liquid_glass.rim_scale)
                             min=0.0 max=200.0 step=1.0 unit="%"
                             on_change=Callback::new(move |v: f64| {
+                                let ratio = v / 120.0;
                                 patch.run(serde_json::json!({
                                     "theme": {
                                         "liquidGlass": {
                                             "rimScale": v,
-                                            "highlightScale": v,
-                                            "ringScale": v,
-                                            "edgeBias": v,
-                                            "arcSpread": v
+                                            "highlightScale": (30.0 * ratio).clamp(0.0, 200.0),
+                                            "ringScale": (46.0 * ratio).clamp(0.0, 200.0),
+                                            "edgeBias": (25.0 * ratio).clamp(0.0, 200.0),
+                                            "arcSpread": (50.0 * ratio).clamp(0.0, 200.0)
                                         }
                                     }
                                 }));
@@ -855,8 +887,20 @@ pub fn AppearancePage(
                                 on_click=Callback::new(move |_| {
                                     let f = font_input.get_untracked().trim().to_string();
                                     if !f.is_empty() {
-                                        patch.run(serde_json::json!({ "theme": { "fontFamily": f } }));
-                                        toast_with(format!("已应用字体：{f}"), Tone::Success, None);
+                                        spawn_local(async move {
+                                            match ipc_call::<SettingsSnapshot>(
+                                                "settings.patch",
+                                                serde_json::json!({ "theme": { "fontFamily": f } }),
+                                            ).await {
+                                                Ok(updated) => {
+                                                    settings.set(updated);
+                                                    toast_with(format!("已应用字体：{f}"), Tone::Success, None);
+                                                }
+                                                Err(e) => {
+                                                    toast_with(format!("应用字体失败：{e}"), Tone::Danger, None);
+                                                }
+                                            }
+                                        });
                                     }
                                 })
                             />
@@ -1363,8 +1407,17 @@ pub fn MultiScreenPage(
                             variant=ButtonVariant::Tonal
                             size=Size::Sm
                             on_click=Callback::new(move |_| {
-                                on_refresh.run(());
-                                toast_with("已重新检测显示器拓扑与组件分布", Tone::Info, None);
+                                spawn_local(async move {
+                                    match ipc_call::<ScreensListResult>("screens.refresh", serde_json::json!({})).await {
+                                        Ok(sc) => {
+                                            screens.set(sc);
+                                            toast_with("已重新检测显示器拓扑与组件分布", Tone::Info, None);
+                                        }
+                                        Err(e) => {
+                                            toast_with(format!("刷新显示器失败：{e}"), Tone::Danger, None);
+                                        }
+                                    }
+                                });
                             })
                         />
                     </Cluster>
@@ -1462,26 +1515,34 @@ fn AttachedScreenCard(
     let cfg_id = screen.config_id.clone();
     let dev_name = screen.device_name.clone();
 
-    let send_update = move |mut body: serde_json::Map<String, Value>| {
+    let send_update_toast = move |mut body: serde_json::Map<String, Value>, ok_msg: Option<(&'static str, Tone)>| {
         if let Some(ref cid) = cfg_id {
             body.insert("configId".to_string(), Value::String(cid.clone()));
         }
         body.insert("deviceName".to_string(), Value::String(dev_name.clone()));
         spawn_local(async move {
-            if let Ok(next) = ipc_call::<ScreensListResult>("screens.update", Value::Object(body)).await {
-                screens.set(next);
+            match ipc_call::<ScreensListResult>("screens.update", Value::Object(body)).await {
+                Ok(next) => {
+                    screens.set(next);
+                    if let Some((msg, tone)) = ok_msg {
+                        toast_with(msg, tone, None);
+                    }
+                }
+                Err(e) => {
+                    toast_with(format!("保存屏幕设置失败：{e}"), Tone::Danger, None);
+                }
             }
         });
     };
 
-    let send_alias = send_update.clone();
-    let send_grid = send_update.clone();
-    let send_reset_grid = send_update.clone();
-    let send_margin = send_update.clone();
-    let send_reset_margin = send_update.clone();
-    let send_radius = send_update.clone();
-    let send_reset_radius = send_update.clone();
-    let send_scale = send_update.clone();
+    let send_alias = send_update_toast.clone();
+    let send_grid = send_update_toast.clone();
+    let send_reset_grid = send_update_toast.clone();
+    let send_margin = send_update_toast.clone();
+    let send_reset_margin = send_update_toast.clone();
+    let send_radius = send_update_toast.clone();
+    let send_reset_radius = send_update_toast.clone();
+    let send_scale = send_update_toast.clone();
 
     let open_grid_cfg = screen.config_id.clone();
     let open_grid_dev = screen.device_name.clone();
@@ -1526,8 +1587,7 @@ fn AttachedScreenCard(
                                 on_click=Callback::new(move |_| {
                                     let mut m = serde_json::Map::new();
                                     m.insert("alias".to_string(), Value::String(alias_val.get_untracked()));
-                                    send_alias(m);
-                                    toast_with("已保存显示器别名", Tone::Success, None);
+                                    send_alias(m, Some(("已保存显示器别名", Tone::Success)));
                                 })
                             />
                         </Cluster>
@@ -1568,8 +1628,7 @@ fn AttachedScreenCard(
                                         "rows": rows_val.get_untracked().round() as i32,
                                         "cellPercent": cell_val.get_untracked(),
                                     }));
-                                    send_grid(m);
-                                    toast_with("已更新该屏独立网格", Tone::Success, None);
+                                    send_grid(m, Some(("已更新该屏独立网格", Tone::Success)));
                                 })
                             />
                         </Cluster>
@@ -1601,8 +1660,7 @@ fn AttachedScreenCard(
                                 on_click=Callback::new(move |_| {
                                     let mut m = serde_json::Map::new();
                                     m.insert("resetGrid".to_string(), Value::Bool(true));
-                                    send_reset_grid(m);
-                                    toast_with("已恢复为全局默认网格", Tone::Info, None);
+                                    send_reset_grid(m, Some(("已恢复为全局默认网格", Tone::Info)));
                                 })
                             />
                         </Cluster>
@@ -1618,7 +1676,7 @@ fn AttachedScreenCard(
                                         margin_val.set(v);
                                         let mut m = serde_json::Map::new();
                                         m.insert("margin".to_string(), serde_json::json!(v));
-                                        send_margin(m);
+                                        send_margin(m, None);
                                     })
                                 />
                             </div>
@@ -1629,7 +1687,7 @@ fn AttachedScreenCard(
                                 on_click=Callback::new(move |_| {
                                     let mut m = serde_json::Map::new();
                                     m.insert("resetMargin".to_string(), Value::Bool(true));
-                                    send_reset_margin(m);
+                                    send_reset_margin(m, None);
                                 })
                             />
                         </Cluster>
@@ -1645,7 +1703,7 @@ fn AttachedScreenCard(
                                         radius_val.set(v);
                                         let mut m = serde_json::Map::new();
                                         m.insert("radius".to_string(), serde_json::json!(v));
-                                        send_radius(m);
+                                        send_radius(m, None);
                                     })
                                 />
                             </div>
@@ -1656,7 +1714,7 @@ fn AttachedScreenCard(
                                 on_click=Callback::new(move |_| {
                                     let mut m = serde_json::Map::new();
                                     m.insert("resetRadius".to_string(), Value::Bool(true));
-                                    send_reset_radius(m);
+                                    send_reset_radius(m, None);
                                 })
                             />
                         </Cluster>
@@ -1670,7 +1728,7 @@ fn AttachedScreenCard(
                                 scale_val.set(v);
                                 let mut m = serde_json::Map::new();
                                 m.insert("contentScale".to_string(), serde_json::json!(v));
-                                send_scale(m);
+                                send_scale(m, None);
                             })
                         />
                     </SettingRow>
@@ -1714,31 +1772,83 @@ fn AttachedScreenCard(
                                         >
                                             <Cluster class="l-row--1">
                                                 {(!others.is_empty()).then(|| {
-                                                    let first_target = others[0].clone();
-                                                    let target_dev = first_target.device_name.clone();
-                                                    let target_cfg = first_target.config_id.clone();
-                                                    let target_name = first_target.display_name.clone();
-                                                    view! {
-                                                        <Button
-                                                            label=format!("移至 {}", target_name)
-                                                            icon=IconName::ARROW_RIGHT
-                                                            variant=ButtonVariant::Plain
-                                                            size=Size::Sm
-                                                            on_click=Callback::new(move |_| {
-                                                                let id = id_mv.clone();
-                                                                let td = target_dev.clone();
-                                                                let tc = target_cfg.clone();
-                                                                spawn_local(async move {
-                                                                    let _ = ipc_call::<Value>("widgets.moveToScreen", serde_json::json!({
-                                                                        "instanceId": id,
-                                                                        "targetDeviceName": td,
-                                                                        "targetConfigId": tc,
-                                                                    })).await;
-                                                                    on_refresh.run(());
-                                                                    toast_with("已迁移小组件到目标屏幕", Tone::Success, None);
-                                                                });
-                                                            })
-                                                        />
+                                                    if others.len() == 1 {
+                                                        let target = others[0].clone();
+                                                        let target_dev = target.device_name.clone();
+                                                        let target_cfg = target.config_id.clone();
+                                                        let target_name = target.display_name.clone();
+                                                        view! {
+                                                            <Button
+                                                                label=format!("移至 {}", target_name)
+                                                                icon=IconName::ARROW_RIGHT
+                                                                variant=ButtonVariant::Plain
+                                                                size=Size::Sm
+                                                                on_click=Callback::new(move |_| {
+                                                                    let id = id_mv.clone();
+                                                                    let td = target_dev.clone();
+                                                                    let tc = target_cfg.clone();
+                                                                    let tn = target_name.clone();
+                                                                    spawn_local(async move {
+                                                                        match ipc_call::<Value>("widgets.moveToScreen", serde_json::json!({
+                                                                            "instanceId": id,
+                                                                            "targetDeviceName": td,
+                                                                            "targetConfigId": tc,
+                                                                        })).await {
+                                                                            Ok(_) => {
+                                                                                on_refresh.run(());
+                                                                                toast_with(format!("已迁移小组件到「{tn}」"), Tone::Success, None);
+                                                                            }
+                                                                            Err(e) => {
+                                                                                toast_with(format!("迁移失败：{e}"), Tone::Danger, None);
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                })
+                                                            />
+                                                        }.into_any()
+                                                    } else {
+                                                        let chosen_dev = RwSignal::new(others[0].device_name.clone());
+                                                        let opts: Vec<SelectOption> = others
+                                                            .iter()
+                                                            .map(|s| SelectOption::new(s.device_name.clone(), s.display_name.clone()))
+                                                            .collect();
+                                                        let others_mv = others.clone();
+                                                        view! {
+                                                            <Select
+                                                                options=opts
+                                                                width=150
+                                                                value=Signal::derive(move || chosen_dev.get())
+                                                                on_change=Callback::new(move |v| chosen_dev.set(v))
+                                                            />
+                                                            <Button
+                                                                label="移至"
+                                                                icon=IconName::ARROW_RIGHT
+                                                                variant=ButtonVariant::Plain
+                                                                size=Size::Sm
+                                                                on_click=Callback::new(move |_| {
+                                                                    let id = id_mv.clone();
+                                                                    let td = chosen_dev.get_untracked();
+                                                                    let hit = others_mv.iter().find(|s| s.device_name == td).cloned();
+                                                                    let tc = hit.as_ref().and_then(|s| s.config_id.clone());
+                                                                    let tn = hit.map(|s| s.display_name).unwrap_or_else(|| "目标屏幕".to_string());
+                                                                    spawn_local(async move {
+                                                                        match ipc_call::<Value>("widgets.moveToScreen", serde_json::json!({
+                                                                            "instanceId": id,
+                                                                            "targetDeviceName": td,
+                                                                            "targetConfigId": tc,
+                                                                        })).await {
+                                                                            Ok(_) => {
+                                                                                on_refresh.run(());
+                                                                                toast_with(format!("已迁移小组件到「{tn}」"), Tone::Success, None);
+                                                                            }
+                                                                            Err(e) => {
+                                                                                toast_with(format!("迁移失败：{e}"), Tone::Danger, None);
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                })
+                                                            />
+                                                        }.into_any()
                                                     }
                                                 })}
                                                 <Button
@@ -1761,9 +1871,15 @@ fn AttachedScreenCard(
                                                     on_click=Callback::new(move |_| {
                                                         let id = id_rm.clone();
                                                         spawn_local(async move {
-                                                            let _ = ipc_call::<Value>("widgets.remove", serde_json::json!({ "instanceId": id })).await;
-                                                            on_refresh.run(());
-                                                            toast_with("已移除小组件", Tone::Info, None);
+                                                            match ipc_call::<Value>("widgets.remove", serde_json::json!({ "instanceId": id })).await {
+                                                                Ok(_) => {
+                                                                    on_refresh.run(());
+                                                                    toast_with("已移除小组件", Tone::Info, None);
+                                                                }
+                                                                Err(e) => {
+                                                                    toast_with(format!("移除失败：{e}"), Tone::Danger, None);
+                                                                }
+                                                            }
                                                         });
                                                     })
                                                 />
@@ -2043,10 +2159,16 @@ pub fn ProfilesPage(
                                 let n = new_name.get_untracked().trim().to_string();
                                 if n.is_empty() { return; }
                                 spawn_local(async move {
-                                    let _ = ipc_call::<Value>("profiles.create", serde_json::json!({ "name": n, "copyCurrent": true })).await;
-                                    new_name.set(String::new());
-                                    on_reload.run(());
-                                    toast_with(format!("已创建方案「{n}」"), Tone::Success, None);
+                                    match ipc_call::<Value>("profiles.create", serde_json::json!({ "name": n, "copyCurrent": true })).await {
+                                        Ok(_) => {
+                                            new_name.set(String::new());
+                                            on_reload.run(());
+                                            toast_with(format!("已创建方案「{n}」"), Tone::Success, None);
+                                        }
+                                        Err(e) => {
+                                            toast_with(format!("创建方案失败：{e}"), Tone::Danger, None);
+                                        }
+                                    }
                                 });
                             })
                         />
@@ -2093,9 +2215,15 @@ pub fn ProfilesPage(
                                             on_click=Callback::new(move |_| {
                                                 let target = n_sw.clone();
                                                 spawn_local(async move {
-                                                    let _ = ipc_call::<Value>("profiles.switch", serde_json::json!({ "name": target })).await;
-                                                    on_reload.run(());
-                                                    toast_with(format!("已切换至方案「{target}」"), Tone::Success, None);
+                                                    match ipc_call::<Value>("profiles.switch", serde_json::json!({ "name": target })).await {
+                                                        Ok(_) => {
+                                                            on_reload.run(());
+                                                            toast_with(format!("已切换至方案「{target}」"), Tone::Success, None);
+                                                        }
+                                                        Err(e) => {
+                                                            toast_with(format!("切换方案失败：{e}"), Tone::Danger, None);
+                                                        }
+                                                    }
                                                 });
                                             })
                                         />
@@ -2109,12 +2237,18 @@ pub fn ProfilesPage(
                                             let src = n_dup.clone();
                                             let copy_name = format!("{src} 副本");
                                             spawn_local(async move {
-                                                let _ = ipc_call::<Value>("profiles.duplicate", serde_json::json!({
+                                                match ipc_call::<Value>("profiles.duplicate", serde_json::json!({
                                                     "sourceName": src,
                                                     "newName": copy_name,
-                                                })).await;
-                                                on_reload.run(());
-                                                toast_with(format!("已复制为「{copy_name}」"), Tone::Success, None);
+                                                })).await {
+                                                    Ok(_) => {
+                                                        on_reload.run(());
+                                                        toast_with(format!("已复制为「{copy_name}」"), Tone::Success, None);
+                                                    }
+                                                    Err(e) => {
+                                                        toast_with(format!("复制方案失败：{e}"), Tone::Danger, None);
+                                                    }
+                                                }
                                             });
                                         })
                                     />
@@ -2127,9 +2261,15 @@ pub fn ProfilesPage(
                                             on_click=Callback::new(move |_| {
                                                 let target = n_del.clone();
                                                 spawn_local(async move {
-                                                    let _ = ipc_call::<Value>("profiles.delete", serde_json::json!({ "name": target })).await;
-                                                    on_reload.run(());
-                                                    toast_with(format!("已删除方案「{target}」"), Tone::Info, None);
+                                                    match ipc_call::<Value>("profiles.delete", serde_json::json!({ "name": target })).await {
+                                                        Ok(_) => {
+                                                            on_reload.run(());
+                                                            toast_with(format!("已删除方案「{target}」"), Tone::Info, None);
+                                                        }
+                                                        Err(e) => {
+                                                            toast_with(format!("删除方案失败：{e}"), Tone::Danger, None);
+                                                        }
+                                                    }
                                                 });
                                             })
                                         />
@@ -2161,11 +2301,30 @@ pub fn AboutPage(settings: RwSignal<SettingsSnapshot>) -> impl IntoView {
                     <Cluster class="l-row--1">
                         {move || {
                             let v = settings.get().advanced.app_version;
-                            let lbl = if v.is_empty() { "v2.2".to_string() } else { format!("v{v}") };
+                            let lbl = if v.is_empty() { "v5.0.0".to_string() } else { format!("v{v}") };
                             view! { <Badge label=lbl variant=BadgeVariant::Accent /> }
                         }}
                         <Badge label="GlassDesign v0.15" variant=BadgeVariant::Neutral />
                     </Cluster>
+                </Row>
+                <Row
+                    label="新手引导"
+                    hint="重新体验 DeskCanvas 5.0 首次启动向导"
+                    wide=true
+                >
+                    <Button
+                        label="重新打开新手引导"
+                        icon=IconName::SPARKLES
+                        variant=ButtonVariant::Secondary
+                        size=Size::Sm
+                        on_click=Callback::new(move |_| {
+                            spawn_local(async move {
+                                if let Err(e) = ipc_call::<Value>("onboarding.open", serde_json::json!({})).await {
+                                    toast_with(format!("打开引导失败：{e}"), Tone::Danger, None);
+                                }
+                            });
+                        })
+                    />
                 </Row>
             </Card>
 

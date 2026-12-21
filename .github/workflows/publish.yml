@@ -7,56 +7,93 @@ on:
     branches:
       - main
 
-# The release job creates a tag and a release — it needs write access, which the
-# default GITHUB_TOKEN does not carry.
 permissions:
   contents: write
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: "1"
 
 jobs:
   release:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout DeskCanvas
         uses: actions/checkout@v4
 
-      - name: Install .NET Core
+      - name: Checkout GlassDesign (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: Genlue/GlassDesign
+          ref: ad6c21c03ac088d481f7f253929eea34b0def8b1
+          path: GlassDesign
+
+      - name: Install .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      # Inno Setup 6 is preinstalled on the runner image, but installing the package keeps
-      # ISCC.exe guaranteed at one of the paths build.ps1 probes.
+      - name: Install Rust toolchain (with wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry & GlassShell target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/DeskCanvas.GlassShell/target
+          key: ${{ runner.os }}-cargo-glassshell-${{ hashFiles('src/DeskCanvas.GlassShell/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-glassshell-
+
+      - name: Install wasm-bindgen-cli
+        shell: pwsh
+        run: |
+          $version = "0.2.130"
+          $existing = Get-Command wasm-bindgen -ErrorAction SilentlyContinue
+          if ($existing -and ((& wasm-bindgen --version) -match $version)) {
+            Write-Host "wasm-bindgen $version already installed."
+            exit 0
+          }
+          cargo install wasm-bindgen-cli --version $version --locked
+
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
-      # The one canonical packager: single-file self-contained exe into dist\win-x64, then
-      # Inno Setup compiles dist\installer\DeskCanvas-<version>-x64-Setup.exe.
-      # The Setup installer is the ONLY distribution form — no portable zip, no MSI.
       - name: Package Setup
-        shell: powershell
-        run: .\build.ps1 -Setup
+        shell: pwsh
+        run: .\build.ps1 -Setup -NoPause
 
       - name: Get Assembly Version
         id: version
+        shell: pwsh
         run: |
           $filePath = ".\src\DeskCanvas\AssemblyInfo.cs"
-          $content = [string](Get-Content $filePath)
-
-          if ($content -match '\[assembly: AssemblyVersion\("([0-9]+\.[0-9]+\.[0-9]+)"\)\]') {
+          $content = Get-Content $filePath -Raw
+          if ($content -match '\[assembly:\s*AssemblyVersion\("([0-9]+\.[0-9]+\.[0-9]+)"\)\]') {
             $version = $matches[1]
-            echo "Assembly Version: $version"
-            echo "version=v$version" >> $env:GITHUB_OUTPUT
+            Write-Host "Assembly Version: $version"
+            "version=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
-            echo "AssemblyVersion not found in $filePath"
+            Write-Error "AssemblyVersion not found in $filePath"
             exit 1
           }
 
-      - name: Create Tag
-        uses: negz/create-tag@v1
-        with:
-          version: ${{ steps.version.outputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create or update Tag
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if (git tag -l $tag) {
+            Write-Host "Tag $tag already exists."
+          } else {
+            git tag -a $tag -m "DeskCanvas $tag"
+            git push origin $tag
+          }
 
       - name: Get Changelog
         id: changelog
@@ -70,8 +107,18 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: DeskCanvas ${{ steps.version.outputs.version }}
+          make_latest: "true"
           body: |
-            # Changelog:
+            # DeskCanvas ${{ steps.version.outputs.version }}
+
+            ## Highlights
+            - Unified **HyperAppleGlass** liquid-glass rendering engine with cached atlas sub-shaders and event-driven WGC capture
+            - Rebuilt **GlassDesign (Tauri 2 + Leptos WASM)** settings shell, widget gallery, widget settings, and **8 standalone native desktop apps** (Notes, Reminders, Calendar, Clock, Weather, Maps, Schedule, Clipboard)
+            - Consolidated **31 desktop widgets** into `DeskWidgets` with automatic **v4.14.0 -> v5.0.0** layout migration & backup
+            - New **first-run onboarding wizard** (with migration summary when upgrading from v4.x)
+            - Comprehensive bug-fix sweep across Core, Host, GlassShell, and all 31 widgets
+
+            ## Changelog
             ${{ steps.changelog.outputs.changes }}
           files: dist/installer/DeskCanvas-*-Setup.exe
           fail_on_unmatched_files: true

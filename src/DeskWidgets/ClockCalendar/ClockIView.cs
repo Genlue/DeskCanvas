@@ -22,6 +22,7 @@ public sealed class ClockIView : FixedWidgetBase<ClockModel>
     public override bool UsesGlassFrameInColorful => true;
 
     private TimeZoneInfo? cachedTimeZone;
+    private readonly Avalonia.Threading.DispatcherTimer tickTimer;
 
     public ClockIView() : this(new ClockModel(), null) { }
 
@@ -29,12 +30,17 @@ public sealed class ClockIView : FixedWidgetBase<ClockModel>
         : base(model, session)
     {
         cachedTimeZone = ClockDrawHelper.TryResolveTimeZone(Model.TimeZoneId);
-        RegisterTimer(TimeSpan.FromMilliseconds(50), InvalidateVisual);
+        tickTimer = RegisterTimer(
+            Model.ShowSecondHand ? TimeSpan.FromMilliseconds(50) : TimeSpan.FromMilliseconds(1000),
+            InvalidateVisual);
     }
 
     protected override void OnModelUpdated(ClockModel previous, ClockModel current, WidgetLayout layout)
     {
         cachedTimeZone = ClockDrawHelper.TryResolveTimeZone(current.TimeZoneId);
+        tickTimer.Interval = current.ShowSecondHand
+            ? TimeSpan.FromMilliseconds(50)
+            : TimeSpan.FromMilliseconds(1000);
     }
 
     public override void Render(DrawingContext context)

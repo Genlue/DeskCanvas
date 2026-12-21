@@ -191,18 +191,16 @@ internal static class PowerService
         if (OperatingSystem.IsWindows() && GetSystemPowerStatus(out var sps))
         {
             var hasBattery = (sps.BatteryFlag & 128) == 0 && sps.BatteryLifePercent <= 100;
-            var pct = hasBattery ? (int)sps.BatteryLifePercent : 100;
+            if (!hasBattery)
+                return;
+
             var charging = sps.ACLineStatus == 1 || (sps.BatteryFlag & 8) != 0;
             var hostName = Environment.MachineName;
             list.Add(new BatteryDevice(
                 string.IsNullOrWhiteSpace(hostName) ? "此电脑" : hostName,
-                pct,
+                sps.BatteryLifePercent,
                 charging,
                 DeviceKind.Laptop));
-        }
-        else
-        {
-            list.Add(new BatteryDevice("此电脑", 100, false, DeviceKind.Laptop));
         }
     }
 
@@ -320,22 +318,32 @@ internal static class PowerService
                 if (svcResult.Status != GattCommunicationStatus.Success || svcResult.Services.Count == 0)
                     continue;
 
-                using var service = svcResult.Services[0];
-                var charResult = await service.GetCharacteristicsForUuidAsync(GattCharacteristicUuids.BatteryLevel, BluetoothCacheMode.Cached)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                if (charResult.Status != GattCommunicationStatus.Success || charResult.Characteristics.Count == 0)
-                    continue;
+                try
+                {
+                    var service = svcResult.Services[0];
+                    var charResult = await service.GetCharacteristicsForUuidAsync(GattCharacteristicUuids.BatteryLevel, BluetoothCacheMode.Cached)
+                        .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    if (charResult.Status != GattCommunicationStatus.Success || charResult.Characteristics.Count == 0)
+                        continue;
 
-                var readResult = await charResult.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Cached)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-                if (readResult.Status != GattCommunicationStatus.Success || readResult.Value is null || readResult.Value.Length == 0)
-                    continue;
+                    var readResult = await charResult.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Cached)
+                        .AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    if (readResult.Status != GattCommunicationStatus.Success || readResult.Value is null || readResult.Value.Length == 0)
+                        continue;
 
-                var pct = (int)readResult.Value.ToArray()[0];
-                if (pct < 0 || pct > 100) continue;
+                    var pct = (int)readResult.Value.ToArray()[0];
+                    if (pct < 0 || pct > 100) continue;
 
-                if (seen.Add(name))
-                    list.Add(new BatteryDevice(name, pct, false, ClassifyDevice(name)));
+                    if (seen.Add(name))
+                        list.Add(new BatteryDevice(name, pct, false, ClassifyDevice(name)));
+                }
+                finally
+                {
+                    foreach (var svc in svcResult.Services)
+                    {
+                        try { svc.Dispose(); } catch { }
+                    }
+                }
             }
             catch
             {

@@ -87,11 +87,17 @@ public static class NativeAppStamper
             var repoRoot = ResolveRepoRoot(args);
             var forceIcons = args.Any(a => string.Equals(a, "--force-icons", StringComparison.OrdinalIgnoreCase));
             var skipMissing = args.Any(a => string.Equals(a, "--skip-missing", StringComparison.OrdinalIgnoreCase));
+            var customSource = GetOptionValue(args, "--source");
+            var customOutput = GetOptionValue(args, "--output");
 
             var shellRoot = Path.Combine(repoRoot, "src", "DeskCanvas.GlassShell");
             var iconsDir = Path.Combine(shellRoot, "src-tauri", "icons", "native-apps");
-            var sourceShellExe = Path.Combine(shellRoot, "target", "release", "deskcanvas-glass-shell.exe");
-            var outputDir = Path.Combine(shellRoot, "target", "release", "NativeApps");
+            var sourceShellExe = !string.IsNullOrWhiteSpace(customSource)
+                ? Path.GetFullPath(customSource)
+                : Path.Combine(shellRoot, "target", "release", "deskcanvas-glass-shell.exe");
+            var outputDir = !string.IsNullOrWhiteSpace(customOutput)
+                ? Path.GetFullPath(customOutput)
+                : Path.Combine(shellRoot, "target", "release", "NativeApps");
 
             Directory.CreateDirectory(iconsDir);
 
@@ -145,7 +151,8 @@ public static class NativeAppStamper
                 Console.WriteLine($"[native-apps] OK {app.Exe} -> {app.DisplayName}");
             }
 
-            // 4. 镜像到 Debug / Release 输出目录（如已存在），便于本地 F5 / dotnet run 直接拉起
+            // 4. 镜像到 Debug / Release 输出目录（如已存在），便于本地 F5 / dotnet run 直接拉起（仅在未指定自定义 --output 时）
+            if (string.IsNullOrWhiteSpace(customOutput))
             foreach (var cfg in new[] { "Debug", "Release" })
             {
                 var binDir = Path.Combine(repoRoot, "src", "DeskCanvas", "bin", cfg, "net10.0");
@@ -169,6 +176,16 @@ public static class NativeAppStamper
             Console.Error.WriteLine($"[native-apps] FAILED: {ex.Message}");
             return 1;
         }
+    }
+
+    private static string? GetOptionValue(string[] args, string flag)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return null;
     }
 
     private static string ResolveRepoRoot(string[] args)

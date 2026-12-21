@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DeskCanvas.Core.Interfaces;
 
@@ -72,11 +73,49 @@ public class JsonParser<T> : IDataProvider<T>
                 return seeded;
             }
 
-            data = JsonSerializer.Deserialize<T>(json)
-                   ?? throw new FormatException($"Can't deserialize {typeof(T).Name}");
+            try
+            {
+                data = JsonSerializer.Deserialize<T>(json)
+                       ?? throw new FormatException($"Can't deserialize {typeof(T).Name}");
+            }
+            catch (JsonException ex)
+            {
+                QuarantineCorruptFile(path, ex);
+                var fallback = CreateDefaultIfMissing();
+                if (fallback is null) throw;
+
+                var seeded = Normalize(fallback);
+                Save(seeded);
+                return seeded;
+            }
 
             return data = Normalize(data);
         }
+    }
+
+    /// <summary>
+    /// Moves a corrupt JSON document aside to <c>*.corrupt.&lt;timestamp&gt;.bak</c> and logs the error.
+    /// </summary>
+    protected static void QuarantineCorruptFile(string path, Exception ex)
+    {
+        try
+        {
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+            var backup = $"{path}.corrupt.{stamp}.bak";
+            if (File.Exists(path))
+            {
+                File.Move(path, backup, overwrite: true);
+                Debug.WriteLine($"[JsonParser] Corrupt JSON quarantined: '{path}' -> '{backup}': {ex.Message}");
+                return;
+            }
+        }
+        catch (Exception moveEx)
+        {
+            Debug.WriteLine($"[JsonParser] Failed to quarantine corrupt JSON '{path}': {moveEx.Message} (original: {ex.Message})");
+            return;
+        }
+
+        Debug.WriteLine($"[JsonParser] Corrupt JSON '{path}': {ex.Message}");
     }
 
     /// <summary>

@@ -67,7 +67,7 @@ public sealed class TrayIconService : IDisposable
         trayIcon = new TrayIcon
         {
             Icon = LoadIcon(),
-            ToolTipText = "DeskCanvas+",
+            ToolTipText = "DeskCanvas",
             Menu = menu,
             IsVisible = appSettingsProvider.Get().ShowTrayIcon
         };

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Resources;
 using System.Runtime.Loader;
@@ -96,8 +97,9 @@ public class AssemblyProvider : IAssemblyProvider
 
             return new AssemblyInfo(filePath, assemblyName, displayName, company, version, localeAttribute?.IconData ?? "", categories);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            Debug.WriteLine($"[AssemblyProvider] GetAssemblyInfo failed for '{filePath}': {ex.Message}");
             return null;
         }
     }
@@ -113,8 +115,8 @@ public class AssemblyProvider : IAssemblyProvider
         }
 
         if (loadedContexts.TryGetValue(name, out var context))
-            return context.Assemblies.Single(assembly => 
-                assembly.ManifestModule.Name == $"{name}.dll");
+            return context.Assemblies.Single(assembly =>
+                string.Equals(assembly.ManifestModule.Name, $"{name}.dll", StringComparison.OrdinalIgnoreCase));
         
         var filePath = GetAssemblyPath(name);
         context = new PluginLoadContext(filePath);
@@ -229,8 +231,9 @@ public class AssemblyProvider : IAssemblyProvider
                 .GetProperty(nameof(ResourceManager), BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)?
                 .GetValue(null) as ResourceManager;
         }
-        catch
+        catch (Exception ex)
         {
+            Debug.WriteLine($"[AssemblyProvider] GetLocaleResourceManager failed for '{assembly.FullName}': {ex.Message}");
             return null;
         }
     }

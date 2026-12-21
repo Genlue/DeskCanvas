@@ -513,7 +513,24 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
     private void DrawDotMatrix(DrawingContext context, Rect area, Palette p)
     {
         var total = snapshot.TotalDots;
-        if (total <= 0 || area.Width <= 4 || area.Height <= 4)
+        if (total <= 0)
+        {
+            if (area.Width > 20 && area.Height > 16 && !string.IsNullOrWhiteSpace(snapshot.CountText))
+            {
+                var hintFt = new FormattedText(
+                    snapshot.CountText,
+                    CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight,
+                    new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Medium),
+                    Math.Clamp(area.Height * 0.14, 11.0, 14.0),
+                    new SolidColorBrush(p.SecondaryText));
+                context.DrawText(
+                    hintFt,
+                    new Point(area.X + (area.Width - hintFt.Width) * 0.5, area.Y + (area.Height - hintFt.Height) * 0.5));
+            }
+            return;
+        }
+        if (area.Width <= 4 || area.Height <= 4)
             return;
 
         var (cols, rows, cellSize, offsetX, offsetY) = ComputeMatrixLayout(area, total, snapshot.PreferredColumns);
@@ -774,17 +791,31 @@ public sealed class TimeProgressView : FixedWidgetBase<TimeProgressModel>
     {
         var expectancy = Math.Clamp(m.LifeExpectancyYears, 30, 120);
         var total = expectancy * 12;
-        var passed = 25 * 12;
+        var zh = IsZh;
+        var title = !string.IsNullOrWhiteSpace(m.CustomTitle) ? m.CustomTitle! : (zh ? "人生进度" : "Life Progress");
 
-        if (!string.IsNullOrWhiteSpace(m.BirthDate) && DateTime.TryParse(m.BirthDate, out var birth))
-            passed = Math.Clamp((now.Year - birth.Year) * 12 + now.Month - birth.Month, 0, total);
+        if (string.IsNullOrWhiteSpace(m.BirthDate) || !DateTime.TryParse(m.BirthDate, out var birth))
+        {
+            return new ProgressSnapshot(
+                Title: title,
+                ModeBadge: zh ? "人生进度" : "Life",
+                CountText: zh ? "请设置出生日期" : "Set birth date",
+                RemainingSummary: zh ? "未设置" : "Not set",
+                Fraction: 0.0,
+                PercentageText: "--",
+                TotalDots: 0,
+                PassedDots: 0,
+                HasCurrentDot: false,
+                PreferredColumns: 0,
+                TooltipFunc: _ => string.Empty);
+        }
 
+        var passed = Math.Clamp((now.Year - birth.Year) * 12 + now.Month - birth.Month, 0, total);
         var remainingYears = Math.Max(0, (total - passed) / 12);
         var frac = (double)passed / total;
-        var zh = IsZh;
 
         return new ProgressSnapshot(
-            Title: !string.IsNullOrWhiteSpace(m.CustomTitle) ? m.CustomTitle! : (zh ? "人生进度" : "Life Progress"),
+            Title: title,
             ModeBadge: zh ? "人生进度" : "Life",
             CountText: zh ? $"{passed} / {total} 月" : $"{passed} / {total} mo",
             RemainingSummary: zh ? $"余约 {remainingYears} 年" : $"~{remainingYears}y left",

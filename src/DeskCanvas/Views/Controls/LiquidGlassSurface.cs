@@ -214,9 +214,9 @@ public class LiquidGlassSurface : GlassSurfaceBase
     {
         if (dragActive == active) return;
         dragActive = active;
-        // Picking a card up is a demand for fresh desktop pixels: the card's sampling region is
-        // about to start moving, and an idle-stretched probe interval would leave it behind.
-        if (active) LiquidGlassWallpaper.WakeForDrag();
+        // Picking a card up demands fresh desktop pixels, and putting it down must resume the
+        // sampler promptly: both ends reset the idle stretch and restart the pacer clock.
+        LiquidGlassWallpaper.WakeForDrag();
     }
 
     public static readonly StyledProperty<Theme?> MaterialProperty =
@@ -425,7 +425,50 @@ public class LiquidGlassSurface : GlassSurfaceBase
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void OnPositionChanged(object? sender, PixelPointEventArgs e) => RequestRender();
+    private void OnPositionChanged(object? sender, PixelPointEventArgs e)
+    {
+        // A plain move never has to rebuild the material when its backdrop covers the new
+        // position (the full-desktop static frame always does): Render() re-anchors the sampling
+        // origin against the live window position in the same frame the compositor paints.
+        // Previously every mouse move went through RequestRender -> Task.Run -> InvalidateVisual,
+        // so the material landed a frame or more behind the window it was drawn into.
+        if (prepared is { Source: not null } current && TryResolveLiveFrame(current, out _))
+        {
+            InvalidateVisual();
+            return;
+        }
+        RequestRender();
+    }
+
+    /// <summary>
+    /// The surface's <b>current</b> desktop position mapped onto the prepared material, or false
+    /// when the prepared backdrop cannot describe where the surface is now (a region-limited live
+    /// patch, a preview card, an animation, or a DPI change) and the normal prepare path must run.
+    /// This is what keeps a drag synchronous: shifting the sampling origin needs no capture, no
+    /// atlas build and no worker hop — the draw operation applies the fresh origin directly.
+    /// </summary>
+    private bool TryResolveLiveFrame(Prepared current, out LiquidGlassRenderer.Frame frame)
+    {
+        frame = current.Frame;
+        if (!attached || window == null || Preview || animationShapeActive || animationScale < 0.999)
+            return false;
+        if (current.Source is not { } source || !(source.Scale > 0.0001f)) return false;
+        var scaling = window.RenderScaling;
+        if (Math.Abs(current.Frame.Scale - (float)(scaling * current.Frame.PixelScale)) > 0.01f) return false;
+
+        var geometry = GlassSamplingOrigin.FrameDesktopGeometry(window, this, current.Frame.PixelScale);
+        var coverLeft = source.RegionX;
+        var coverTop = source.RegionY;
+        var coverRight = coverLeft + source.BaseSize.Width / source.Scale;
+        var coverBottom = coverTop + source.BaseSize.Height / source.Scale;
+        if (geometry.DesktopX < coverLeft - 0.5f || geometry.DesktopY < coverTop - 0.5f
+            || geometry.DesktopX + current.Frame.Width > coverRight + 0.5f
+            || geometry.DesktopY + current.Frame.Height > coverBottom + 0.5f)
+            return false;
+
+        frame = current.Frame with { DesktopX = geometry.DesktopX, DesktopY = geometry.DesktopY };
+        return true;
+    }
 
     // ---- Panel open/close animation ----
     private double animationScale = 1.0;
@@ -1002,6 +1045,14 @@ public class LiquidGlassSurface : GlassSurfaceBase
                     animationScale = 1.0;
                     animationShapeActive = false;
                 }
+            }
+            if (TryResolveLiveFrame(current, out var liveFrame))
+            {
+                // Same-frame anchoring: the window has already moved, the draw samples the
+                // backdrop at the destination window's live position, never at a stale prepare-time
+                // rectangle.
+                context.Custom(new GlassDrawOperation(this, current, Material, rect, liveFrame, Shape));
+                return;
             }
             context.Custom(new GlassDrawOperation(this, current, Material, rect, null, Shape));
             return;

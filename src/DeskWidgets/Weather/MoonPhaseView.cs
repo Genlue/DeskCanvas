@@ -65,8 +65,15 @@ public sealed class MoonPhaseView : WeatherWidgetBase
             ? new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF))
             : new SolidColorBrush(WidgetHelper.WithAlpha(primaryColor, 0.16));
 
-        var now = DateTime.Now;
-        var info = MoonHelper.ComputeForDate(now, snapshot.Latitude, snapshot.Longitude);
+        var now = snapshot.UtcOffsetSeconds.HasValue
+            ? DateTime.UtcNow.AddSeconds(snapshot.UtcOffsetSeconds.Value)
+            : DateTime.Now;
+        var hasCoords = !snapshot.IsUnavailable;
+        var info = MoonHelper.ComputeForDate(now, hasCoords ? snapshot.Latitude : 0.0, hasCoords ? snapshot.Longitude : 0.0);
+        if (!hasCoords)
+        {
+            info = info with { MoonriseText = "--:--", MoonsetText = "--:--" };
+        }
 
         var aspect = w / h;
         if (aspect >= 1.45)

@@ -91,7 +91,16 @@ internal sealed class WallpaperBackdropSource : IDisposable
 
     private static readonly object Gate = new();
 
-    private readonly GlassCaptureService capture = new();
+    private readonly GlassCaptureService capture = CreateCapture();
+
+    private static GlassCaptureService CreateCapture()
+    {
+        var service = new GlassCaptureService
+        {
+            FrameArrived = DeskCanvas.Services.LiquidGlassWallpaper.NotifyExternalFrame
+        };
+        return service;
+    }
     private bool disposed;
 
     private bool active;

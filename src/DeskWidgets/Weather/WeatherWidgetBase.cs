@@ -26,18 +26,20 @@ public abstract class WeatherWidgetBase : FixedWidgetBase<WeatherModel>
         var initialCity = !string.IsNullOrWhiteSpace(Model.CityName)
             ? Model.CityName
             : (WeatherService.ReadHostDefaultRegion()?.Name ?? "当前位置");
-        Snapshot = WeatherService.CreateFallbackSnapshot(initialCity);
+        Snapshot = IsPreviewMode
+            ? WeatherService.CreateFallbackSnapshot(initialCity)
+            : WeatherService.CreateUnavailableSnapshot(initialCity, "加载中...");
 
         RegisterTimer(TimeSpan.FromMinutes(20), () => _ = FetchLiveAsync());
     }
 
     protected override void OnActiveStateChanged(bool isActive)
     {
-        if (isActive)
+        if (isActive && !IsPreviewMode)
         {
             _ = FetchLiveAsync();
         }
-        else
+        else if (!isActive)
         {
             CancelPendingFetch();
         }
@@ -45,7 +47,12 @@ public abstract class WeatherWidgetBase : FixedWidgetBase<WeatherModel>
 
     protected override void OnModelUpdated(WeatherModel previous, WeatherModel current, WidgetLayout layout)
     {
-        _ = FetchLiveAsync();
+        var changed = !string.Equals(previous.CityName?.Trim(), current.CityName?.Trim(), StringComparison.OrdinalIgnoreCase)
+            || previous.Latitude != current.Latitude
+            || previous.Longitude != current.Longitude
+            || previous.UseFahrenheit != current.UseFahrenheit;
+        if (changed && !IsPreviewMode)
+            _ = FetchLiveAsync();
     }
 
     protected override void OnDispose()
@@ -62,6 +69,7 @@ public abstract class WeatherWidgetBase : FixedWidgetBase<WeatherModel>
 
     protected async Task FetchLiveAsync()
     {
+        if (IsPreviewMode) return;
         CancelPendingFetch();
         if (IsDisposed) return;
 

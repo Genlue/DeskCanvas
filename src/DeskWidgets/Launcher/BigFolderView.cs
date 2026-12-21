@@ -77,8 +77,6 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
-        ActualThemeVariantChanged += (_, _) => Dispatcher.UIThread.Post(RebuildGrid);
-        ResourcesChanged += (_, _) => Dispatcher.UIThread.Post(RebuildGrid);
 
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
@@ -89,6 +87,14 @@ public sealed class BigFolderView : DeskWidgetBase<BigFolderModel>
 
     public BigFolderView(IWidgetLayoutProvider widgetLayoutProvider, BigFolderModel model)
         : this(model, widgetLayoutProvider) { }
+
+    protected override void OnThemeOrResourcesChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsDisposed) RebuildGrid();
+        });
+    }
 
     protected override void OnModelUpdated(BigFolderModel previous, BigFolderModel current, WidgetLayout layout)
         => Dispatcher.UIThread.Post(RebuildGrid);

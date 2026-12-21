@@ -172,7 +172,13 @@ public static class LiquidGlassEffect
         var shape = outline ?? LiquidGlassShape.RoundedRect(new SKSize(p.Width, p.Height), p.Radius);
         var backdrop = new LiquidGlassBackdrop(
             source.Backdrop, new SKPoint(p.SourceOriginX, p.SourceOriginY), p.SourceScale,
-            source.LevelRects, source.BaseSize, source.LastLevel);
+            source.LevelRects, source.BaseSize, source.LastLevel)
+        {
+            // Shared across every material built from this source so the atlas GPU texture is
+            // uploaded once per capture, never once per redraw (see LiquidGlassBackdrop.
+            // ContentShader).
+            ContentShader = source.ContentShader
+        };
         return LiquidGlassPass.CreateShader(backdrop, shape, ToCoreParams(p),
             new SKPoint(p.DestOriginX, p.DestOriginY), p.DestToRender);
     }

@@ -2,5 +2,5 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("DeskCanvas")]
 [assembly: AssemblyDescription("A macOS styled widget pack for Windows")]
-[assembly: AssemblyCompany("creewick")]
-[assembly: AssemblyVersion("4.14.0")]
+[assembly: AssemblyCompany("Genlue")]
+[assembly: AssemblyVersion("5.0.0")]

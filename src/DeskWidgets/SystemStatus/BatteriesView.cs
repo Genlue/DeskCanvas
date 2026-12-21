@@ -112,8 +112,25 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
         DrawingContext ctx, double w, double h, VisualMode mode,
         Color fgColor, IBrush fgBrush, Color trackColor)
     {
-        var dev = devices.Count > 0 ? devices[0] : new BatteryDevice("此电脑", 100, false, DeviceKind.Laptop);
         var pad = Math.Clamp(Math.Min(w, h) * 0.085, 13, 18);
+        if (devices.Count == 0)
+        {
+            var ringR = Math.Min(w, h) * 0.195;
+            var ringC = new Point(pad + ringR, pad + ringR);
+            var sw = Math.Clamp(ringR * 0.18, 5.0, 8.0);
+            ctx.DrawEllipse(null, new Pen(new SolidColorBrush(trackColor), sw), ringC, ringR, ringR);
+            DrawDeviceGlyph(ctx, DeviceKind.Laptop, ringC, ringR * 0.92, new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.55)));
+            var emptyFt = new FormattedText(
+                "--",
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Regular),
+                Math.Clamp(Math.Min(w, h) * 0.255, 32, 46),
+                new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.65)));
+            ctx.DrawText(emptyFt, new Point(pad - 1, h - pad - emptyFt.Height + 3));
+            return;
+        }
+        var dev = devices[0];
 
         // Top-left large progress ring (exact match to 1797752811736_d.png)
         var ringRadius = Math.Min(w, h) * 0.195;
@@ -359,6 +376,23 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>
                 var kh = size * 0.44;
                 ctx.DrawRectangle(null, pen, new RoundedRect(new Rect(c.X - kw * 0.5, c.Y - kh * 0.5, kw, kh), 2.5));
                 ctx.DrawLine(pen, new Point(c.X - kw * 0.28, c.Y + kh * 0.18), new Point(c.X + kw * 0.28, c.Y + kh * 0.18));
+                break;
+            }
+            case DeviceKind.Controller:
+            {
+                var bw = size * 0.84;
+                var bh = size * 0.48;
+                ctx.DrawRectangle(null, pen, new RoundedRect(new Rect(c.X - bw * 0.5, c.Y - bh * 0.46, bw, bh), bh * 0.46));
+                // Left D-pad cross
+                var dcx = c.X - bw * 0.23;
+                var dcy = c.Y + bh * 0.02;
+                var arm = size * 0.095;
+                ctx.DrawLine(pen, new Point(dcx - arm, dcy), new Point(dcx + arm, dcy));
+                ctx.DrawLine(pen, new Point(dcx, dcy - arm), new Point(dcx, dcy + arm));
+                // Right action buttons
+                var br = Math.Max(1.0, size * 0.048);
+                ctx.DrawEllipse(brush, null, new Point(c.X + bw * 0.22 - br * 1.4, dcy + br * 0.9), br, br);
+                ctx.DrawEllipse(brush, null, new Point(c.X + bw * 0.22 + br * 1.4, dcy - br * 0.9), br, br);
                 break;
             }
             default:

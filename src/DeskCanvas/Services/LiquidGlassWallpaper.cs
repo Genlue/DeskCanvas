@@ -97,12 +97,16 @@ public static partial class LiquidGlassWallpaper
     // while a capture is still running.
     private static int probing;
 
+    // Set by the WGC FrameArrived callback when a new compositor frame lands; the next sampler
+    // tick bypasses the fixed-interval wait and pulls it immediately.
+    private static int frameWakeRequested;
+
     // Consecutive probes that found the desktop unchanged; drives the idle backoff.
     private static int idleRounds;
 
-    private static bool liveSamplingEnabled = LiquidGlassSettings.DefaultLiveSampling;
+    private static volatile bool liveSamplingEnabled = LiquidGlassSettings.DefaultLiveSampling;
     private static int liveIntervalMs = DefaultIntervalMs;
-    private static bool suspended;
+    private static volatile bool suspended;
 
     // ---- live sampler pacing --------------------------------------------------------------------
     // The sampling cadence used to be a DispatcherTimer, which on Windows is a USER timer
@@ -216,6 +220,21 @@ public static partial class LiquidGlassWallpaper
     /// frame resets the backoff for the rest of the drag on its own.
     /// </para>
     /// </summary>
+    /// <summary>
+    /// Called on the WGC FrameArrived thread when a new live frame has just been produced. Wakes
+    /// the sampler immediately (coalesced through the dispatcher latch); only live sampling with
+    /// visible glass uses this fast path, while the pacer remains the fallback for static refreshes.
+    /// </summary>
+    internal static void NotifyExternalFrame()
+    {
+        // Runs on the WGC callback thread: touch only volatile flags and the coalescing tick
+        // latch, never the UI thread's Active-surface set.
+        if (!liveSamplingEnabled || suspended) return;
+        if (!Volatile.Read(ref pacerWanted)) return;
+        Interlocked.Exchange(ref frameWakeRequested, 1);
+        QueueTick();
+    }
+
     internal static void WakeForDrag()
     {
         Volatile.Write(ref idleRounds, 0);
@@ -381,6 +400,7 @@ public static partial class LiquidGlassWallpaper
         // The pacer coalesces pulses through this latch; consuming it here lets the next pulse
         // queue a fresh tick even while this one is still probing on a worker.
         Interlocked.Exchange(ref tickQueued, 0);
+        var externalWake = Interlocked.Exchange(ref frameWakeRequested, 0) == 1;
 
         // Settle deadline expiry (RC1): a window that ran to its deadline must never just die.
         // Detection reads the raw deadline instead of SettleActive — the window is expired
@@ -408,18 +428,24 @@ public static partial class LiquidGlassWallpaper
         // capture lands a few milliseconds after the round begins, so measuring from it made every
         // other tick arrive "too early" and halved the rate — 30 publishes/s instead of 60 at a
         // 100 ms interval. While the desktop sits still the period is the backoff-stretched one.
-        if (now - Interlocked.Read(ref lastRoundAt) < EffectiveIntervalMs) return;
+        if (!externalWake && now - Interlocked.Read(ref lastRoundAt) < EffectiveIntervalMs) return;
         // The stall guard lets the surfaces digest a publish before the next capture. During a
         // drag the surfaces are digesting almost continuously by design, so applying it here would
         // hold the CAPTURE REGION behind the moving card for up to StallGuardMs — and the region
         // moving is the one thing the drag path needs from the sampler. The round is still
         // single-flighted and coalesced, so this cannot stack captures.
-        if ((liveSamplingEnabled || settle) && !LiquidGlassSurface.DragActive
+        if (!externalWake && (liveSamplingEnabled || settle) && !LiquidGlassSurface.DragActive
             && LiquidGlassSurface.AnySurfaceRendering && now - Interlocked.Read(ref lastCaptureAt) < StallGuardMs)
             return;
 
         Interlocked.Exchange(ref lastRoundAt, now);
-        if (Interlocked.Exchange(ref probing, 1) == 1) return;
+        if (Interlocked.Exchange(ref probing, 1) == 1)
+        {
+            // Another probe is in flight. Keep the wake latched so its completion queues the
+            // follow-up tick, otherwise the newest WGC frame would wait for the next timer pulse.
+            if (externalWake) Interlocked.Exchange(ref frameWakeRequested, 1);
+            return;
+        }
         try
         {
             // 实时采样 off is the static material: the pacer's job here is the slow refresh, not
@@ -514,6 +540,7 @@ public static partial class LiquidGlassWallpaper
         finally
         {
             Volatile.Write(ref probing, 0);
+            if (Volatile.Read(ref frameWakeRequested) == 1) QueueTick();
         }
     }
 
@@ -806,6 +833,7 @@ public static partial class LiquidGlassWallpaper
         finally
         {
             Volatile.Write(ref probing, 0);
+            if (Volatile.Read(ref frameWakeRequested) == 1) QueueTick();
         }
     }
 

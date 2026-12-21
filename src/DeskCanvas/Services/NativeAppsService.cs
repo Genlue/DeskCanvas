@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,14 +20,16 @@ using DeskCanvas.Core;
 namespace DeskCanvas.Services;
 
 /// <summary>
-/// Lightweight .NET 10 backend for DeskCanvas's 4 built-in macOS native apps:
-/// Notes (备忘录), Reminders (提醒事项), Calendar + CalDAV (日历), and Clock (时钟).
+/// Lightweight .NET 10 backend for DeskCanvas's 8 built-in macOS native apps:
+/// Notes (备忘录), Reminders (提醒事项), Calendar + CalDAV (日历), Clock (时钟),
+/// Weather (天气), Maps (地图), Schedule (课程表), and Clipboard (剪贴板).
 /// Shares exact storage files watched by the desktop macOS widgets.
 /// </summary>
-public sealed partial class NativeAppsService
+public sealed partial class NativeAppsService : IDisposable
 {
     private const string LocalCalendarId = "local";
     private const string EncryptedPrefix = "aes:";
+    private const string DpapiPrefix = "dpapi:";
 
     private static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
@@ -46,7 +49,11 @@ public sealed partial class NativeAppsService
     private readonly SemaphoreSlim _clockLock = new(1, 1);
     private readonly SemaphoreSlim _scheduleLock = new(1, 1);
     private readonly SemaphoreSlim _weatherLock = new(1, 1);
-    private static readonly HttpClient WeatherHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient WeatherHttp = new(DeskCanvas.Core.Services.ProxySettings.CreateHandler())
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+    };
+    private bool _disposed;
 
     private static string NotesDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DeskCanvasNotes");
@@ -192,6 +199,14 @@ public sealed partial class NativeAppsService
     private static string EncryptSecret(string plain)
     {
         if (string.IsNullOrEmpty(plain)) return string.Empty;
+        if (OperatingSystem.IsWindows() && TryDpapiProtect(Encoding.UTF8.GetBytes(plain), out var protectedBytes))
+            return DpapiPrefix + Convert.ToBase64String(protectedBytes);
+
+        return EncryptSecretLegacyAes(plain);
+    }
+
+    private static string EncryptSecretLegacyAes(string plain)
+    {
         using var aes = Aes.Create();
         aes.Key = AesKey;
         aes.GenerateIV();
@@ -207,6 +222,13 @@ public sealed partial class NativeAppsService
     private static string DecryptSecret(string stored)
     {
         if (string.IsNullOrEmpty(stored)) return string.Empty;
+        if (stored.StartsWith(DpapiPrefix, StringComparison.Ordinal))
+        {
+            if (OperatingSystem.IsWindows()
+                && TryDpapiUnprotect(Convert.FromBase64String(stored[DpapiPrefix.Length..]), out var plainBytes))
+                return Encoding.UTF8.GetString(plainBytes);
+            return string.Empty;
+        }
         if (!stored.StartsWith(EncryptedPrefix, StringComparison.Ordinal)) return stored;
         var combined = Convert.FromBase64String(stored[EncryptedPrefix.Length..]);
         using var aes = Aes.Create();
@@ -217,5 +239,95 @@ public sealed partial class NativeAppsService
         using var dec = aes.CreateDecryptor();
         var plain = dec.TransformFinalBlock(combined, 16, combined.Length - 16);
         return Encoding.UTF8.GetString(plain);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        int dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        int dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static bool TryDpapiProtect(byte[] plainBytes, out byte[] protectedBytes)
+    {
+        protectedBytes = [];
+        var inHandle = GCHandle.Alloc(plainBytes, GCHandleType.Pinned);
+        var outBlob = new DATA_BLOB();
+        try
+        {
+            var inBlob = new DATA_BLOB { cbData = plainBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
+            const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+            if (!CryptProtectData(ref inBlob, "DeskCanvas.CalDAV", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob))
+                return false;
+            protectedBytes = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, protectedBytes, 0, outBlob.cbData);
+            return true;
+        }
+        finally
+        {
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+            inHandle.Free();
+        }
+    }
+
+    private static bool TryDpapiUnprotect(byte[] protectedBytes, out byte[] plainBytes)
+    {
+        plainBytes = [];
+        var inHandle = GCHandle.Alloc(protectedBytes, GCHandleType.Pinned);
+        var outBlob = new DATA_BLOB();
+        try
+        {
+            var inBlob = new DATA_BLOB { cbData = protectedBytes.Length, pbData = inHandle.AddrOfPinnedObject() };
+            const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob))
+                return false;
+            plainBytes = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, plainBytes, 0, outBlob.cbData);
+            return true;
+        }
+        finally
+        {
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+            inHandle.Free();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _notesLock.Dispose();
+        _remindersLock.Dispose();
+        _calendarLock.Dispose();
+        _clockLock.Dispose();
+        _scheduleLock.Dispose();
+        _weatherLock.Dispose();
+        _mapsLock.Dispose();
+        _clipboardLock.Dispose();
     }
 }

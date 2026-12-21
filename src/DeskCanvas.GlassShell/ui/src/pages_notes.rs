@@ -243,10 +243,10 @@ fn render_markdown_preview(
             let txt = todo.to_string();
             blocks.push(
                 view! {
-                    <div class=if checked { "dc-md-check is-done" } else { "dc-md-check" }>
+                    <div class=if checked { "dc-md-todo is-done" } else { "dc-md-todo" }>
                         <button
                             type="button"
-                            class=if checked { "dc-md-check-box is-checked" } else { "dc-md-check-box" }
+                            class=if checked { "dc-md-check is-done" } else { "dc-md-check" }
                             disabled=in_trash
                             on:click=move |_| on_toggle_check.run(line_no)
                         >
@@ -254,7 +254,7 @@ fn render_markdown_preview(
                                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
                             })}
                         </button>
-                        <span class="dc-md-check-text">{render_inline(&txt)}</span>
+                        <span>{render_inline(&txt)}</span>
                     </div>
                 }
                 .into_any(),
@@ -307,12 +307,14 @@ pub fn NotesPage() -> impl IntoView {
     let edit_title = RwSignal::new(String::new());
     let edit_content = RwSignal::new(String::new());
     let dirty = RwSignal::new(false);
+    let edit_rev = RwSignal::new(0u64);
     let saving = RwSignal::new(false);
 
     let open_note = Callback::new(move |(id, folder): (String, String)| {
         selected_id.set(Some(id.clone()));
         selected_folder.set(folder.clone());
         dirty.set(false);
+        edit_rev.update(|r| *r = r.wrapping_add(1));
         spawn_local(async move {
             match ipc_call::<NoteDetailDto>("notes.read", json!({ "id": id, "folder": folder }))
                 .await
@@ -325,6 +327,7 @@ pub fn NotesPage() -> impl IntoView {
                     edit_title.set(detail.title);
                     edit_content.set(detail.content);
                     dirty.set(false);
+                    edit_rev.update(|r| *r = r.wrapping_add(1));
                 }
                 Err(e) => {
                     toast_with(format!("读取备忘录失败：{e}"), Tone::Danger, None);
@@ -363,6 +366,7 @@ pub fn NotesPage() -> impl IntoView {
         }
         let title = edit_title.get_untracked();
         let content = edit_content.get_untracked();
+        let snap_rev = edit_rev.get_untracked();
         saving.set(true);
         spawn_local(async move {
             match ipc_call::<NoteDetailDto>(
@@ -372,8 +376,12 @@ pub fn NotesPage() -> impl IntoView {
             .await
             {
                 Ok(detail) => {
-                    selected_updated.set(detail.updated_at);
-                    dirty.set(false);
+                    if selected_id.get_untracked().as_deref() == Some(id.as_str()) {
+                        selected_updated.set(detail.updated_at);
+                        if edit_rev.get_untracked() == snap_rev {
+                            dirty.set(false);
+                        }
+                    }
                     reload_list.run(false);
                 }
                 Err(e) => {
@@ -584,6 +592,7 @@ pub fn NotesPage() -> impl IntoView {
     let apply_wrap = Callback::new(move |(pre, suf, ph): (&'static str, &'static str, &'static str)| {
         if let Some(next) = textarea_apply_format("dc-notes-textarea", pre, suf, ph) {
             edit_content.set(next);
+            edit_rev.update(|r| *r = r.wrapping_add(1));
             dirty.set(true);
         }
     });
@@ -591,6 +600,7 @@ pub fn NotesPage() -> impl IntoView {
     let apply_line_prefix = Callback::new(move |pre: &'static str| {
         if let Some(next) = textarea_insert_line("dc-notes-textarea", pre) {
             edit_content.set(next);
+            edit_rev.update(|r| *r = r.wrapping_add(1));
             dirty.set(true);
         }
     });
@@ -1118,6 +1128,7 @@ pub fn NotesPage() -> impl IntoView {
                                                                     let ts = current_timestamp_str();
                                                                     if let Some(next) = textarea_apply_format("dc-notes-textarea", &ts, "", "") {
                                                                         edit_content.set(next);
+                                                                        edit_rev.update(|r| *r = r.wrapping_add(1));
                                                                         dirty.set(true);
                                                                     }
                                                                 }),
@@ -1212,6 +1223,7 @@ pub fn NotesPage() -> impl IntoView {
                                                     prop:value=move || edit_title.get()
                                                     on:input=move |ev| {
                                                         edit_title.set(event_target_value(&ev));
+                                                        edit_rev.update(|r| *r = r.wrapping_add(1));
                                                         dirty.set(true);
                                                     }
                                                     on:blur=move |_| {
@@ -1258,6 +1270,7 @@ pub fn NotesPage() -> impl IntoView {
                                                                     prop:value=move || edit_content.get()
                                                                     on:input=move |ev| {
                                                                         edit_content.set(event_target_value(&ev));
+                                                                        edit_rev.update(|r| *r = r.wrapping_add(1));
                                                                         dirty.set(true);
                                                                     }
                                                                     on:blur=move |_| {
@@ -1283,6 +1296,7 @@ pub fn NotesPage() -> impl IntoView {
                                                                                 let cur = edit_content.get_untracked();
                                                                                 let next = toggle_markdown_checkbox(&cur, line_idx);
                                                                                 edit_content.set(next);
+                                                                                edit_rev.update(|r| *r = r.wrapping_add(1));
                                                                                 dirty.set(true);
                                                                                 save_current.run(());
                                                                             }),
@@ -1300,7 +1314,11 @@ pub fn NotesPage() -> impl IntoView {
                                                         let text = edit_content.get();
                                                         let chars = text.chars().filter(|c| !c.is_whitespace()).count();
                                                         let lines = if text.is_empty() { 0 } else { text.lines().count() };
-                                                        let mins = ((chars as f64) / 300.0).ceil().max(1.0) as usize;
+                                                        let mins = if chars == 0 {
+                                                            0
+                                                        } else {
+                                                            ((chars as f64) / 300.0).ceil().max(1.0) as usize
+                                                        };
                                                         view! {
                                                             <span>{format!("{chars} 字 · {lines} 行 · 预计阅读 {mins} 分钟")}</span>
                                                             <span>"Ctrl+S 保存 · 右键菜单可用"</span>

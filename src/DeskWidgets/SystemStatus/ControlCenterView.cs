@@ -45,7 +45,7 @@ public sealed partial class ControlCenterView : FixedWidgetBase<ControlCenterMod
     public ControlCenterView(ControlCenterModel model, IWidgetSession? session = null)
         : base(model, session)
     {
-        snapshot = ControlSnapshot.CreatePreview();
+        snapshot = IsPreviewMode ? ControlSnapshot.CreatePreview() : ControlSnapshot.CreateEmpty();
         RegisterTimer(TimeSpan.FromMilliseconds(1800), () => RefreshSnapshot(forceSlowQueries: false));
     }
 
@@ -210,12 +210,14 @@ public sealed partial class ControlCenterView : FixedWidgetBase<ControlCenterMod
 
         if (hit.ItemType == ControlItemType.Brightness)
         {
+            if (!snapshot.BrightnessSupported) return;
             var next = Math.Clamp(snapshot.Brightness + delta, 0, 100);
             ApplySliderValue(ControlItemType.Brightness, next, forceWrite: true);
         }
         else if (hit.ItemType == ControlItemType.Volume)
         {
-            var next = Math.Clamp(snapshot.Volume + delta, 0, 100);
+            if (!snapshot.Volume.HasValue) return;
+            var next = Math.Clamp(snapshot.Volume.Value + delta, 0, 100);
             ApplySliderValue(ControlItemType.Volume, next, forceWrite: true);
         }
         ScheduleDebouncedRefresh();

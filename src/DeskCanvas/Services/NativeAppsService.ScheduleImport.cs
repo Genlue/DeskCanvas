@@ -133,7 +133,7 @@ public sealed partial class NativeAppsService
 
     private static Task<JsonNode?> ScheduleCopyPromptAsync(CancellationToken ct)
     {
-        var ok = TrySetWindowsClipboardText(TimetableAiPrompt);
+        var ok = TrySetClipboardUnicodeText(TimetableAiPrompt);
         return Task.FromResult<JsonNode?>(new JsonObject
         {
             ["ok"] = ok,
@@ -148,7 +148,7 @@ public sealed partial class NativeAppsService
         try { json = ReadOrSeedTimetable().ToJsonString(WriteJsonOptions); }
         finally { _scheduleLock.Release(); }
 
-        var ok = TrySetWindowsClipboardText(json);
+        var ok = TrySetClipboardUnicodeText(json);
         return new JsonObject { ["ok"] = ok, ["length"] = json.Length };
     }
 
@@ -567,36 +567,6 @@ public sealed partial class NativeAppsService
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalUnlock(IntPtr hMem);
-
-    private static bool TrySetWindowsClipboardText(string text)
-    {
-        if (!OperatingSystem.IsWindows()) return false;
-        for (int attempt = 0; attempt < 5; attempt++)
-        {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                try
-                {
-                    EmptyClipboard();
-                    var bytes = (text.Length + 1) * 2;
-                    var hGlobal = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes);
-                    if (hGlobal == IntPtr.Zero) return false;
-                    var ptr = GlobalLock(hGlobal);
-                    if (ptr == IntPtr.Zero) return false;
-                    try
-                    {
-                        Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
-                        Marshal.WriteInt16(ptr, text.Length * 2, 0);
-                    }
-                    finally { GlobalUnlock(hGlobal); }
-                    return SetClipboardData(CF_UNICODETEXT, hGlobal) != IntPtr.Zero;
-                }
-                finally { CloseClipboard(); }
-            }
-            Thread.Sleep(20);
-        }
-        return false;
-    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct OPENFILENAME

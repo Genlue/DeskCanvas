@@ -2,5 +2,5 @@
 
 [assembly: AssemblyTitle("DeskCanvas.Core")]
 [assembly: AssemblyDescription("Core functionality for DeskCanvas")]
-[assembly: AssemblyCompany("creewick")]
-[assembly: AssemblyVersion("0.5.0")]
+[assembly: AssemblyCompany("Genlue")]
+[assembly: AssemblyVersion("5.0.0")]

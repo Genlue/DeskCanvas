@@ -316,6 +316,7 @@ pub fn SchedulePage() -> impl IntoView {
 
     let show_editor = RwSignal::new(false);
     let editing_idx = RwSignal::new(None::<usize>);
+    let editing_entry_idx = RwSignal::new(0usize);
     let f_name = RwSignal::new(String::new());
     let f_room = RwSignal::new(String::new());
     let f_teacher = RwSignal::new(String::new());
@@ -425,6 +426,7 @@ pub fn SchedulePage() -> impl IntoView {
 
     let open_new_course = Callback::new(move |_| {
         editing_idx.set(None);
+        editing_entry_idx.set(0);
         f_name.set(String::new());
         f_room.set(String::new());
         f_teacher.set(String::new());
@@ -437,10 +439,30 @@ pub fn SchedulePage() -> impl IntoView {
         show_editor.set(true);
     });
 
+    let load_entry_into_form = Callback::new(move |(idx, ent_idx): (usize, usize)| {
+        let m = model.get_untracked();
+        if let Some(c) = m.courses.get(idx) {
+            editing_entry_idx.set(ent_idx);
+            if let Some(ent) = c.entries.get(ent_idx) {
+                f_day.set(ent.day.clamp(1, 7));
+                let lo = *ent.periods.iter().min().unwrap_or(&1);
+                let hi = *ent.periods.iter().max().unwrap_or(&lo);
+                f_start_p.set(lo.clamp(1, 30));
+                f_end_p.set(hi.clamp(1, 30));
+                f_weeks.set(if ent.weeks.is_empty() {
+                    "1-16".to_string()
+                } else {
+                    ent.weeks.clone()
+                });
+            }
+        }
+    });
+
     let open_edit_course = Callback::new(move |idx: usize| {
         let m = model.get_untracked();
         if let Some(c) = m.courses.get(idx) {
             editing_idx.set(Some(idx));
+            editing_entry_idx.set(0);
             f_name.set(c.name.clone());
             f_room.set(c.room.clone());
             f_teacher.set(c.teacher.clone());
@@ -454,8 +476,8 @@ pub fn SchedulePage() -> impl IntoView {
                 f_day.set(ent.day.clamp(1, 7));
                 let lo = *ent.periods.iter().min().unwrap_or(&1);
                 let hi = *ent.periods.iter().max().unwrap_or(&lo);
-                f_start_p.set(lo);
-                f_end_p.set(hi);
+                f_start_p.set(lo.clamp(1, 30));
+                f_end_p.set(hi.clamp(1, 30));
                 f_weeks.set(if ent.weeks.is_empty() {
                     "1-16".to_string()
                 } else {
@@ -477,42 +499,77 @@ pub fn SchedulePage() -> impl IntoView {
             toast_with("请输入课程名称".to_string(), Tone::Danger, None);
             return;
         }
-        let sp = f_start_p.get_untracked().clamp(1, 14);
-        let ep = f_end_p.get_untracked().clamp(sp, 14);
+        let sp = f_start_p.get_untracked().clamp(1, 30);
+        let ep = f_end_p.get_untracked().clamp(sp, 30);
         let periods: Vec<i32> = (sp..=ep).collect();
         let entry = CourseEntryDto {
             day: f_day.get_untracked().clamp(1, 7),
             periods,
             weeks: f_weeks.get_untracked().trim().to_string(),
         };
-        let course = CourseDto {
-            name,
-            teacher: f_teacher.get_untracked().trim().to_string(),
-            room: f_room.get_untracked().trim().to_string(),
-            color: f_color.get_untracked(),
-            note: f_note.get_untracked().trim().to_string(),
-            entries: vec![entry],
-        };
         let mut next = model.get_untracked();
         if let Some(idx) = editing_idx.get_untracked() {
-            if idx < next.courses.len() {
-                next.courses[idx] = course;
+            if let Some(existing) = next.courses.get(idx) {
+                let mut entries = existing.entries.clone();
+                let ent_idx = editing_entry_idx.get_untracked();
+                if ent_idx < entries.len() {
+                    entries[ent_idx] = entry;
+                } else {
+                    entries.push(entry);
+                }
+                next.courses[idx] = CourseDto {
+                    name,
+                    teacher: f_teacher.get_untracked().trim().to_string(),
+                    room: f_room.get_untracked().trim().to_string(),
+                    color: f_color.get_untracked(),
+                    note: f_note.get_untracked().trim().to_string(),
+                    entries,
+                };
             }
         } else {
-            next.courses.push(course);
+            next.courses.push(CourseDto {
+                name,
+                teacher: f_teacher.get_untracked().trim().to_string(),
+                room: f_room.get_untracked().trim().to_string(),
+                color: f_color.get_untracked(),
+                note: f_note.get_untracked().trim().to_string(),
+                entries: vec![entry],
+            });
         }
-        save_model.run(next);
-        show_editor.set(false);
-        toast_with("课程已保存并同步到桌面小组件".to_string(), Tone::Success, None);
+        spawn_local(async move {
+            match ipc_call::<TimetableModelDto>("schedule.save", json!({ "model": next })).await {
+                Ok(saved) => {
+                    model.set(saved);
+                    show_editor.set(false);
+                    editing_idx.set(None);
+                    editing_entry_idx.set(0);
+                    toast_with("课程已保存并同步到桌面小组件".to_string(), Tone::Success, None);
+                }
+                Err(e) => {
+                    toast_with(format!("保存课程失败：{e}"), Tone::Danger, None);
+                }
+            }
+        });
     });
 
     let delete_course = Callback::new(move |idx: usize| {
         let mut next = model.get_untracked();
         if idx < next.courses.len() {
             next.courses.remove(idx);
-            save_model.run(next);
-            show_editor.set(false);
-            toast_with("已移除课程".to_string(), Tone::Info, None);
+            spawn_local(async move {
+                match ipc_call::<TimetableModelDto>("schedule.save", json!({ "model": next })).await {
+                    Ok(saved) => {
+                        model.set(saved);
+                        show_editor.set(false);
+                        editing_idx.set(None);
+                        editing_entry_idx.set(0);
+                        toast_with("已移除课程".to_string(), Tone::Info, None);
+                    }
+                    Err(e) => {
+                        toast_with(format!("移除课程失败：{e}"), Tone::Danger, None);
+                    }
+                }
+            });
         }
     });
 
@@ -712,6 +769,38 @@ pub fn SchedulePage() -> impl IntoView {
                                                 />
                                             </div>
                                         </div>
+                                        {move || {
+                                            if let Some(idx) = editing_idx.get() {
+                                                let ents = model
+                                                    .get()
+                                                    .courses
+                                                    .get(idx)
+                                                    .map(|c| c.entries.clone())
+                                                    .unwrap_or_default();
+                                                if ents.len() > 1 {
+                                                    return view! {
+                                                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-radius:10px;background:color-mix(in srgb, var(--accent) 10%, transparent);font-size:12px;">
+                                                            <span style="opacity:0.8;">{format!("该课程包含 {} 个每周时段，当前编辑第 {} 个（其余时段将保留）：", ents.len(), editing_entry_idx.get() + 1)}</span>
+                                                            {ents.into_iter().enumerate().map(|(e_idx, e)| {
+                                                                let dl = WEEKDAYS.iter().find(|(_, d)| *d == e.day).map(|(l, _)| *l).unwrap_or("周?");
+                                                                let lo = *e.periods.iter().min().unwrap_or(&1);
+                                                                let hi = *e.periods.iter().max().unwrap_or(&lo);
+                                                                let lbl = format!("{dl} {lo}-{hi}节");
+                                                                view! {
+                                                                    <Chip
+                                                                        label=lbl
+                                                                        size=Size::Sm
+                                                                        selected=Signal::derive(move || editing_entry_idx.get() == e_idx)
+                                                                        on_click=Callback::new(move |_| load_entry_into_form.run((idx, e_idx)))
+                                                                    />
+                                                                }
+                                                            }).collect_view()}
+                                                        </div>
+                                                    }.into_any();
+                                                }
+                                            }
+                                            view! { <span /> }.into_any()
+                                        }}
                                         <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;">
                                             <div>
                                                 <div style="font-size:12px;color:var(--ink-2);margin-bottom:4px;">"星期"</div>
@@ -735,12 +824,12 @@ pub fn SchedulePage() -> impl IntoView {
                                                 <input
                                                     type="number"
                                                     min="1"
-                                                    max="14"
+                                                    max="30"
                                                     class="dc-glass-input"
                                                     prop:value=move || f_start_p.get().to_string()
                                                     on:input=move |ev| {
                                                         if let Ok(v) = event_target_value(&ev).parse::<i32>() {
-                                                            f_start_p.set(v.clamp(1, 14));
+                                                            f_start_p.set(v.clamp(1, 30));
                                                         }
                                                     }
                                                 />
@@ -750,12 +839,12 @@ pub fn SchedulePage() -> impl IntoView {
                                                 <input
                                                     type="number"
                                                     min="1"
-                                                    max="14"
+                                                    max="30"
                                                     class="dc-glass-input"
                                                     prop:value=move || f_end_p.get().to_string()
                                                     on:input=move |ev| {
                                                         if let Ok(v) = event_target_value(&ev).parse::<i32>() {
-                                                            f_end_p.set(v.clamp(1, 14));
+                                                            f_end_p.set(v.clamp(1, 30));
                                                         }
                                                     }
                                                 />
@@ -768,6 +857,14 @@ pub fn SchedulePage() -> impl IntoView {
                                                     on_input=Callback::new(move |v| f_weeks.set(v))
                                                 />
                                             </div>
+                                        </div>
+                                        <div>
+                                            <div style="font-size:12px;color:var(--ink-2);margin-bottom:4px;">"备注（可选）"</div>
+                                            <Field
+                                                value=Signal::derive(move || f_note.get())
+                                                placeholder="例如：考试方式、实验楼入口、参考教材…"
+                                                on_input=Callback::new(move |v| f_note.set(v))
+                                            />
                                         </div>
                                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
                                             <div style="display:flex;align-items:center;gap:8px;">

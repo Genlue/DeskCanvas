@@ -2,7 +2,7 @@
 ; Produces DeskCanvas-Setup.exe with native uninstallation (unins000.exe) and dynamic data directory cleanup support.
 
 #ifndef MyAppVersion
-#define MyAppVersion "4.3.2"
+#define MyAppVersion "5.0.0"
 #endif
 
 #ifndef MyRuntime
@@ -37,7 +37,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-CloseApplicationsFilter=DeskCanvas.exe
+CloseApplicationsFilter=DeskCanvas*.exe,deskcanvas-glass-shell.exe
 #if MyArch == "x64"
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
@@ -48,16 +48,22 @@ UsedUserAreasWarning=no
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+chinesesimplified.RemoveUserDataPrompt=是否同时删除 DeskCanvas 的用户数据（包含所有配置方案、组件布局与小组件数据）？%n%n· 默认推荐：点击【否】以保留您的配置，方便日后重新安装使用。%n· 彻底清除：点击【是】将永久删除全部本地数据。
+english.RemoveUserDataPrompt=Do you also want to delete DeskCanvas user data (including all profiles, widget layouts, and widget data)?%n%n- Recommended: Click [No] to keep your settings for future reinstallation.%n- Clean wipe: Click [Yes] to permanently remove all local data.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "..\dist\{#MyRuntime}\DeskCanvas.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyRuntime}\deskcanvas-glass-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyRuntime}\NativeApps\*.exe"; DestDir: "{app}\NativeApps"; Flags: ignoreversion
 Source: "License.rtf"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\DeskCanvas"; Filename: "{app}\DeskCanvas.exe"
-Name: "{group}\卸载 DeskCanvas"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,DeskCanvas}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\DeskCanvas"; Filename: "{app}\DeskCanvas.exe"; Tasks: desktopicon
 
 [Run]
@@ -189,9 +195,7 @@ begin
   // Default is NO (MB_DEFBUTTON2) per user directive!
   if not UninstallSilent then
   begin
-    PromptMsg := '是否同时删除 DeskCanvas 的用户数据（包含所有配置方案、组件布局与小组件数据）？' + #13#10 + #13#10 +
-                 '· 默认推荐：点击【否】以保留您的配置，方便日后重新安装使用。' + #13#10 +
-                 '· 彻底清除：点击【是】将永久删除全部本地数据。';
+    PromptMsg := CustomMessage('RemoveUserDataPrompt');
 
     if MsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       RemoveUserData := True;
@@ -206,7 +210,7 @@ var
 begin
   if RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'DeskCanvas', RunValue) then
   begin
-    AppPath := ExpandConstant('{app}');
+    AppPath := AddBackslash(ExpandConstant('{app}'));
     if Pos(Lowercase(AppPath), Lowercase(RunValue)) > 0 then
       RegDeleteValue(HKCU, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'DeskCanvas');
   end;

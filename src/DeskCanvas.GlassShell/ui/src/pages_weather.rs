@@ -84,8 +84,8 @@ struct WeatherDetail {
     humidity: i32,
     wind_speed: i32,
     wind_dir: i32,
-    pressure: i32,
-    visibility_km: f64,
+    pressure: Option<i32>,
+    visibility_km: Option<f64>,
     uv_max: f64,
     precip_now: f64,
     sunrise: String,
@@ -122,12 +122,12 @@ fn wind_direction_label(deg: i32) -> &'static str {
     dirs[idx as usize]
 }
 
-fn aqi_label(aqi: i32) -> (&'static str, BadgeVariant) {
+fn aqi_label(aqi: i32) -> (&'static str, BadgeVariant, &'static str) {
     match aqi {
-        0..=50 => ("优", BadgeVariant::Accent),
-        51..=100 => ("良", BadgeVariant::Neutral),
-        101..=150 => ("轻度污染", BadgeVariant::Neutral),
-        _ => ("较差", BadgeVariant::Neutral),
+        0..=50 => ("优", BadgeVariant::Accent, "color:#22c55e;"),
+        51..=100 => ("良", BadgeVariant::Neutral, "color:#f59e0b;"),
+        101..=150 => ("轻度污染", BadgeVariant::Danger, ""),
+        _ => ("较差", BadgeVariant::Danger, ""),
     }
 }
 
@@ -171,6 +171,7 @@ fn extract_hhmm(iso: &str) -> String {
 fn parse_weather_response(val: &Value) -> WeatherDetail {
     let mut out = WeatherDetail::default();
     let f = val.get("forecast").unwrap_or(val);
+    let mut current_time_hour_prefix = Option::<String>::None;
     if let Some(cur) = f.get("current") {
         out.temp = cur.get("temperature_2m").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i32;
         out.feels_like = cur.get("apparent_temperature").and_then(|v| v.as_f64()).unwrap_or(out.temp as f64).round() as i32;
@@ -179,8 +180,13 @@ fn parse_weather_response(val: &Value) -> WeatherDetail {
         out.humidity = cur.get("relative_humidity_2m").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i32;
         out.wind_speed = cur.get("wind_speed_10m").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i32;
         out.wind_dir = cur.get("wind_direction_10m").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i32;
-        out.pressure = cur.get("surface_pressure").and_then(|v| v.as_f64()).unwrap_or(1013.0).round() as i32;
+        out.pressure = cur.get("surface_pressure").and_then(|v| v.as_f64()).map(|v| v.round() as i32);
         out.precip_now = cur.get("precipitation").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if let Some(ct) = cur.get("time").and_then(|v| v.as_str()) {
+            if ct.len() >= 13 {
+                current_time_hour_prefix = Some(ct[..13].to_string());
+            }
+        }
     }
 
     if let Some(daily) = f.get("daily") {
@@ -239,15 +245,18 @@ fn parse_weather_response(val: &Value) -> WeatherDetail {
         let winds = hourly.get("wind_speed_10m").and_then(|v| v.as_array());
         let vis = hourly.get("visibility").and_then(|v| v.as_array());
 
-        let now_hour = js_sys::Date::new_0().get_hours() as usize;
-        if let Some(v_m) = vis.and_then(|a| a.get(now_hour)).and_then(|v| v.as_f64()) {
-            out.visibility_km = (v_m / 1000.0).max(0.1);
-        } else {
-            out.visibility_km = 16.0;
-        }
+        let matched_idx = times.and_then(|ts| {
+            let prefix = current_time_hour_prefix.as_deref()?;
+            ts.iter().position(|t| t.as_str().map(|s| s.starts_with(prefix)).unwrap_or(false))
+        });
+        let now_idx = matched_idx.unwrap_or(0);
+        out.visibility_km = vis
+            .and_then(|a| a.get(now_idx))
+            .and_then(|v| v.as_f64())
+            .map(|v_m| (v_m / 1000.0).max(0.1));
 
         if let Some(ts) = times {
-            let start_idx = now_hour.min(ts.len().saturating_sub(1));
+            let start_idx = now_idx.min(ts.len().saturating_sub(1));
             for offset in 0..24 {
                 let i = start_idx + offset;
                 if i >= ts.len() {
@@ -722,12 +731,16 @@ pub fn WeatherPage() -> impl IntoView {
                                         <Card>
                                             <div class="dc-native-card-pad">
                                                 <div class="dc-w-tile-k">"气压"</div>
-                                                <div class="dc-w-tile-v" style="font-size:18px;">{format!("{} hPa", d.pressure)}</div>
-                                                <div class="dc-w-tile-s">{format!("能见度 {:.0} km", d.visibility_km)}</div>
+                                                <div class="dc-w-tile-v" style="font-size:18px;">
+                                                    {d.pressure.map(|p| format!("{p} hPa")).unwrap_or_else(|| "--".to_string())}
+                                                </div>
+                                                <div class="dc-w-tile-s">
+                                                    {d.visibility_km.map(|v| format!("能见度 {v:.0} km")).unwrap_or_else(|| "能见度 --".to_string())}
+                                                </div>
                                             </div>
                                         </Card>
                                         {d.aqi.map(|aqi| {
-                                            let (lbl, variant) = aqi_label(aqi);
+                                            let (lbl, variant, tint) = aqi_label(aqi);
                                             let pm = d.pm25.map(|v| format!("PM2.5: {v:.1} µg/m³")).unwrap_or_default();
                                             view! {
                                                 <div style="grid-column: span 2;">
@@ -735,7 +748,7 @@ pub fn WeatherPage() -> impl IntoView {
                                                         <div class="dc-native-card-pad">
                                                             <div style="display:flex;align-items:center;justify-content:space-between;">
                                                                 <div class="dc-w-tile-k">"空气质量 (AQI)"</div>
-                                                                <Badge label=lbl variant=variant />
+                                                                <span style=tint><Badge label=lbl variant=variant /></span>
                                                             </div>
                                                             <div class="dc-w-tile-v">{aqi.to_string()}</div>
                                                             <div class="dc-w-tile-s">{pm}</div>

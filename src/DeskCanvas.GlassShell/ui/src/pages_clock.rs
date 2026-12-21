@@ -157,20 +157,35 @@ pub fn ClockPage() -> impl IntoView {
     });
 
     let persist_cities = Callback::new(move |next: Vec<WorldCityDto>| {
+        let prev = cities.get_untracked();
         cities.set(next.clone());
         spawn_local(async move {
-            let _ = ipc_call::<ClockStateDto>(
+            match ipc_call::<ClockStateDto>(
                 "clock.saveWorldCities",
                 json!({ "worldCities": next }),
             )
-            .await;
+            .await
+            {
+                Ok(st) => cities.set(st.world_cities),
+                Err(e) => {
+                    cities.set(prev);
+                    toast_with(format!("保存世界时钟失败：{e}"), Tone::Danger, None);
+                }
+            }
         });
     });
 
     let persist_alarms = Callback::new(move |next: Vec<AlarmDto>| {
+        let prev = alarms.get_untracked();
         alarms.set(next.clone());
         spawn_local(async move {
-            let _ = ipc_call::<ClockStateDto>("clock.saveAlarms", json!({ "alarms": next })).await;
+            match ipc_call::<ClockStateDto>("clock.saveAlarms", json!({ "alarms": next })).await {
+                Ok(st) => alarms.set(st.alarms),
+                Err(e) => {
+                    alarms.set(prev);
+                    toast_with(format!("保存闹钟失败：{e}"), Tone::Danger, None);
+                }
+            }
         });
     });
 
@@ -279,13 +294,19 @@ pub fn ClockPage() -> impl IntoView {
                                                 d if d < 0 => "昨天",
                                                 _ => "今天",
                                             };
-                                            let diff_h = (c.utc_offset_minutes - local_offset_min) as f64 / 60.0;
-                                            let diff_str = if diff_h.abs() < 0.01 {
+                                            let diff_min = c.utc_offset_minutes - local_offset_min;
+                                            let diff_str = if diff_min == 0 {
                                                 "本地时间".to_string()
-                                            } else if diff_h > 0.0 {
-                                                format!("{day_tag} +{diff_h:.0}小时")
                                             } else {
-                                                format!("{day_tag} {diff_h:.0}小时")
+                                                let sign = if diff_min > 0 { "+" } else { "-" };
+                                                let abs_m = diff_min.abs();
+                                                let dh = abs_m / 60;
+                                                let dm = abs_m % 60;
+                                                if dm == 0 {
+                                                    format!("{day_tag} {sign}{dh}小时")
+                                                } else {
+                                                    format!("{day_tag} {sign}{dh}:{dm:02}")
+                                                }
                                             };
 
                                             let h_deg = ((h % 12) as f64 + (m as f64) / 60.0) * 30.0;

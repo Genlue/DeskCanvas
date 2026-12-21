@@ -58,6 +58,55 @@ internal sealed class MapTileService : IDisposable
         return (Math.Clamp(lat, MinLatitude, MaxLatitude), ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0);
     }
 
+    public static (double Lat, double Lon) Wgs84ToGcj02(double lat, double lon)
+    {
+        if (IsOutOfChina(lat, lon))
+            return (lat, lon);
+
+        var (dLat, dLon) = DeltaGcj02(lat, lon);
+        return (lat + dLat, lon + dLon);
+    }
+
+    public static (double Lat, double Lon) Gcj02ToWgs84(double lat, double lon)
+    {
+        if (IsOutOfChina(lat, lon))
+            return (lat, lon);
+
+        var (dLat, dLon) = DeltaGcj02(lat, lon);
+        return (lat - dLat, lon - dLon);
+    }
+
+    public static bool UsesGcj02(string? provider) => NormalizeProvider(provider) is "Amap" or "AmapSatellite";
+
+    private static bool IsOutOfChina(double lat, double lon) =>
+        lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271;
+
+    private static (double dLat, double dLon) DeltaGcj02(double lat, double lon)
+    {
+        const double a = 6378245.0;
+        const double ee = 0.00669342162296594323;
+        var x = lon - 105.0;
+        var y = lat - 35.0;
+
+        var dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.Sqrt(Math.Abs(x));
+        dLat += (20.0 * Math.Sin(6.0 * x * Math.PI) + 20.0 * Math.Sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        dLat += (20.0 * Math.Sin(y * Math.PI) + 40.0 * Math.Sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+        dLat += (160.0 * Math.Sin(y / 12.0 * Math.PI) + 320.0 * Math.Sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+
+        var dLon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.Sqrt(Math.Abs(x));
+        dLon += (20.0 * Math.Sin(6.0 * x * Math.PI) + 20.0 * Math.Sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        dLon += (20.0 * Math.Sin(x * Math.PI) + 40.0 * Math.Sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+        dLon += (150.0 * Math.Sin(x / 12.0 * Math.PI) + 300.0 * Math.Sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+
+        var radLat = lat / 180.0 * Math.PI;
+        var magic = Math.Sin(radLat);
+        magic = 1.0 - ee * magic * magic;
+        var sqrtMagic = Math.Sqrt(magic);
+        dLat = (dLat * 180.0) / ((a * (1.0 - ee)) / (magic * sqrtMagic) * Math.PI);
+        dLon = (dLon * 180.0) / (a / sqrtMagic * Math.Cos(radLat) * Math.PI);
+        return (dLat, dLon);
+    }
+
     public static double MetersPerPixel(double lat, int zoom)
     {
         var clampedLat = Math.Clamp(lat, MinLatitude, MaxLatitude);
@@ -129,6 +178,12 @@ internal sealed class MapTileService : IDisposable
 
             if (memoryCache.TryAdd(key, bmp))
             {
+                if (Volatile.Read(ref disposed))
+                {
+                    if (memoryCache.TryRemove(key, out var removed))
+                        PostDisposeBitmap(removed);
+                    return;
+                }
                 fifoKeys.Enqueue(key);
                 Interlocked.Add(ref memoryBytes, estBytes);
                 TrimMemoryCache();
@@ -146,6 +201,14 @@ internal sealed class MapTileService : IDisposable
         }
     }
 
+    private static void PostDisposeBitmap(Bitmap bmp)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            try { bmp.Dispose(); } catch { }
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     private void TrimMemoryCache()
     {
         while (Interlocked.Read(ref memoryBytes) > MaxMemoryCacheBytes && fifoKeys.TryDequeue(out var oldKey))
@@ -154,7 +217,7 @@ internal sealed class MapTileService : IDisposable
             {
                 var est = (long)oldBmp.PixelSize.Width * oldBmp.PixelSize.Height * 4L;
                 Interlocked.Add(ref memoryBytes, -est);
-                try { oldBmp.Dispose(); } catch { }
+                PostDisposeBitmap(oldBmp);
             }
         }
     }

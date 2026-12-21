@@ -363,7 +363,7 @@ public sealed partial class NativeAppsService
                 icsHandler.AutomaticDecompression = System.Net.DecompressionMethods.All;
                 using var icsHttp = new HttpClient(icsHandler) { Timeout = TimeSpan.FromSeconds(30) };
                 using var req = new HttpRequestMessage(HttpMethod.Get, baseUri);
-                req.Headers.UserAgent.ParseAdd("DeskCanvas/2.2");
+                req.Headers.UserAgent.ParseAdd($"DeskCanvas/{typeof(App).Assembly.GetName().Version?.ToString(3) ?? "5.0.0"}");
                 if (!string.IsNullOrEmpty(username))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Basic", authHeader);
                 using var resp = await icsHttp.SendAsync(req, ct).ConfigureAwait(false);
@@ -539,7 +539,7 @@ public sealed partial class NativeAppsService
             req.Headers.Authorization = new AuthenticationHeaderValue("Basic", basicAuth);
             req.Headers.TryAddWithoutValidation("Depth", depth);
             req.Headers.TryAddWithoutValidation("Accept", "application/xml, text/xml;q=0.9, */*;q=0.5");
-            req.Headers.UserAgent.ParseAdd("DeskCanvas/2.2");
+            req.Headers.UserAgent.ParseAdd($"DeskCanvas/{typeof(App).Assembly.GetName().Version?.ToString(3) ?? "5.0.0"}");
             req.Content = new StringContent(xmlBody, Encoding.UTF8, "application/xml");
 
             var resp = await http.SendAsync(req, ct).ConfigureAwait(false);

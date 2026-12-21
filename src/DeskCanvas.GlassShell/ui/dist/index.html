@@ -1,0 +1,2348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeskCanvas</title>
+  <style>
+    html, body {
+      background: transparent !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    html:not([data-shell-mode="context-menu"]) body {
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    html:not([data-shell-mode="context-menu"]) #wallpaper,
+    html:not([data-shell-mode="context-menu"]) .c-shell {
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    html[data-shell-mode="context-menu"],
+    html[data-shell-mode="context-menu"] body {
+      background: transparent !important;
+      overflow: hidden !important;
+    }
+    html[data-shell-mode="context-menu"] #wallpaper {
+      display: none !important;
+    }
+
+    /* Page horizontal & bottom breathing room for Settings & Widget Settings */
+    .l-stage > .l-stack {
+      padding: 4px 24px 28px;
+      box-sizing: border-box;
+    }
+
+    /* Real app icon inside sidebar NavInfo without generic accent box */
+    .c-navinfo__media--app:has(img) {
+      background: transparent !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+    }
+    .c-navinfo__media--app img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: inherit;
+      display: block;
+    }
+
+    /* 统一设置行左右对齐：左侧标题左对齐，右侧控件严格右对齐 */
+    .c-row {
+      justify-content: space-between;
+    }
+    .c-row__label {
+      flex: 1 1 auto;
+      min-width: 120px;
+    }
+    .c-row__control {
+      justify-content: flex-end;
+      margin-left: auto;
+    }
+    .c-row__control--wide {
+      flex: 0 1 360px !important;
+      width: 360px;
+      max-width: 58% !important;
+      justify-content: flex-end;
+    }
+    .c-row__control--wide > .l-row {
+      justify-content: flex-end;
+      flex: 0 1 auto;
+    }
+    .c-row__control--wide > .c-select {
+      min-width: 180px;
+    }
+
+    /* Fix Field & NumberField width collapse inside Row / Cluster flex containers */
+    .l-row > .c-field,
+    .c-row__control--wide .c-field {
+      flex: 1 1 200px;
+      min-width: 200px;
+    }
+    .c-numberfield {
+      min-width: 112px;
+    }
+    .c-numberfield__input {
+      min-width: 64px !important;
+      width: 72px !important;
+    }
+
+    /* Clean single-line row label with subtle GlassDesign ExpandCard info trigger */
+    .dc-row-label {
+      display: inline-flex !important;
+      flex-direction: row !important;
+      align-items: center !important;
+      gap: 6px !important;
+    }
+    .dc-info-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      color: var(--text-tertiary, rgba(128, 128, 138, 0.78));
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .dc-info-btn:hover,
+    .dc-info-btn:focus-visible {
+      background: rgba(128, 128, 138, 0.16);
+      color: var(--text-primary, inherit);
+      outline: none;
+    }
+
+    /* Slider with live numeric value readout */
+    .dc-slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-width: 0;
+    }
+    .dc-slider-track {
+      flex: 1 1 auto;
+      min-width: 110px;
+    }
+    .dc-slider-val {
+      min-width: 56px;
+      padding: 2px 8px;
+      border-radius: 7px;
+      background: rgba(128, 128, 138, 0.14);
+      color: var(--text-secondary, inherit);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Floating Liquid Glass Context Menu */
+    .dc-ctx-wrap {
+      width: 100vw;
+      height: 100vh;
+      padding: 8px;
+      box-sizing: border-box;
+      display: flex;
+      align-items: stretch;
+      justify-content: stretch;
+      background: transparent;
+    }
+    .dc-ctx-surface {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px;
+      border-radius: 16px;
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(
+        165deg,
+        rgba(255, 255, 255, 0.78) 0%,
+        rgba(245, 247, 252, 0.68) 100%
+      );
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.65);
+      box-shadow:
+        0 14px 36px rgba(0, 0, 0, 0.22),
+        0 2px 8px rgba(0, 0, 0, 0.10),
+        inset 0 1px 0 rgba(255, 255, 255, 0.85),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.05);
+      color: var(--t1, #141518);
+      user-select: none;
+    }
+    html[data-theme="dark"] .dc-ctx-surface {
+      background: linear-gradient(
+        165deg,
+        rgba(46, 49, 58, 0.82) 0%,
+        rgba(28, 30, 36, 0.76) 100%
+      );
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow:
+        0 16px 40px rgba(0, 0, 0, 0.48),
+        0 2px 10px rgba(0, 0, 0, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.20),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+      color: var(--t1, #f3f4f6);
+    }
+    .dc-ctx-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 10px 6px;
+      gap: 8px;
+    }
+    .dc-ctx-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--t2, rgba(0, 0, 0, 0.62));
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-ctx-size-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(128, 128, 138, 0.16);
+      color: var(--t1, inherit);
+      flex-shrink: 0;
+    }
+    .dc-ctx-sep {
+      height: 1px;
+      margin: 4px 6px;
+      background: rgba(128, 128, 138, 0.18);
+    }
+    .dc-ctx-resize-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 4px 6px 6px;
+    }
+    .dc-ctx-stepper-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 4px;
+    }
+    .dc-ctx-stepper-label {
+      font-size: 12.5px;
+      color: var(--t2, inherit);
+    }
+    .dc-ctx-stepper-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .dc-ctx-step-btn {
+      width: 26px;
+      height: 24px;
+      border-radius: 7px;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.12);
+      color: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 120ms ease, transform 80ms ease;
+    }
+    .dc-ctx-step-btn:hover {
+      background: rgba(128, 128, 138, 0.24);
+    }
+    .dc-ctx-step-btn:active {
+      transform: scale(0.94);
+    }
+    .dc-ctx-step-val {
+      min-width: 24px;
+      text-align: center;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .dc-ctx-presets {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 2px 4px 0;
+    }
+    .dc-ctx-preset {
+      height: 24px;
+      border-radius: 7px;
+      border: 1px solid rgba(128, 128, 138, 0.20);
+      background: rgba(128, 128, 138, 0.10);
+      color: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .dc-ctx-preset:hover {
+      background: rgba(128, 128, 138, 0.22);
+    }
+    .dc-ctx-preset.is-active {
+      background: var(--accent, #007AFF);
+      border-color: transparent;
+      color: #fff;
+    }
+    .dc-ctx-item {
+      width: 100%;
+      height: 32px;
+      padding: 0 10px;
+      border: none;
+      border-radius: 9px;
+      background: transparent;
+      color: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      text-align: left;
+      box-sizing: border-box;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .dc-ctx-item:hover {
+      background: var(--accent, #007AFF);
+      color: #fff;
+    }
+    .dc-ctx-item.is-danger {
+      color: #ff453a;
+    }
+    .dc-ctx-item.is-danger:hover {
+      background: #ff3b30;
+      color: #fff;
+    }
+
+    /* Widget Settings full-width input helpers */
+    .dc-field-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-width: 240px;
+      max-width: 360px;
+    }
+    .dc-field-grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .dc-field-grow .c-field,
+    .dc-field-grow input {
+      width: 100% !important;
+      box-sizing: border-box;
+    }
+    .dc-textarea-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+      min-width: 260px;
+      max-width: 380px;
+    }
+    .dc-textarea {
+      width: 100%;
+      min-height: 78px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.08);
+      color: inherit;
+      font: inherit;
+      font-size: 13px;
+      line-height: 1.5;
+      resize: vertical;
+      box-sizing: border-box;
+      outline: none;
+      transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .dc-textarea::placeholder {
+      color: currentColor;
+      opacity: 0.52;
+    }
+    .dc-textarea:hover {
+      border-color: rgba(128, 128, 138, 0.38);
+      background: rgba(128, 128, 138, 0.11);
+    }
+    .dc-textarea:focus {
+      border-color: var(--accent, #007AFF);
+      background: rgba(128, 128, 138, 0.05);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #007AFF) 20%, transparent);
+    }
+
+    /* =========================================================================
+       Standalone Native Apps (Notes / Reminders / Calendar / Clock)
+       Strictly layered inside GlassDesign <AppShell> + <Toolbar> + <Card>
+       ========================================================================= */
+    .dc-native-card-pad {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-sizing: border-box;
+    }
+    .dc-native-date {
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 10px;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.08);
+      color: inherit;
+      color-scheme: light dark;
+      font: inherit;
+      font-size: 13px;
+      box-sizing: border-box;
+      outline: none;
+      transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .dc-native-date:hover {
+      border-color: rgba(128, 128, 138, 0.38);
+      background: rgba(128, 128, 138, 0.11);
+    }
+    .dc-native-date:focus {
+      border-color: var(--accent, #007AFF);
+      background: rgba(128, 128, 138, 0.05);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #007AFF) 20%, transparent);
+    }
+    /* Unified polish for GlassDesign <Field> inputs across settings & native apps */
+    .c-field {
+      border-radius: 10px !important;
+      transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .c-field__input::placeholder {
+      opacity: 0.56 !important;
+    }
+    .dc-tabular { font-variant-numeric: tabular-nums; }
+    .dc-color-swatches { display: flex; gap: 6px; padding: 2px 0; }
+    .dc-swatch { width: 18px; height: 18px; border-radius: 999px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+    .dc-swatch.is-active { border-color: currentColor; transform: scale(1.1); }
+    .dc-color-dot { width: 9px; height: 9px; border-radius: 999px; flex-shrink: 0; }
+    .dc-folder-row {
+      width: 100%; border: none; background: transparent; color: inherit;
+      height: 30px; padding: 0 8px; border-radius: 8px;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 13px; font-weight: 500; cursor: pointer; text-align: left;
+    }
+    .dc-folder-row:hover { background: rgba(128, 128, 138, 0.12); }
+    .dc-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-app-empty-sm { padding: 6px 8px; font-size: 12px; opacity: 0.65; }
+
+    /* 1. Notes */
+    .dc-notes-split {
+      display: grid;
+      grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .dc-notes-list-items {
+      display: flex; flex-direction: column; gap: 4px;
+      max-height: calc(100vh - 210px); overflow-y: auto;
+    }
+    .dc-note-card {
+      width: 100%; border: none; background: transparent; color: inherit; text-align: left;
+      padding: 9px 10px; border-radius: 10px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .dc-note-card:hover { background: rgba(128, 128, 138, 0.10); }
+    .dc-note-card.is-selected { background: color-mix(in srgb, var(--accent, #007AFF) 18%, transparent); }
+    .dc-note-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .dc-note-card-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-note-card-meta { display: flex; gap: 6px; font-size: 11.5px; opacity: 0.68; overflow: hidden; }
+    .dc-note-card-time { flex-shrink: 0; }
+    .dc-note-card-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-notes-editor-inner { min-height: calc(100vh - 150px); }
+    .dc-notes-editor-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-bottom: 10px; border-bottom: 1px solid rgba(128, 128, 138, 0.14);
+    }
+    .dc-notes-timestamp { font-size: 12px; opacity: 0.65; }
+    .dc-notes-title-input {
+      border: none; background: transparent; color: inherit; font: inherit;
+      font-size: 20px; font-weight: 700; outline: none; width: 100%; padding: 4px 0;
+    }
+    .dc-notes-body-input {
+      flex: 1; min-height: 360px; resize: vertical;
+    }
+
+    /* 2. Reminders */
+    .dc-rem-item { align-items: center; gap: 12px; }
+    .dc-rem-item.is-done { opacity: 0.56; }
+    .dc-rem-item.is-done .dc-rem-item-title { text-decoration: line-through; }
+    .dc-rem-check {
+      width: 20px; height: 20px; border-radius: 999px; flex-shrink: 0;
+      border: 1.8px solid rgba(128, 128, 138, 0.48); background: transparent;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+    }
+    .dc-rem-check.is-checked { background: var(--accent, #007AFF); border-color: var(--accent, #007AFF); }
+    .dc-rem-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .dc-rem-item-title { font-size: 13.5px; font-weight: 500; display: flex; align-items: center; gap: 5px; }
+    .dc-rem-prio { color: var(--accent, #007AFF); font-weight: 700; }
+    .dc-rem-item-notes { font-size: 12px; opacity: 0.65; }
+    .dc-rem-due { font-size: 11.5px; opacity: 0.72; }
+    .dc-rem-due.is-overdue { color: #FF3B30; opacity: 1; font-weight: 600; }
+
+    /* 3. Calendar + CalDAV */
+    .dc-cal-acct-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+    .dc-cal-acct-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; opacity: 0.72; padding: 2px 8px; }
+    .dc-cal-day-agenda { display: flex; flex-direction: column; gap: 6px; padding: 0 6px; max-height: 240px; overflow-y: auto; }
+    .dc-cal-agenda-item {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px;
+      background: rgba(128, 128, 138, 0.08);
+    }
+    .dc-cal-agenda-bar { width: 3px; height: 24px; border-radius: 3px; flex-shrink: 0; }
+    .dc-cal-agenda-body { flex: 1; min-width: 0; }
+    .dc-cal-agenda-title { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-cal-agenda-meta { font-size: 11px; opacity: 0.65; }
+    .dc-cal-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: center; }
+    .dc-cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font-size: 12px; font-weight: 600; opacity: 0.6; padding-bottom: 6px; }
+    .dc-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(72px, 1fr)); gap: 5px; }
+    .dc-cal-cell {
+      border: 1px solid rgba(128, 128, 138, 0.14); border-radius: 10px; background: rgba(128, 128, 138, 0.04);
+      color: inherit; padding: 5px; display: flex; flex-direction: column; align-items: stretch; gap: 3px; cursor: pointer; text-align: left;
+      min-width: 0; overflow: hidden;
+    }
+    .dc-cal-cell.is-dim { opacity: 0.42; }
+    .dc-cal-cell.is-selected { border-color: var(--accent, #007AFF); background: color-mix(in srgb, var(--accent, #007AFF) 12%, transparent); }
+    .dc-cal-daynum {
+      width: 22px; height: 22px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .dc-cal-daynum.is-today { background: #FF3B30; color: #fff; }
+    .dc-cal-cell-evs { display: flex; flex-direction: column; gap: 2px; overflow: hidden; min-width: 0; width: 100%; }
+    .dc-cal-ev-pill {
+      font-size: 11px; padding: 1px 4px; border-radius: 4px; background: rgba(128, 128, 138, 0.12);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; min-width: 0;
+    }
+    .dc-cal-agenda-list { display: flex; flex-direction: column; gap: 8px; }
+    .dc-cal-agenda-row {
+      display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px;
+      background: rgba(128, 128, 138, 0.07);
+    }
+    .dc-cal-agenda-date { font-size: 12px; font-weight: 600; opacity: 0.72; width: 84px; flex-shrink: 0; }
+
+    /* 4. Clock */
+    .dc-clk-world-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+    .dc-clk-city-card {
+      position: relative; padding: 14px 12px;
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+    }
+    .dc-clk-remove {
+      position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border: none; border-radius: 999px;
+      background: transparent; color: inherit; opacity: 0.45; cursor: pointer; font-size: 15px; line-height: 1;
+    }
+    .dc-clk-remove:hover { opacity: 1; background: rgba(255, 59, 48, 0.16); color: #FF3B30; }
+    .dc-clk-dial { width: 88px; height: 88px; }
+    .dc-dial-face { fill: #f9fafb; stroke: rgba(0,0,0,0.10); stroke-width: 1.5; }
+    .dc-clk-dial.is-night .dc-dial-face { fill: #1c1d22; stroke: rgba(255,255,255,0.14); }
+    .dc-dial-tick { stroke: #8e8e93; stroke-width: 2; stroke-linecap: round; }
+    .dc-hand-h { stroke: #141518; stroke-width: 3.4; stroke-linecap: round; }
+    .dc-hand-m { stroke: #141518; stroke-width: 2.4; stroke-linecap: round; }
+    .dc-clk-dial.is-night .dc-hand-h, .dc-clk-dial.is-night .dc-hand-m { stroke: #f3f4f6; }
+    .dc-hand-s { stroke: #FF9F0A; stroke-width: 1.5; stroke-linecap: round; }
+    .dc-clk-city-name { font-size: 14px; font-weight: 600; margin-top: 2px; }
+    .dc-clk-city-diff { font-size: 11.5px; opacity: 0.65; }
+    .dc-clk-city-digital { font-size: 18px; font-weight: 700; }
+    .dc-clk-alarm-off { opacity: 0.56; }
+    .dc-clk-alarm-time { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+    .dc-clk-alarm-label { font-size: 12.5px; opacity: 0.7; }
+    .dc-clk-center-pane { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 28px 16px; }
+    .dc-clk-hero-num { font-size: 56px; font-weight: 300; letter-spacing: -0.02em; }
+    .dc-clk-laps { width: 100%; max-width: 380px; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .dc-clk-lap-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid rgba(128,128,138,0.14); font-size: 13px; }
+    .dc-clk-ring-wrap { position: relative; width: 180px; height: 180px; display: flex; align-items: center; justify-content: center; }
+    .dc-clk-ring { width: 180px; height: 180px; transform: rotate(-90deg); }
+    .dc-ring-bg { fill: none; stroke: rgba(128,128,138,0.18); stroke-width: 7; }
+    .dc-ring-fg { fill: none; stroke: #FF9F0A; stroke-width: 7; stroke-linecap: round; transition: stroke-dashoffset 120ms linear; }
+    .dc-clk-ring-text { position: absolute; font-size: 32px; font-weight: 500; }
+
+    /* Tinted (色调) macOS Swatch Strip */
+    .dc-tint-swatches { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .dc-tint-swatch {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 4px;
+      border-radius: 999px; border: 1.5px solid transparent; background: rgba(128,128,138,0.10);
+      color: inherit; cursor: pointer; font-size: 12px; font-weight: 500;
+      transition: transform 120ms ease, border-color 120ms ease, background 120ms ease;
+    }
+    .dc-tint-swatch:hover { transform: scale(1.06); background: rgba(128,128,138,0.16); }
+    .dc-tint-swatch.is-active {
+      border-color: var(--accent, #007AFF);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #007AFF) 24%, transparent);
+    }
+    .dc-tint-swatch--auto { padding: 0 9px 0 5px; }
+    .dc-tint-dot { width: 18px; height: 18px; border-radius: 999px; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12); }
+    .dc-tint-dot--auto {
+      background: conic-gradient(from 0deg, #0A84FF, #BF5AF2, #FF375F, #FF9F0A, #30D158, #40C8E0, #0A84FF);
+    }
+
+    /* Settings Sidebar macOS Native App Icon Dock */
+    .dc-mac-dock {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      padding: 6px 6px 2px;
+    }
+    .dc-mac-app-btn {
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 6px 2px; border: none; border-radius: 10px;
+      background: transparent; color: inherit; cursor: pointer;
+      transition: background 140ms ease, transform 140ms ease;
+    }
+    .dc-mac-app-btn:hover { background: rgba(128,128,138,0.12); transform: translateY(-1px); }
+    .dc-mac-app-btn:active { transform: scale(0.95); }
+    .dc-mac-squircle {
+      width: 34px; height: 34px; border-radius: 9px; overflow: hidden; display: inline-flex;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.16), 0 0 0 0.5px rgba(0,0,0,0.08);
+    }
+    .dc-mac-app-lbl { font-size: 10.5px; opacity: 0.78; white-space: nowrap; }
+
+    /* 5. Schedule / Timetable Native App */
+    .dc-glass-input {
+      width: 100%; box-sizing: border-box;
+      padding: 7px 10px; border-radius: 9px; font: inherit; font-size: 13px; color: inherit;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.08);
+      outline: none;
+    }
+    .dc-glass-input:focus { border-color: var(--accent, #007AFF); background: rgba(128, 128, 138, 0.12); }
+    .dc-sched-nav-item {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px;
+      cursor: pointer; transition: background 120ms ease;
+    }
+    .dc-sched-nav-item:hover { background: rgba(128, 128, 138, 0.12); }
+    .dc-sched-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+    .dc-color-swatch {
+      width: 22px; height: 22px; border-radius: 999px; border: 2px solid transparent; cursor: pointer; padding: 0;
+      transition: transform 120ms ease;
+    }
+    .dc-color-swatch:hover { transform: scale(1.12); }
+    .dc-color-swatch.is-active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent, #007AFF); }
+    .dc-sched-grid {
+      display: grid; gap: 4px; align-items: stretch;
+    }
+    .dc-sched-head {
+      text-align: center; font-size: 12px; font-weight: 600; padding: 6px 4px;
+      border-radius: 8px; color: var(--ink-2);
+    }
+    .dc-sched-head.is-today {
+      background: color-mix(in srgb, var(--accent, #007AFF) 16%, transparent); color: var(--accent, #007AFF);
+    }
+    .dc-sched-time {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 4px 2px; border-radius: 8px; background: rgba(128, 128, 138, 0.05);
+      min-height: 46px;
+    }
+    .dc-sched-cell {
+      min-height: 46px; border-radius: 8px; border: 1px solid rgba(128, 128, 138, 0.10);
+      background: rgba(128, 128, 138, 0.03); padding: 4px 6px; box-sizing: border-box;
+      display: flex; flex-direction: column; justify-content: center; gap: 2px;
+    }
+    .dc-sched-cell--hit, .dc-sched-cell--cont { cursor: pointer; }
+    .dc-sched-cell-name {
+      font-size: 12px; font-weight: 600; line-height: 1.2;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .dc-sched-cell-meta {
+      font-size: 10.5px; opacity: 0.72;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    /* 6. Weather Native App (macOS 27 Golden Gate Atmospheric Sky + Frosted Bento) */
+    .dc-weather-app {
+      position: fixed; inset: 0; overflow: hidden;
+      color-scheme: dark;
+      transition: background 600ms cubic-bezier(0.22, 1, 0.36, 1);
+      /* Override GlassDesign light/dark tokens so sky fills 100% of the window with luminous white ink */
+      --text-primary: rgba(255, 255, 255, 0.96);
+      --text-secondary: rgba(255, 255, 255, 0.80);
+      --text-tertiary: rgba(255, 255, 255, 0.64);
+      --text-quaternary: rgba(255, 255, 255, 0.46);
+      --text-glass-1: rgba(255, 255, 255, 0.96);
+      --text-glass-2: rgba(255, 255, 255, 0.82);
+      --text-glass-3: rgba(255, 255, 255, 0.68);
+      --text-glass-4: rgba(255, 255, 255, 0.52);
+      --ink-1: rgba(255, 255, 255, 0.96);
+      --ink-2: rgba(255, 255, 255, 0.80);
+      --ink-3: rgba(255, 255, 255, 0.64);
+      --surface-window: transparent;
+      --surface-content: transparent;
+      --surface-sunken: transparent;
+      --surface-card: rgba(255, 255, 255, 0.14);
+      --surface-card-hover: rgba(255, 255, 255, 0.20);
+      --surface-control: rgba(255, 255, 255, 0.16);
+      --surface-control-hover: rgba(255, 255, 255, 0.24);
+      --surface-control-active: rgba(255, 255, 255, 0.30);
+      --surface-control-solid: rgba(255, 255, 255, 0.24);
+      --surface-hover: rgba(255, 255, 255, 0.12);
+      --surface-selection: rgba(255, 255, 255, 0.18);
+      --surface-nav-selected: rgba(255, 255, 255, 0.20);
+      --surface-nav-card: rgba(255, 255, 255, 0.12);
+      --line: rgba(255, 255, 255, 0.18);
+      --line-soft: rgba(255, 255, 255, 0.14);
+      --line-strong: rgba(255, 255, 255, 0.34);
+      --glass-rgb: 255 255 255;
+      --topveil-rgb: 14 22 38;
+      --topveil-a: 0.16;
+      color: var(--text-primary);
+    }
+    .dc-weather-app .l-app,
+    .dc-weather-app .l-main,
+    .dc-weather-app .l-stage {
+      background: transparent !important;
+    }
+    .dc-weather-app .l-app > .l-nav {
+      background: rgba(10, 18, 34, 0.28) !important;
+      backdrop-filter: blur(26px) saturate(145%);
+      -webkit-backdrop-filter: blur(26px) saturate(145%);
+      border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
+      box-shadow: none !important;
+    }
+    .dc-weather-app .c-topveil {
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, transparent 100%) !important;
+      box-shadow: none !important;
+    }
+    .dc-weather-app .c-card {
+      background: rgba(255, 255, 255, 0.14) !important;
+      border: 1px solid rgba(255, 255, 255, 0.22) !important;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+      backdrop-filter: blur(22px) saturate(150%);
+      -webkit-backdrop-filter: blur(22px) saturate(150%);
+      color: rgba(255, 255, 255, 0.96);
+    }
+    .dc-weather-app .c-nav__section {
+      color: rgba(255, 255, 255, 0.68) !important;
+    }
+    .dc-weather-app .c-seg {
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .dc-weather-app .c-badge {
+      background: rgba(255, 255, 255, 0.20);
+      color: rgba(255, 255, 255, 0.94);
+    }
+    .dc-weather-app .c-badge--accent {
+      background: rgba(52, 199, 89, 0.30);
+      color: #FFFFFF;
+    }
+    .dc-weather-app .c-field__input,
+    .dc-weather-app .c-field__icon,
+    .dc-weather-app .c-field__clear {
+      color: rgba(255, 255, 255, 0.90);
+    }
+    .dc-weather-app .c-field__input::placeholder {
+      color: rgba(255, 255, 255, 0.56);
+    }
+
+    /* Live macOS Weather sky themes */
+    .dc-weather-sky--clear-day {
+      background:
+        radial-gradient(620px 420px at 78% 12%, rgba(255, 238, 175, 0.42) 0%, rgba(255, 238, 175, 0) 70%),
+        linear-gradient(168deg, #1762C8 0%, #318AEF 48%, #6AC0FF 100%);
+    }
+    .dc-weather-sky--clear-night {
+      background:
+        radial-gradient(480px 340px at 76% 14%, rgba(126, 168, 255, 0.24) 0%, rgba(126, 168, 255, 0) 72%),
+        linear-gradient(170deg, #091024 0%, #142246 52%, #243A6E 100%);
+    }
+    .dc-weather-sky--cloudy-day {
+      background:
+        radial-gradient(560px 380px at 72% 16%, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 72%),
+        linear-gradient(168deg, #32649B 0%, #5B8BB8 52%, #8CB1D1 100%);
+    }
+    .dc-weather-sky--overcast {
+      background:
+        radial-gradient(560px 360px at 70% 18%, rgba(215, 228, 242, 0.20) 0%, rgba(215, 228, 242, 0) 72%),
+        linear-gradient(168deg, #43546A 0%, #63768C 52%, #8597AC 100%);
+    }
+    .dc-weather-sky--fog {
+      background:
+        radial-gradient(600px 400px at 65% 20%, rgba(235, 244, 252, 0.28) 0%, rgba(235, 244, 252, 0) 74%),
+        linear-gradient(168deg, #5F7385 0%, #8094A6 52%, #A6B8C7 100%);
+    }
+    .dc-weather-sky--rain {
+      background:
+        radial-gradient(520px 360px at 74% 12%, rgba(130, 172, 214, 0.22) 0%, rgba(130, 172, 214, 0) 72%),
+        linear-gradient(168deg, #21344D 0%, #37506E 52%, #536F90 100%);
+    }
+    .dc-weather-sky--storm {
+      background:
+        radial-gradient(500px 340px at 72% 14%, rgba(164, 146, 255, 0.24) 0%, rgba(164, 146, 255, 0) 72%),
+        linear-gradient(168deg, #171B33 0%, #2B3152 52%, #444A73 100%);
+    }
+    .dc-weather-sky--snow {
+      background:
+        radial-gradient(580px 380px at 74% 14%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 72%),
+        linear-gradient(168deg, #4E739B 0%, #759BC2 52%, #A6C3DE 100%);
+    }
+
+    /* Fix sidebar SearchField alignment & disable toolbar focus-width overflow */
+    .dc-weather-sidebar-search {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 0 2px;
+      margin-bottom: 6px;
+    }
+    .dc-weather-sidebar-search .g-search,
+    .dc-weather-sidebar-search .g-search:focus-within,
+    .dc-weather-sidebar-search .c-search,
+    .dc-weather-sidebar-search .c-search:focus-within {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+      margin: 0 !important;
+    }
+
+    .dc-weather-city-card {
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px;
+      cursor: pointer; border: 1px solid transparent; transition: background 140ms ease, border-color 140ms ease;
+    }
+    .dc-weather-city-card:hover { background: rgba(255, 255, 255, 0.14); }
+    .dc-weather-city-card.is-active {
+      background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.36);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+    .dc-weather-hero {
+      display: flex; flex-direction: column; align-items: center; padding: 18px 10px 14px; gap: 2px;
+      text-align: center;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.22);
+    }
+    .dc-weather-hero-temp {
+      font-size: 74px; font-weight: 200; line-height: 1.02; letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .dc-weather-bento {
+      display: grid; grid-template-columns: minmax(260px, 0.92fr) minmax(320px, 1.35fr);
+      gap: 14px; align-items: start;
+    }
+    .dc-weather-tiles {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+    }
+    .dc-w-tile-k { font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.68); text-transform: uppercase; letter-spacing: 0.03em; }
+    .dc-w-tile-v { font-size: 24px; font-weight: 600; margin: 4px 0 2px; font-variant-numeric: tabular-nums; color: #FFFFFF; }
+    .dc-w-tile-s { font-size: 11.5px; color: rgba(255, 255, 255, 0.78); }
+    .dc-weather-hourly {
+      display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px;
+    }
+    .dc-weather-hour-item {
+      flex: 0 0 auto; min-width: 56px; padding: 8px 6px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+    .dc-weather-day-row {
+      display: flex; align-items: center; gap: 10px; padding: 7px 2px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .dc-weather-day-row:last-child { border-bottom: none; }
+    .dc-weather-bar-track {
+      position: relative; flex: 1; height: 6px; border-radius: 999px;
+      background: rgba(0, 0, 0, 0.22); overflow: hidden;
+    }
+    .dc-weather-bar-fill {
+      position: absolute; top: 0; bottom: 0; border-radius: 999px;
+      background: linear-gradient(90deg, #5AC8FA 0%, #FFD60A 55%, #FF9500 100%);
+    }
+
+    /* Schedule JSON Import & Prompt UI */
+    .dc-sched-json-area {
+      width: 100%; min-height: 170px; resize: vertical; box-sizing: border-box;
+      border-radius: 12px; padding: 10px 12px;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.06);
+      color: var(--ink-1); font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px; line-height: 1.5; outline: none;
+    }
+    .dc-sched-json-area:focus {
+      border-color: var(--accent, #007AFF);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #007AFF) 18%, transparent);
+    }
+    .dc-sched-issue {
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+    }
+    .dc-sched-issue--error { background: rgba(255, 59, 48, 0.12); color: #FF3B30; }
+    .dc-sched-issue--warning { background: rgba(255, 149, 0, 0.12); color: #D97706; }
+    .dc-sched-issue--info { background: color-mix(in srgb, var(--accent, #007AFF) 12%, transparent); color: var(--accent, #007AFF); }
+    /* In-App GlassDesign Liquid Glass Context Menu */
+    .dc-gctx-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: transparent;
+    }
+    .dc-gctx-menu {
+      position: fixed;
+      min-width: 192px;
+      max-width: 260px;
+      padding: 6px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 246, 252, 0.74) 100%);
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.68);
+      box-shadow:
+        0 18px 42px rgba(0, 0, 0, 0.22),
+        0 2px 10px rgba(0, 0, 0, 0.10),
+        inset 0 1px 0 rgba(255, 255, 255, 0.88);
+      color: var(--t1, #141518);
+      user-select: none;
+      animation: dc-gctx-pop 120ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    html[data-theme="dark"] .dc-gctx-menu {
+      background: linear-gradient(165deg, rgba(48, 51, 60, 0.86) 0%, rgba(28, 30, 36, 0.80) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 18px 44px rgba(0, 0, 0, 0.54),
+        0 2px 10px rgba(0, 0, 0, 0.30),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      color: var(--t1, #f3f4f6);
+    }
+    @keyframes dc-gctx-pop {
+      from { opacity: 0; transform: scale(0.95); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .dc-gctx-header {
+      padding: 4px 10px 3px;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.56;
+      letter-spacing: 0.02em;
+    }
+    .dc-gctx-lbl {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-gctx-sc {
+      font-size: 11px;
+      opacity: 0.52;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .dc-ctx-item.is-disabled {
+      opacity: 0.42;
+      pointer-events: none;
+    }
+
+    /* Upgraded Notes (备忘录) Toolbar, Split & Markdown Preview */
+    .dc-notes-list-tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 2px 0;
+    }
+    .dc-notes-group-lbl {
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.55;
+      padding: 6px 8px 3px;
+      letter-spacing: 0.03em;
+    }
+    .dc-notes-fmt-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 8px;
+      border-radius: 11px;
+      background: rgba(128, 128, 138, 0.08);
+      border: 1px solid rgba(128, 128, 138, 0.14);
+    }
+    .dc-notes-fmt-btns {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-wrap: wrap;
+    }
+    .dc-notes-fmt-btn {
+      height: 26px;
+      min-width: 28px;
+      padding: 0 7px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .dc-notes-fmt-btn:hover {
+      background: rgba(128, 128, 138, 0.18);
+    }
+    .dc-notes-fmt-sep {
+      width: 1px;
+      height: 16px;
+      margin: 0 3px;
+      background: rgba(128, 128, 138, 0.24);
+    }
+    .dc-notes-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      flex: 1;
+      min-height: 360px;
+    }
+    .dc-notes-workspace.is-split {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dc-notes-preview {
+      border-radius: 10px;
+      border: 1px solid rgba(128, 128, 138, 0.18);
+      background: rgba(128, 128, 138, 0.04);
+      padding: 12px 14px;
+      overflow-y: auto;
+      min-height: 360px;
+      line-height: 1.65;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+    .dc-md-h1 { font-size: 20px; font-weight: 700; margin: 4px 0 8px; line-height: 1.3; }
+    .dc-md-h2 { font-size: 17px; font-weight: 700; margin: 10px 0 6px; line-height: 1.35; }
+    .dc-md-h3 { font-size: 15px; font-weight: 600; margin: 8px 0 4px; line-height: 1.4; }
+    .dc-md-p { margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
+    .dc-md-quote {
+      margin: 6px 0;
+      padding: 5px 11px;
+      border-left: 3px solid var(--accent, #007AFF);
+      background: rgba(128, 128, 138, 0.08);
+      border-radius: 0 8px 8px 0;
+      opacity: 0.88;
+    }
+    .dc-md-code {
+      margin: 6px 0;
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: rgba(128, 128, 138, 0.11);
+      border: 1px solid rgba(128, 128, 138, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12.5px;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    html[data-theme="dark"] .dc-md-code {
+      background: rgba(0, 0, 0, 0.28);
+      border-color: rgba(255, 255, 255, 0.10);
+    }
+    .dc-md-inline-code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(128, 128, 138, 0.18);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12.5px;
+    }
+    .dc-md-hr {
+      height: 1px;
+      margin: 10px 0;
+      background: rgba(128, 128, 138, 0.24);
+    }
+    .dc-md-li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 3px 0;
+    }
+    .dc-md-bullet {
+      opacity: 0.6;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .dc-md-todo {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 4px 0;
+      cursor: pointer;
+    }
+    .dc-md-todo.is-done span {
+      text-decoration: line-through;
+      opacity: 0.52;
+    }
+    .dc-md-check {
+      width: 17px;
+      height: 17px;
+      margin-top: 3px;
+      border-radius: 5px;
+      border: 1.6px solid rgba(128, 128, 138, 0.52);
+      background: transparent;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+    }
+    .dc-md-check.is-done {
+      background: var(--accent, #007AFF);
+      border-color: var(--accent, #007AFF);
+    }
+    .dc-notes-status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      opacity: 0.62;
+      padding-top: 6px;
+      border-top: 1px solid rgba(128, 128, 138, 0.12);
+    }
+
+    /* ==================== Clipboard Native App (GlassDesign) ==================== */
+    .dc-clip-shell {
+      padding: 4px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-sizing: border-box;
+    }
+    .dc-clip-split {
+      display: grid;
+      grid-template-columns: minmax(300px, 368px) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .dc-clip-pane-pad {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-sizing: border-box;
+    }
+    .dc-clip-list-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+    }
+    .dc-clip-list-title {
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .dc-clip-list-hint {
+      font-size: 11px;
+      opacity: 0.55;
+    }
+    .dc-clip-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: calc(100vh - 216px);
+      overflow-y: auto;
+      padding: 2px 3px 4px 1px;
+    }
+    .dc-clip-card {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: rgba(128, 128, 138, 0.07);
+      border: 1px solid rgba(128, 128, 138, 0.15);
+      border-left: 3px solid rgba(128, 128, 138, 0.35);
+      cursor: pointer;
+      user-select: none;
+      transition: background 140ms ease, border-color 140ms ease, transform 120ms ease, box-shadow 140ms ease;
+    }
+    .dc-clip-card:hover {
+      background: rgba(128, 128, 138, 0.13);
+      border-color: rgba(128, 128, 138, 0.28);
+    }
+    .dc-clip-card.is-selected {
+      background: color-mix(in srgb, var(--accent, #007AFF) 14%, rgba(128, 128, 138, 0.06));
+      border-color: color-mix(in srgb, var(--accent, #007AFF) 58%, transparent);
+      border-left-color: var(--accent, #007AFF);
+      box-shadow: 0 4px 16px color-mix(in srgb, var(--accent, #007AFF) 16%, transparent);
+    }
+    .dc-clip-card.k-image { border-left-color: #BF5AF2; }
+    .dc-clip-card.k-link  { border-left-color: #0A84FF; }
+    .dc-clip-card.k-code  { border-left-color: #32ADE6; }
+    .dc-clip-card.k-files { border-left-color: #FF9F0A; }
+    .dc-clip-card.k-color { border-left-color: #FF375F; }
+    .dc-clip-card.k-text  { border-left-color: #5E5CE6; }
+
+    .dc-clip-leading {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border: 1px solid rgba(128, 128, 138, 0.18);
+    }
+    .dc-clip-leading.k-image { background: rgba(191, 90, 242, 0.16); color: #BF5AF2; }
+    .dc-clip-leading.k-link  { background: rgba(10, 132, 255, 0.16); color: #0A84FF; }
+    .dc-clip-leading.k-code  { background: rgba(50, 173, 230, 0.16); color: #32ADE6; }
+    .dc-clip-leading.k-files { background: rgba(255, 159, 10, 0.16); color: #FF9F0A; }
+    .dc-clip-leading.k-color { background: rgba(255, 55, 95, 0.16);  color: #FF375F; }
+    .dc-clip-leading.k-text  { background: rgba(94, 92, 230, 0.16);  color: #7D7AFF; }
+
+    .dc-clip-thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .dc-clip-body {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dc-clip-title {
+      font-size: 13px;
+      font-weight: 560;
+      line-height: 1.38;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .dc-clip-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .dc-clip-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .dc-clip-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .dc-clip-pill.k-image { background: rgba(191, 90, 242, 0.18); color: #C97BFF; }
+    .dc-clip-pill.k-link  { background: rgba(10, 132, 255, 0.18); color: #409CFF; }
+    .dc-clip-pill.k-code  { background: rgba(50, 173, 230, 0.18); color: #64D2FF; }
+    .dc-clip-pill.k-files { background: rgba(255, 159, 10, 0.18); color: #FFB340; }
+    .dc-clip-pill.k-color { background: rgba(255, 55, 95, 0.18);  color: #FF6482; }
+    .dc-clip-pill.k-text  { background: rgba(128, 128, 138, 0.18); opacity: 0.88; }
+    .dc-clip-pill.k-pin   { background: rgba(255, 159, 10, 0.22); color: #FF9F0A; }
+
+    .dc-clip-time {
+      font-size: 11px;
+      opacity: 0.54;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .dc-clip-quick-copy {
+      opacity: 0;
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      background: rgba(255, 255, 255, 0.88);
+      color: var(--t1, #141518);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+    }
+    html[data-theme="dark"] .dc-clip-quick-copy {
+      border-color: rgba(255, 255, 255, 0.20);
+      background: rgba(30, 30, 34, 0.82);
+      color: #fff;
+    }
+    .dc-clip-card:hover .dc-clip-quick-copy {
+      opacity: 1;
+    }
+    .dc-clip-quick-copy:hover {
+      background: var(--accent, #007AFF);
+      border-color: var(--accent, #007AFF);
+      color: #fff;
+    }
+
+    .dc-clip-detail-inner {
+      min-height: calc(100vh - 148px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .dc-clip-detail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(128, 128, 138, 0.16);
+    }
+    .dc-clip-detail-id {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+      flex: 1;
+    }
+    .dc-clip-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 3px;
+    }
+    .dc-clip-stat-chip {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(128, 128, 138, 0.12);
+      border: 1px solid rgba(128, 128, 138, 0.16);
+      opacity: 0.84;
+      font-variant-numeric: tabular-nums;
+    }
+    .dc-clip-stage {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .dc-clip-img-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 22px;
+      border-radius: 14px;
+      border: 1px solid rgba(128, 128, 138, 0.16);
+      background-image:
+        linear-gradient(45deg, rgba(128, 128, 138, 0.08) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(128, 128, 138, 0.08) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(128, 128, 138, 0.08) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(128, 128, 138, 0.08) 75%);
+      background-size: 18px 18px;
+      background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+    }
+    .dc-clip-img-preview {
+      max-width: 100%;
+      max-height: 400px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }
+    .dc-clip-code-wrap {
+      border-radius: 13px;
+      overflow: hidden;
+      border: 1px solid rgba(128, 128, 138, 0.20);
+      background: rgba(128, 128, 138, 0.08);
+    }
+    html[data-theme="dark"] .dc-clip-code-wrap {
+      background: rgba(0, 0, 0, 0.28);
+    }
+    .dc-clip-code-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      font-size: 11px;
+      opacity: 0.7;
+      background: rgba(128, 128, 138, 0.10);
+      border-bottom: 1px solid rgba(128, 128, 138, 0.14);
+    }
+    .dc-clip-code-body {
+      margin: 0;
+      padding: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.65;
+      user-select: text;
+    }
+    .dc-clip-text-box {
+      padding: 16px;
+      border-radius: 13px;
+      background: rgba(128, 128, 138, 0.06);
+      border: 1px solid rgba(128, 128, 138, 0.15);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 13.5px;
+      line-height: 1.72;
+      user-select: text;
+    }
+    .dc-clip-link-box {
+      padding: 14px 16px;
+      border-radius: 13px;
+      background: rgba(10, 132, 255, 0.09);
+      border: 1px solid rgba(10, 132, 255, 0.24);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dc-clip-link-url {
+      font-size: 13.5px;
+      font-weight: 560;
+      color: #409CFF;
+      word-break: break-all;
+      user-select: text;
+    }
+    .dc-clip-file-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(128, 128, 138, 0.07);
+      border: 1px solid rgba(128, 128, 138, 0.15);
+    }
+    .dc-clip-file-name {
+      font-size: 13px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .dc-clip-file-dir {
+      font-size: 11px;
+      opacity: 0.56;
+      word-break: break-all;
+      margin-top: 2px;
+    }
+    .dc-clip-color-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 36px 20px;
+      border-radius: 14px;
+      background: rgba(128, 128, 138, 0.06);
+      border: 1px solid rgba(128, 128, 138, 0.15);
+    }
+
+    /* ── Native Maps App (Authentic macOS Apple Maps Full-Bleed Layout) ── */
+    .dc-maps-root {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      background: #E8ECEF;
+      color: #1D1D1F;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      user-select: none;
+    }
+    .dc-maps-root.is-dark-map {
+      background: #14171C;
+      color: #F5F5F7;
+    }
+    .dc-maps-canvas {
+      position: absolute;
+      inset: 0;
+      cursor: grab;
+      overflow: hidden;
+    }
+    .dc-maps-canvas.is-dragging {
+      cursor: grabbing;
+    }
+    .dc-maps-stage {
+      position: absolute;
+      inset: 0;
+      will-change: transform;
+      contain: layout style;
+      pointer-events: none;
+    }
+    .dc-maps-tiles {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .dc-maps-tile {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 256px;
+      height: 256px;
+      image-rendering: auto;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    .dc-maps-root.is-dark-map.mode-explore .dc-maps-tiles,
+    .dc-maps-root.is-dark-map.mode-driving .dc-maps-tiles {
+      filter: invert(0.92) hue-rotate(180deg) saturate(0.82) brightness(0.92) contrast(1.04);
+    }
+    .dc-maps-tile-overlay {
+      opacity: 0.92;
+    }
+    .dc-maps-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .dc-maps-markers {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .dc-maps-pin {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      border: none;
+      background: transparent;
+      padding: 0;
+      cursor: pointer;
+    }
+    .dc-maps-pin-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      transition: transform 140ms ease;
+    }
+    .dc-maps-pin:hover .dc-maps-pin-dot,
+    .dc-maps-pin.is-selected .dc-maps-pin-dot {
+      transform: scale(1.18);
+    }
+    .dc-maps-pin-label {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.90);
+      color: #1D1D1F;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+      white-space: nowrap;
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dc-maps-root.is-dark-map .dc-maps-pin-label {
+      background: rgba(28, 28, 32, 0.88);
+      color: #F5F5F7;
+    }
+
+    /* Floating macOS Glass Pills */
+    .dc-maps-pill {
+      backdrop-filter: blur(28px) saturate(185%);
+      -webkit-backdrop-filter: blur(28px) saturate(185%);
+      background: rgba(248, 248, 250, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.65);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      color: #1D1D1F;
+    }
+    .dc-maps-root.is-dark-map .dc-maps-pill {
+      background: rgba(34, 34, 38, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      color: #F5F5F7;
+    }
+
+    /* Floating Top Toolbar */
+    .dc-maps-toolbar {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .dc-maps-tb-left,
+    .dc-maps-tb-center,
+    .dc-maps-tb-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .dc-maps-lights {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .dc-maps-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .dc-maps-icon-btn.is-active {
+      color: var(--accent, #007AFF);
+    }
+    .dc-maps-region-pill {
+      height: 34px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      max-width: 320px;
+    }
+    .dc-maps-region-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-maps-btn-group {
+      height: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      padding: 0 4px;
+      gap: 2px;
+    }
+    .dc-maps-seg-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 560;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .dc-maps-seg-btn:hover {
+      background: rgba(128, 128, 138, 0.14);
+    }
+    .dc-maps-seg-btn.is-active {
+      background: color-mix(in srgb, var(--accent, #007AFF) 18%, transparent);
+      color: var(--accent, #007AFF);
+    }
+    .dc-maps-seg-div {
+      width: 1px;
+      height: 14px;
+      background: rgba(128, 128, 138, 0.24);
+    }
+    .dc-maps-theme-pill {
+      height: 34px;
+      width: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Map Mode Popover */
+    .dc-maps-mode-popover {
+      position: absolute;
+      top: 56px;
+      right: 54px;
+      width: 286px;
+      padding: 12px;
+      border-radius: 16px;
+      z-index: 30;
+      backdrop-filter: blur(36px) saturate(190%);
+      -webkit-backdrop-filter: blur(36px) saturate(190%);
+      background: rgba(248, 248, 250, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+    }
+    .dc-maps-root.is-dark-map .dc-maps-mode-popover {
+      background: rgba(32, 32, 36, 0.90);
+      border-color: rgba(255, 255, 255, 0.16);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.50);
+    }
+    .dc-maps-pop-title {
+      font-size: 12px;
+      font-weight: 700;
+      opacity: 0.72;
+      margin-bottom: 10px;
+      padding: 0 2px;
+    }
+    .dc-maps-mode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .dc-maps-mode-card {
+      border: 1.5px solid rgba(128, 128, 138, 0.18);
+      border-radius: 12px;
+      background: rgba(128, 128, 138, 0.06);
+      padding: 8px;
+      text-align: left;
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .dc-maps-mode-card.is-active {
+      border-color: var(--accent, #007AFF);
+      background: color-mix(in srgb, var(--accent, #007AFF) 12%, transparent);
+    }
+    .dc-maps-mode-swatch {
+      height: 44px;
+      border-radius: 8px;
+      display: block;
+      margin-bottom: 2px;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+    }
+    .dc-maps-mode-name {
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+    .dc-maps-mode-desc {
+      font-size: 10.5px;
+      opacity: 0.64;
+      line-height: 1.3;
+    }
+
+    /* Top-left dynamic scale bar */
+    .dc-maps-scale {
+      position: absolute;
+      top: 58px;
+      z-index: 12;
+      pointer-events: none;
+      transition: left 180ms ease;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .dc-maps-scale-text {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #1D1D1F;
+      text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95);
+    }
+    .dc-maps-root.is-dark-map .dc-maps-scale-text {
+      color: #F5F5F7;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    }
+    .dc-maps-scale-bar {
+      height: 5px;
+      border-left: 1.5px solid currentColor;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      opacity: 0.82;
+    }
+
+    /* Floating Frosted Sidebar (macOS Maps signature left panel) */
+    .dc-maps-sidebar {
+      position: absolute;
+      top: 56px;
+      left: 12px;
+      bottom: 12px;
+      width: 286px;
+      border-radius: 16px;
+      z-index: 15;
+      backdrop-filter: blur(36px) saturate(185%);
+      -webkit-backdrop-filter: blur(36px) saturate(185%);
+      background: rgba(248, 248, 251, 0.80);
+      border: 1px solid rgba(255, 255, 255, 0.68);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 12px;
+      box-sizing: border-box;
+    }
+    .dc-maps-root.is-dark-map .dc-maps-sidebar {
+      background: rgba(30, 30, 34, 0.78);
+      border-color: rgba(255, 255, 255, 0.13);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+    .dc-maps-explore-pane,
+    .dc-maps-dir-pane {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      gap: 10px;
+    }
+    .dc-maps-search-box {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 10px;
+      background: rgba(128, 128, 138, 0.14);
+      border: 1px solid rgba(128, 128, 138, 0.16);
+      flex-shrink: 0;
+    }
+    .dc-maps-search-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: inherit;
+      font-size: 13px;
+    }
+    .dc-maps-clear-btn {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(128, 128, 138, 0.35);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .dc-maps-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .dc-maps-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .dc-maps-sec-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0.62;
+      letter-spacing: 0.02em;
+    }
+    .dc-maps-sec-count {
+      font-size: 11px;
+      opacity: 0.55;
+    }
+    .dc-maps-link-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent, #007AFF);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+    }
+    .dc-maps-fav-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .dc-maps-fav-item {
+      border: none;
+      background: rgba(128, 128, 138, 0.07);
+      border-radius: 12px;
+      padding: 9px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      color: inherit;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .dc-maps-fav-item:hover {
+      background: rgba(128, 128, 138, 0.15);
+    }
+    .dc-maps-fav-circle {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+    }
+    .dc-maps-fav-name {
+      font-size: 11px;
+      font-weight: 560;
+      max-width: 72px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-maps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .dc-maps-row {
+      border: none;
+      background: rgba(128, 128, 138, 0.07);
+      border-radius: 11px;
+      padding: 8px 9px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .dc-maps-row:hover {
+      background: rgba(128, 128, 138, 0.15);
+    }
+    .dc-maps-row-ico {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dc-maps-row-ico-muted {
+      background: rgba(128, 128, 138, 0.35);
+    }
+    .dc-maps-row-text {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .dc-maps-row-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-maps-row-sub {
+      font-size: 11px;
+      opacity: 0.62;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dc-maps-guide-card {
+      border-radius: 12px;
+      padding: 9px 10px;
+      background: rgba(128, 128, 138, 0.08);
+      border: 1px solid rgba(128, 128, 138, 0.12);
+    }
+    .dc-maps-guide-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 7px;
+    }
+    .dc-maps-guide-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+    }
+    .dc-maps-guide-name {
+      font-size: 12.5px;
+      font-weight: 650;
+      flex: 1;
+    }
+    .dc-maps-guide-places {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dc-maps-mini-row {
+      border: none;
+      background: rgba(128, 128, 138, 0.08);
+      border-radius: 8px;
+      padding: 6px 8px;
+      text-align: left;
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+    }
+    .dc-maps-mini-row:hover {
+      background: rgba(128, 128, 138, 0.18);
+    }
+    .dc-maps-mini-name {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .dc-maps-mini-sub {
+      font-size: 10.5px;
+      opacity: 0.60;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Directions Panel */
+    .dc-maps-transport-seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: rgba(128, 128, 138, 0.14);
+    }
+    .dc-maps-tseg-btn {
+      height: 26px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .dc-maps-tseg-btn.is-active {
+      background: var(--accent, #007AFF);
+      color: #fff;
+    }
+    .dc-maps-dir-inputs {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dc-maps-dir-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 9px;
+      height: 32px;
+      border-radius: 9px;
+      background: rgba(128, 128, 138, 0.12);
+    }
+    .dc-maps-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .dc-maps-dot-start { background: #34C759; }
+    .dc-maps-dot-end { background: #FF3B30; }
+    .dc-maps-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: inherit;
+      font-size: 12.5px;
+    }
+    .dc-maps-dir-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .dc-maps-primary-btn {
+      flex: 1;
+      height: 30px;
+      border-radius: 9px;
+      border: none;
+      background: var(--accent, #007AFF);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .dc-maps-primary-btn:hover {
+      background: var(--accent-hover, #0066D6);
+    }
+    .dc-maps-ghost-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 9px;
+      border: 1px solid rgba(128, 128, 138, 0.24);
+      background: rgba(128, 128, 138, 0.10);
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .dc-maps-route-summary {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--accent, #007AFF) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent, #007AFF) 24%, transparent);
+      margin-bottom: 10px;
+    }
+    .dc-maps-route-eta {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent, #007AFF);
+    }
+    .dc-maps-route-dist {
+      font-size: 12px;
+      opacity: 0.75;
+    }
+    .dc-maps-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dc-maps-step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 9px;
+      background: rgba(128, 128, 138, 0.08);
+    }
+    .dc-maps-step-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--accent, #007AFF) 18%, transparent);
+      color: var(--accent, #007AFF);
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dc-maps-step-txt {
+      font-size: 12px;
+      font-weight: 560;
+      line-height: 1.35;
+    }
+    .dc-maps-step-sub {
+      font-size: 10.5px;
+      opacity: 0.60;
+      margin-top: 2px;
+    }
+    .dc-maps-hint {
+      font-size: 12px;
+      opacity: 0.62;
+      line-height: 1.55;
+      padding: 10px 4px;
+    }
+
+    /* Floating Place Detail Card */
+    .dc-maps-place-card {
+      position: absolute;
+      top: 58px;
+      right: 14px;
+      width: 292px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      z-index: 18;
+      backdrop-filter: blur(36px) saturate(190%);
+      -webkit-backdrop-filter: blur(36px) saturate(190%);
+      background: rgba(248, 248, 251, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.20);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dc-maps-root.is-dark-map .dc-maps-place-card {
+      background: rgba(32, 32, 36, 0.86);
+      border-color: rgba(255, 255, 255, 0.15);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
+    }
+    .dc-maps-place-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .dc-maps-place-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dc-maps-place-titles {
+      min-width: 0;
+      flex: 1;
+    }
+    .dc-maps-place-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .dc-maps-place-sub {
+      font-size: 11.5px;
+      opacity: 0.68;
+      margin-top: 2px;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .dc-maps-close-x {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(128, 128, 138, 0.20);
+      color: inherit;
+      font-size: 15px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dc-maps-place-coords {
+      font-size: 11px;
+      opacity: 0.56;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+    .dc-maps-place-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    /* Bottom-Left Weather Pill */
+    .dc-maps-weather-pill {
+      position: absolute;
+      bottom: 14px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+      z-index: 15;
+      transition: left 180ms ease;
+    }
+
+    /* Bottom-Right Compass + Zoom + Quick Mode */
+    .dc-maps-br-controls {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      z-index: 15;
+    }
+    .dc-maps-compass {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 800;
+      color: #FF3B30;
+    }
+    .dc-maps-zoom-stack {
+      width: 34px;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+    .dc-maps-zoom-btn {
+      width: 34px;
+      height: 32px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 17px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .dc-maps-zoom-btn:hover {
+      background: rgba(128, 128, 138, 0.16);
+    }
+    .dc-maps-zoom-div {
+      width: 22px;
+      height: 1px;
+      background: rgba(128, 128, 138, 0.25);
+    }
+    .dc-maps-quick-mode {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="wallpaper" data-source="demo"></div>
+  <script src="wallpaper.js"></script>
+  <script>
+    // Globally suppress default WebView2 browser context menu across all GlassShell windows
+    window.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+    });
+  </script>
+  <script type="module">
+    import init from './pkg/deskcanvas_glass_ui.js';
+    await init();
+  </script>
+</body>
+</html>

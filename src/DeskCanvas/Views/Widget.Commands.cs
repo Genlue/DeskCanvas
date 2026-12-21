@@ -339,9 +339,10 @@ public partial class Widget
             };
             manageItem.Click += (_, _) =>
             {
-                var win = settingsWindow();
-                win.Show();
-                win.Activate();
+                if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService glassShell)
+                {
+                    glassShell.OpenAppSettings("profiles");
+                }
             };
             list.Add(manageItem);
 

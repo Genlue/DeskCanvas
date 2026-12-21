@@ -23,5 +23,7 @@ DeskCanvas.sln.DotSettings.user
 .workbuddy-ai/
 /doc/_scratch/
 target/
-/src/DeskCanvas.GlassShell/ui/dist/
+/src/DeskCanvas.GlassShell/ui/dist/pkg/
+/src/DeskCanvas.GlassShell/ui/dist/previews/
+/src/DeskCanvas.GlassShell/ui/dist/app-icon.ico
 /GlassDesign/

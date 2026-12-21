@@ -39,6 +39,7 @@ public abstract class DeskWidgetBase<TModel> :
     protected bool IsSuspended => isSuspended;
     protected bool IsRenderActive => isRenderActive;
     protected bool IsDisposed => isDisposed;
+    protected bool IsPreviewMode => (Session?.Activity.IsPreview ?? false) || DeskCanvas.Services.WidgetPreviewExporter.IsExporting;
 
     /// <summary>
     /// True only when the widget is attached to the visual tree, not suspended by fullscreen,

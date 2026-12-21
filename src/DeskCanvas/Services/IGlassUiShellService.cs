@@ -26,4 +26,7 @@ public interface IGlassUiShellService : IDisposable
 
     /// <summary>Opens a lightweight macOS-style GlassDesign native app in its own standalone window.</summary>
     bool TryOpenNativeApp(string appId);
+
+    /// <summary>Opens the v5.0 onboarding wizard in GlassDesign shell.</summary>
+    void OpenOnboarding(bool migrated = false);
 }

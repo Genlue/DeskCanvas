@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
 
-use crate::ipc::{close_window, ipc_call, minimize_window, toggle_maximize_window};
+use crate::ipc::{close_window, ipc_call, minimize_window, toggle_maximize_window, SettingsSnapshot};
 use crate::set_shell_theme;
 use crate::ui_helpers::copy_to_clipboard;
 
@@ -142,6 +142,78 @@ struct MapsWeatherResponse {
     temp: f64,
     #[serde(default)]
     code: i32,
+}
+
+// ── WGS-84 ↔ GCJ-02 Coordinate Conversion (for AutoNavi China tiles) ──────────
+
+fn is_gcj02_mode(mode: &str) -> bool {
+    !matches!(mode, "driving" | "minimal")
+}
+
+fn out_of_china(lat: f64, lon: f64) -> bool {
+    !(72.004..=137.8347).contains(&lon) || !(0.8293..=55.8271).contains(&lat)
+}
+
+fn transform_lat(x: f64, y: f64) -> f64 {
+    let mut ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * x.abs().sqrt();
+    ret += (20.0 * (6.0 * x * PI).sin() + 20.0 * (2.0 * x * PI).sin()) * 2.0 / 3.0;
+    ret += (20.0 * (y * PI).sin() + 40.0 * (y / 3.0 * PI).sin()) * 2.0 / 3.0;
+    ret += (160.0 * (y / 12.0 * PI).sin() + 320.0 * (y * PI / 30.0).sin()) * 2.0 / 3.0;
+    ret
+}
+
+fn transform_lon(x: f64, y: f64) -> f64 {
+    let mut ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * x.abs().sqrt();
+    ret += (20.0 * (6.0 * x * PI).sin() + 20.0 * (2.0 * x * PI).sin()) * 2.0 / 3.0;
+    ret += (20.0 * (x * PI).sin() + 40.0 * (x / 3.0 * PI).sin()) * 2.0 / 3.0;
+    ret += (150.0 * (x / 12.0 * PI).sin() + 300.0 * (x / 30.0 * PI).sin()) * 2.0 / 3.0;
+    ret
+}
+
+fn gcj_delta(lat: f64, lon: f64) -> (f64, f64) {
+    const A: f64 = 6378245.0;
+    const EE: f64 = 0.00669342162296594323;
+    let dlat = transform_lat(lon - 105.0, lat - 35.0);
+    let dlon = transform_lon(lon - 105.0, lat - 35.0);
+    let rad_lat = lat / 180.0 * PI;
+    let mut magic = rad_lat.sin();
+    magic = 1.0 - EE * magic * magic;
+    let sqrt_magic = magic.sqrt();
+    let dlat = (dlat * 180.0) / ((A * (1.0 - EE)) / (magic * sqrt_magic) * PI);
+    let dlon = (dlon * 180.0) / (A / sqrt_magic * rad_lat.cos() * PI);
+    (dlat, dlon)
+}
+
+fn wgs84_to_gcj02(lat: f64, lon: f64) -> (f64, f64) {
+    if out_of_china(lat, lon) {
+        return (lat, lon);
+    }
+    let (dlat, dlon) = gcj_delta(lat, lon);
+    (lat + dlat, lon + dlon)
+}
+
+fn gcj02_to_wgs84(lat: f64, lon: f64) -> (f64, f64) {
+    if out_of_china(lat, lon) {
+        return (lat, lon);
+    }
+    let (dlat, dlon) = gcj_delta(lat, lon);
+    (lat - dlat, lon - dlon)
+}
+
+fn wgs_to_mode_lat_lon(lat: f64, lon: f64, mode: &str) -> (f64, f64) {
+    if is_gcj02_mode(mode) {
+        wgs84_to_gcj02(lat, lon)
+    } else {
+        (lat, lon)
+    }
+}
+
+fn mode_to_wgs_lat_lon(lat: f64, lon: f64, mode: &str) -> (f64, f64) {
+    if is_gcj02_mode(mode) {
+        gcj02_to_wgs84(lat, lon)
+    } else {
+        (lat, lon)
+    }
 }
 
 fn lat_lon_to_world_px(lat: f64, lon: f64, zoom: i32) -> (f64, f64) {
@@ -310,6 +382,7 @@ pub fn MapsPage() -> impl IntoView {
     let zoom = RwSignal::new(12_i32);
     let map_mode = RwSignal::new("explore".to_string());
     let region_title = RwSignal::new("北京市 — 东城区".to_string());
+    let default_region_info = RwSignal::new(Option::<(String, f64, f64)>::None);
     let viewport = RwSignal::new(read_viewport_size());
 
     let sidebar_open = RwSignal::new(true);
@@ -395,6 +468,16 @@ pub fn MapsPage() -> impl IntoView {
     });
 
     spawn_local(async move {
+        if let Ok(s) = ipc_call::<SettingsSnapshot>("settings.get", json!({})).await {
+            let def_name = s.region.default_region_name.trim().to_string();
+            if !def_name.is_empty() {
+                if let Ok(sr) = ipc_call::<MapsSearchResponse>("maps.search", json!({ "query": def_name })).await {
+                    if let Some(hit) = sr.results.into_iter().next() {
+                        default_region_info.set(Some((def_name, hit.lat, hit.lon)));
+                    }
+                }
+            }
+        }
         if let Ok(st) = ipc_call::<MapsStateDto>("maps.getstate", json!({})).await {
             center_lat.set(st.last_view.lat);
             center_lon.set(st.last_view.lon);
@@ -476,14 +559,33 @@ pub fn MapsPage() -> impl IntoView {
 
     let compute_route = Callback::new(move |_: ()| {
         let mode = route_mode.get_untracked();
-        let o_coord = origin_coord
-            .get_untracked()
-            .unwrap_or((center_lat.get_untracked(), center_lon.get_untracked()));
+        let o_coord_opt = origin_coord.get_untracked();
+        let o_query = origin_text.get_untracked().trim().to_string();
+        let center_fallback = (center_lat.get_untracked(), center_lon.get_untracked());
         let d_coord = dest_coord.get_untracked();
         let d_query = dest_text.get_untracked().trim().to_string();
 
         routing.set(true);
         spawn_local(async move {
+            let origin = if let Some(oc) = o_coord_opt {
+                Some(oc)
+            } else if o_query.is_empty() || o_query == "当前位置（地图中心）" {
+                Some(center_fallback)
+            } else {
+                ipc_call::<MapsSearchResponse>("maps.search", json!({ "query": o_query }))
+                    .await
+                    .ok()
+                    .and_then(|r| r.results.into_iter().next())
+                    .map(|p| (p.lat, p.lon))
+            };
+
+            let Some(o_coord) = origin else {
+                routing.set(false);
+                toast_with("请输入有效的起点位置", Tone::Danger, None);
+                return;
+            };
+            origin_coord.set(Some(o_coord));
+
             let target = if let Some(dc) = d_coord {
                 Some(dc)
             } else if !d_query.is_empty() {
@@ -625,8 +727,12 @@ pub fn MapsPage() -> impl IntoView {
 
     let is_dark = Signal::derive(move || {
         theme
-            .map(|t| matches!(t.mode.get(), ThemeMode::Dark))
-            .unwrap_or(false)
+            .map(|t| match t.mode.get() {
+                ThemeMode::Dark => true,
+                ThemeMode::Light => false,
+                ThemeMode::System => crate::dc_prefers_dark(),
+            })
+            .unwrap_or_else(crate::dc_prefers_dark)
     });
 
     let commit_drag_offset = Callback::new(move |_: ()| {
@@ -636,7 +742,9 @@ pub fn MapsPage() -> impl IntoView {
         }
         let (owx, owy) = drag_origin_world.get_untracked();
         let z = zoom.get_untracked();
-        let (nlat, nlon) = world_px_to_lat_lon(owx - dx, owy - dy, z);
+        let mode = map_mode.get_untracked();
+        let (dlat, dlon) = world_px_to_lat_lon(owx - dx, owy - dy, z);
+        let (nlat, nlon) = mode_to_wgs_lat_lon(dlat, dlon, &mode);
         drag_offset.set((0.0, 0.0));
         center_lat.set(nlat);
         center_lon.set(nlon);
@@ -649,7 +757,8 @@ pub fn MapsPage() -> impl IntoView {
         let mode = map_mode.get();
         let dark = is_dark.get();
         let (vw, vh) = viewport.get();
-        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+        let (mlat, mlon) = wgs_to_mode_lat_lon(lat, lon, &mode);
+        let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, z);
         let max_tile = 1_i64 << z;
 
         let left_wx = cwx - vw / 2.0;
@@ -699,7 +808,9 @@ pub fn MapsPage() -> impl IntoView {
                     }
                     mode_popover_open.set(false);
                     let z = zoom.get_untracked();
-                    let w = lat_lon_to_world_px(center_lat.get_untracked(), center_lon.get_untracked(), z);
+                    let mode = map_mode.get_untracked();
+                    let (mlat, mlon) = wgs_to_mode_lat_lon(center_lat.get_untracked(), center_lon.get_untracked(), &mode);
+                    let w = lat_lon_to_world_px(mlat, mlon, z);
                     drag_origin_world.set(w);
                     drag_start.set((ev.client_x() as f64, ev.client_y() as f64));
                     drag_offset.set((0.0, 0.0));
@@ -720,9 +831,11 @@ pub fn MapsPage() -> impl IntoView {
                     if dx.abs() >= 180.0 || dy.abs() >= 180.0 {
                         let (owx, owy) = drag_origin_world.get_untracked();
                         let z = zoom.get_untracked();
+                        let mode = map_mode.get_untracked();
                         let new_wx = owx - dx;
                         let new_wy = owy - dy;
-                        let (nlat, nlon) = world_px_to_lat_lon(new_wx, new_wy, z);
+                        let (dlat, dlon) = world_px_to_lat_lon(new_wx, new_wy, z);
+                        let (nlat, nlon) = mode_to_wgs_lat_lon(dlat, dlon, &mode);
                         drag_origin_world.set((new_wx, new_wy));
                         drag_start.set((ev.client_x() as f64, ev.client_y() as f64));
                         drag_offset.set((0.0, 0.0));
@@ -747,10 +860,13 @@ pub fn MapsPage() -> impl IntoView {
                     } else {
                         let (vw, vh) = viewport.get_untracked();
                         let z = zoom.get_untracked();
-                        let (cwx, cwy) = lat_lon_to_world_px(center_lat.get_untracked(), center_lon.get_untracked(), z);
+                        let mode = map_mode.get_untracked();
+                        let (mlat, mlon) = wgs_to_mode_lat_lon(center_lat.get_untracked(), center_lon.get_untracked(), &mode);
+                        let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, z);
                         let dx = ev.client_x() as f64 - vw / 2.0;
                         let dy = ev.client_y() as f64 - vh / 2.0;
-                        let (plat, plon) = world_px_to_lat_lon(cwx + dx, cwy + dy, z);
+                        let (dlat, dlon) = world_px_to_lat_lon(cwx + dx, cwy + dy, z);
+                        let (plat, plon) = mode_to_wgs_lat_lon(dlat, dlon, &mode);
                         drop_pin_at.run((plat, plon));
                     }
                 }
@@ -781,12 +897,15 @@ pub fn MapsPage() -> impl IntoView {
                     }
 
                     let (vw, vh) = viewport.get_untracked();
-                    let (cwx, cwy) = lat_lon_to_world_px(center_lat.get_untracked(), center_lon.get_untracked(), old_z);
+                    let mode = map_mode.get_untracked();
+                    let (mlat, mlon) = wgs_to_mode_lat_lon(center_lat.get_untracked(), center_lon.get_untracked(), &mode);
+                    let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, old_z);
                     let mx = ev.client_x() as f64 - vw / 2.0;
                     let my = ev.client_y() as f64 - vh / 2.0;
                     let (anchor_lat, anchor_lon) = world_px_to_lat_lon(cwx + mx, cwy + my, old_z);
                     let (n_ax, n_ay) = lat_lon_to_world_px(anchor_lat, anchor_lon, new_z);
-                    let (nlat, nlon) = world_px_to_lat_lon(n_ax - mx, n_ay - my, new_z);
+                    let (dlat, dlon) = world_px_to_lat_lon(n_ax - mx, n_ay - my, new_z);
+                    let (nlat, nlon) = mode_to_wgs_lat_lon(dlat, dlon, &mode);
 
                     zoom.set(new_z);
                     center_lat.set(nlat);
@@ -817,8 +936,10 @@ pub fn MapsPage() -> impl IntoView {
                                         let lat = center_lat.get();
                                         let lon = center_lon.get();
                                         let z = zoom.get();
+                                        let mode = map_mode.get();
                                         let (vw, vh) = viewport.get();
-                                        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+                                        let (mlat, mlon) = wgs_to_mode_lat_lon(lat, lon, &mode);
+                                        let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, z);
                                         let px = (tx as f64) * 256.0 - (cwx - vw / 2.0);
                                         let py = (ty as f64) * 256.0 - (cwy - vh / 2.0);
                                         format!("transform:translate3d({px:.1}px,{py:.1}px,0);")
@@ -841,14 +962,17 @@ pub fn MapsPage() -> impl IntoView {
                     let lat = center_lat.get();
                     let lon = center_lon.get();
                     let z = zoom.get();
+                    let mode = map_mode.get();
                     let (vw, vh) = viewport.get();
-                    let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+                    let (mlat, mlon) = wgs_to_mode_lat_lon(lat, lon, &mode);
+                    let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, z);
                     let left_wx = cwx - vw / 2.0;
                     let top_wy = cwy - vh / 2.0;
 
                     let mut pts = String::new();
                     for pair in &route.points {
-                        let (wx, wy) = lat_lon_to_world_px(pair[0], pair[1], z);
+                        let (plat, plon) = wgs_to_mode_lat_lon(pair[0], pair[1], &mode);
+                        let (wx, wy) = lat_lon_to_world_px(plat, plon, z);
                         let sx = wx - left_wx;
                         let sy = wy - top_wy;
                         if !pts.is_empty() {
@@ -859,8 +983,10 @@ pub fn MapsPage() -> impl IntoView {
 
                     let start_pt = route.points.first().copied().unwrap_or([lat, lon]);
                     let end_pt = route.points.last().copied().unwrap_or([lat, lon]);
-                    let (swx, swy) = lat_lon_to_world_px(start_pt[0], start_pt[1], z);
-                    let (ewx, ewy) = lat_lon_to_world_px(end_pt[0], end_pt[1], z);
+                    let (slat, slon) = wgs_to_mode_lat_lon(start_pt[0], start_pt[1], &mode);
+                    let (elat, elon) = wgs_to_mode_lat_lon(end_pt[0], end_pt[1], &mode);
+                    let (swx, swy) = lat_lon_to_world_px(slat, slon, z);
+                    let (ewx, ewy) = lat_lon_to_world_px(elat, elon, z);
 
                     view! {
                         <svg class="dc-maps-svg" viewBox=format!("0 0 {vw:.0} {vh:.0}")>
@@ -892,8 +1018,10 @@ pub fn MapsPage() -> impl IntoView {
                         let lat = center_lat.get();
                         let lon = center_lon.get();
                         let z = zoom.get();
+                        let mode = map_mode.get();
                         let (vw, vh) = viewport.get();
-                        let (cwx, cwy) = lat_lon_to_world_px(lat, lon, z);
+                        let (mlat, mlon) = wgs_to_mode_lat_lon(lat, lon, &mode);
+                        let (cwx, cwy) = lat_lon_to_world_px(mlat, mlon, z);
                         let left_wx = cwx - vw / 2.0;
                         let top_wy = cwy - vh / 2.0;
 
@@ -914,7 +1042,8 @@ pub fn MapsPage() -> impl IntoView {
 
                         let sel_id = selected_place.get().map(|s| s.id);
                         all.into_iter().filter_map(|place| {
-                            let (wx, wy) = lat_lon_to_world_px(place.lat, place.lon, z);
+                            let (plat, plon) = wgs_to_mode_lat_lon(place.lat, place.lon, &mode);
+                            let (wx, wy) = lat_lon_to_world_px(plat, plon, z);
                             let sx = wx - left_wx;
                             let sy = wy - top_wy;
                             if sx < -80.0 || sx > vw + 80.0 || sy < -80.0 || sy > vh + 80.0 {
@@ -977,13 +1106,20 @@ pub fn MapsPage() -> impl IntoView {
                         <button
                             type="button"
                             class="dc-maps-seg-btn"
-                            title="返回默认位置（北京）"
+                            title=move || match default_region_info.get() {
+                                Some((name, _, _)) => format!("返回默认位置（{name}）"),
+                                None => "返回默认位置（北京，未配置默认地区）".to_string(),
+                            }
                             on:click=move |_| {
-                                center_lat.set(39.9042);
-                                center_lon.set(116.4074);
+                                let (tlat, tlon, tname) = default_region_info
+                                    .get_untracked()
+                                    .map(|(n, la, lo)| (la, lo, n))
+                                    .unwrap_or_else(|| (39.9042, 116.4074, "北京市 — 东城区".to_string()));
+                                center_lat.set(tlat);
+                                center_lon.set(tlon);
                                 zoom.set(12);
-                                region_title.set("北京市 — 东城区".to_string());
-                                refresh_weather.run((39.9042, 116.4074));
+                                region_title.set(tname);
+                                refresh_weather.run((tlat, tlon));
                                 persist_state.run(());
                             }
                         >
@@ -1468,10 +1604,8 @@ pub fn MapsPage() -> impl IntoView {
                 <button
                     type="button"
                     class="dc-maps-pill dc-maps-compass"
-                    title="正北朝向"
-                    on:click=move |_| {
-                        toast_with("当前地图已朝向正北", Tone::Info, None);
-                    }
+                    title="固定正北朝向"
+                    aria-label="固定正北朝向"
                 >
                     <span class="dc-maps-compass-n">"N"</span>
                 </button>

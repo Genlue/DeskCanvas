@@ -170,8 +170,10 @@ public sealed class NotesFolderView : FixedWidgetBase<NotesModel>
 
         context.FillRectangle(headerBrush, new Rect(0, 0, w, headerH));
 
-        // Header folder icon + title (微微往右下留出圆角呼吸感)
-        IBrush headerFg = mode == VisualMode.FullColor ? Brushes.White : new SolidColorBrush(monoFg);
+        // Header folder icon + title (use dark ink on bright yellow FullColor Light header)
+        IBrush headerFg = mode == VisualMode.FullColor
+            ? new SolidColorBrush(isDark ? Colors.White : Color.Parse("#1C1C1E"))
+            : new SolidColorBrush(monoFg);
         var padX = Math.Clamp(w * 0.075, 14, 18);
         var headerX = padX + 3.0;
         var headerOffsetY = 2.5;

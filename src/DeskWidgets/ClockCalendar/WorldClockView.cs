@@ -75,7 +75,10 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             var cy = pad + row * cellH + cellH * 0.5;
             var city = cities[i];
             var cityTime = ConvertToCityTime(localNow, city.TimeZoneId);
-            DrawMiniDial(ctx, new Point(cx, cy), dialR, cityTime, city.ShortCode, showInsideCode: true, mode, monoFg);
+            if (cityTime.HasValue)
+                DrawMiniDial(ctx, new Point(cx, cy), dialR, cityTime.Value, city.ShortCode, showInsideCode: true, mode, monoFg);
+            else
+                DrawInvalidDial(ctx, new Point(cx, cy), dialR, city.ShortCode, mode, monoFg);
         }
     }
 
@@ -106,7 +109,10 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
             var cx = padX + colW * i + colW * 0.5;
             var (cityTime, dayRel, offsetLabel) = ConvertCityDetails(localNow, city.TimeZoneId);
 
-            DrawMiniDial(ctx, new Point(cx, dialCy), dialR, cityTime, city.ShortCode, showInsideCode: false, mode, monoFg);
+            if (cityTime.HasValue)
+                DrawMiniDial(ctx, new Point(cx, dialCy), dialR, cityTime.Value, city.ShortCode, showInsideCode: false, mode, monoFg);
+            else
+                DrawInvalidDial(ctx, new Point(cx, dialCy), dialR, city.ShortCode, mode, monoFg);
 
             var textY = dialCy + dialR + Math.Clamp(h * 0.055, 7, 12);
 
@@ -208,8 +214,27 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         ctx.DrawLine(pen, c, new Point(c.X + Math.Cos(angle) * len, c.Y + Math.Sin(angle) * len));
     }
 
-    private static DateTime ConvertToCityTime(DateTime localNow, string tzId)
+    private static void DrawInvalidDial(
+        DrawingContext ctx, Point center, double r, string shortCode, VisualMode mode, Color monoFg)
     {
+        var dialBg = mode == VisualMode.FullColor ? Color.Parse("#3A3A3C") : WidgetHelper.WithAlpha(monoFg, 0.07);
+        var ink = mode == VisualMode.FullColor ? Color.Parse("#8E8E93") : WidgetHelper.WithAlpha(monoFg, 0.58);
+        ctx.DrawEllipse(new SolidColorBrush(dialBg), null, center, r, r);
+
+        var label = string.IsNullOrWhiteSpace(shortCode) ? "时区无效" : $"{shortCode}\n--:--";
+        var ft = new FormattedText(
+            label,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
+            Math.Max(8.5, r * 0.25),
+            new SolidColorBrush(ink));
+        ctx.DrawText(ft, new Point(center.X - ft.Width * 0.5, center.Y - ft.Height * 0.5));
+    }
+
+    private static DateTime? ConvertToCityTime(DateTime localNow, string tzId)
+    {
+        if (string.IsNullOrWhiteSpace(tzId)) return null;
         try
         {
             var tz = TimeZoneInfo.FindSystemTimeZoneById(tzId);
@@ -217,23 +242,41 @@ public sealed class WorldClockView : FixedWidgetBase<WorldClockModel>
         }
         catch
         {
-            return localNow;
+            return null;
         }
     }
 
-    private static (DateTime CityTime, string DayRel, string OffsetLabel) ConvertCityDetails(DateTime localNow, string tzId)
+    private static (DateTime? CityTime, string DayRel, string OffsetLabel) ConvertCityDetails(DateTime localNow, string tzId)
     {
         var cityTime = ConvertToCityTime(localNow, tzId);
-        var dayDiff = (cityTime.Date - localNow.Date).Days;
+        if (!cityTime.HasValue)
+            return (null, "时区无效", "--");
+
+        var ct = cityTime.Value;
+        var dayDiff = (ct.Date - localNow.Date).Days;
         var dayRel = dayDiff switch
         {
             > 0 => "明天",
             < 0 => "昨天",
             _ => "今天",
         };
-        var hourDiff = (int)Math.Round((cityTime - localNow).TotalHours);
-        var offLabel = hourDiff == 0 ? "0小时" : (hourDiff > 0 ? $"+{hourDiff}小时" : $"{hourDiff}小时");
-        return (cityTime, dayRel, offLabel);
+
+        var diff = ct - localNow;
+        var totalMinutes = (int)Math.Round(diff.TotalMinutes);
+        string offLabel;
+        if (totalMinutes == 0)
+        {
+            offLabel = "0小时";
+        }
+        else
+        {
+            var sign = totalMinutes > 0 ? "+" : "-";
+            var absMin = Math.Abs(totalMinutes);
+            var hrs = absMin / 60;
+            var mins = absMin % 60;
+            offLabel = mins == 0 ? $"{sign}{hrs}小时" : $"{sign}{hrs}:{mins:D2}";
+        }
+        return (ct, dayRel, offLabel);
     }
 
 }

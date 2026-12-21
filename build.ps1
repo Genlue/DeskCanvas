@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     One-click build & package for the DeskCanvas fork.
@@ -194,20 +194,20 @@ try {
     Write-Host "==> Single file: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)" -ForegroundColor Green
 
     # --- Auto-export missing widget preview PNGs (e.g. newly added macOS widgets) before bundling GlassShell ---
-    $macPreviewDir = Join-Path $root "src\Widgets\macOS\MacOSWidgets\Preview"
+    $macPreviewDir = Join-Path $root "src\DeskWidgets\Preview"
     $requiredMacPreviews = @(
-        "mac-os-control-center-view@2x2.png",
-        "mac-os-multi-dashboard-view@2x2.png",
-        "mac-os-storage-view@2x2.png",
-        "mac-os-weather-forecast-view@2x2.png",
-        "mac-os-weather-details-view@2x2.png",
-        "mac-os-sunrise-sunset-view@2x2.png",
-        "mac-os-moon-phase-view@2x2.png"
+        "control-center-view@2x2.png",
+        "multi-dashboard-view@2x2.png",
+        "storage-view@2x2.png",
+        "weather-forecast-view@2x2.png",
+        "weather-details-view@2x2.png",
+        "sunrise-sunset-view@2x2.png",
+        "moon-phase-view@2x2.png"
     )
     $macPreviewMissing = (-not (Test-Path $macPreviewDir)) -or ($requiredMacPreviews | Where-Object { -not (Test-Path (Join-Path $macPreviewDir $_)) }).Count -gt 0
     if ($ExportPreviews -or $macPreviewMissing) {
-        Write-Host "==> Exporting widget preview PNGs (including macOS category)..." -ForegroundColor Cyan
-        $exportProc = Start-Process -FilePath $exe -ArgumentList "--export-widget-previews", (Join-Path $root "src\Widgets") -Wait -PassThru
+        Write-Host "==> Exporting widget preview PNGs (DeskWidgets)..." -ForegroundColor Cyan
+        $exportProc = Start-Process -FilePath $exe -ArgumentList "--export-widget-previews", (Join-Path $root "src\DeskWidgets") -Wait -PassThru
         if ($exportProc.ExitCode -ne 0) {
             Write-Warning "Widget preview export exited with code $($exportProc.ExitCode); continuing shell build."
         }
@@ -219,7 +219,7 @@ try {
         $shellBuildScript = Join-Path $root "src\DeskCanvas.GlassShell\build-shell.ps1"
         if (Test-Path $shellBuildScript) {
             Write-Host "==> Building GlassDesign UI Shell..." -ForegroundColor Cyan
-            & $shellBuildScript
+            & $shellBuildScript -SkipExport -SkipNativeApps
             if ($LASTEXITCODE -ne 0) { throw "GlassDesign UI shell build failed (exit code $LASTEXITCODE)" }
 
             $shellSrc = Join-Path $root "src\DeskCanvas.GlassShell\target\release\deskcanvas-glass-shell.exe"
@@ -236,12 +236,12 @@ try {
                 $nativeAppsScript = Join-Path $root "scripts\build-native-apps.ps1"
                 $nativeAppsDist = Join-Path $dist "NativeApps"
                 if (Test-Path $nativeAppsScript) {
-                    & $nativeAppsScript -SourceShellExe $glassShellDist -OutputDir $nativeAppsDist
-                    if (Test-Path $nativeAppsDist) {
-                        Get-ChildItem $nativeAppsDist -Filter "*.exe" | ForEach-Object {
-                            & icacls $_.FullName /reset /q 2>$null | Out-Null
-                            [void](Clear-IntegrityLabel $_.FullName)
-                        }
+                    & $nativeAppsScript -SourceShellExe $glassShellDist -OutputDir $nativeAppsDist -DeskCanvasExe $exe
+                    if ($LASTEXITCODE -ne 0) { throw "Native apps stamping failed (exit code $LASTEXITCODE)" }
+                    if (-not (Test-Path $nativeAppsDist)) { throw "NativeApps output directory missing: $nativeAppsDist" }
+                    Get-ChildItem $nativeAppsDist -Filter "*.exe" | ForEach-Object {
+                        & icacls $_.FullName /reset /q 2>$null | Out-Null
+                        [void](Clear-IntegrityLabel $_.FullName)
                     }
                 }
             } else {
@@ -267,8 +267,7 @@ try {
         Copy-Item (Join-Path $root "src\DeskCanvas\appSettings.json") $portableDir
         Copy-Item (Join-Path $root "src\DeskCanvas\layout.json") $portableDir
 
-        $widgetsSrc = Join-Path $project "..\DeskCanvas\bin\$Configuration\net10.0\Widgets"
-        if (-not (Test-Path $widgetsSrc)) { $widgetsSrc = Join-Path $root "src\DeskCanvas\bin\$Configuration\net10.0\Widgets" }
+        $widgetsSrc = Join-Path $root "src\DeskCanvas\bin\$Configuration\net10.0\Widgets"
         if (Test-Path $widgetsSrc) {
             Copy-Item $widgetsSrc (Join-Path $portableDir "Widgets") -Recurse
         } else {
@@ -286,7 +285,7 @@ try {
         Write-Host "==> Building Setup Installer ($Runtime)..." -ForegroundColor Cyan
         $assemblyInfo = Get-Content (Join-Path $root "src\DeskCanvas\AssemblyInfo.cs") -Raw
         $appVerMatch = [regex]::Match($assemblyInfo, 'AssemblyVersion\("([0-9\.]+)"\)')
-        $appVer = if ($appVerMatch.Success) { $appVerMatch.Groups[1].Value } else { "4.2.1" }
+        $appVer = if ($appVerMatch.Success) { $appVerMatch.Groups[1].Value } else { "5.0.0" }
 
         $arch = switch ($Runtime) {
             "win-x64" { "x64" }
@@ -330,11 +329,11 @@ try {
         $wxsPath = Join-Path $root "installer\Package.wxs"
         $wxsContent = Get-Content $wxsPath -Raw
         $verMatch = [regex]::Match($wxsContent, 'Version="([0-9\.]+)"')
-        $wxsVer = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "1.8.1" }
+        $wxsVer = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "5.0.0" }
 
         # Keep the installer's version in step with the app. The app version lives in
         # src\DeskCanvas\AssemblyInfo.cs, so reading it here means a release can never ship an MSI
-        # that claims the previous version (which is exactly what happened with 1.9.3).
+        # that claims the previous version.
         $assemblyInfo = Get-Content (Join-Path $root "src\DeskCanvas\AssemblyInfo.cs") -Raw
         $appVerMatch = [regex]::Match($assemblyInfo, 'AssemblyVersion\("([0-9\.]+)"\)')
         if ($appVerMatch.Success -and $appVerMatch.Groups[1].Value -ne $wxsVer) {
@@ -352,7 +351,7 @@ try {
             "win-arm64" { "arm64" }
             default { "x64" }
         }
-        wix build (Join-Path $root "installer\Package.wxs") -arch $arch -ext WixToolset.UI.wixext -out $msiOut
+        wix build (Join-Path $root "installer\Package.wxs") -arch $arch -d "MyRuntime=$Runtime" -ext WixToolset.UI.wixext -out $msiOut
         if ($LASTEXITCODE -ne 0) { throw "WiX build failed (exit code $LASTEXITCODE)" }
         Write-Host "==> MSI created: $msiOut ($([math]::Round((Get-Item $msiOut).Length / 1MB, 1)) MB)" -ForegroundColor Green
     }

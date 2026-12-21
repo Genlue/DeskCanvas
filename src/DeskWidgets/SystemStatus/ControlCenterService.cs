@@ -16,22 +16,41 @@ public sealed class ControlSnapshot
     private static bool IsZh =>
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
 
-    public double Brightness { get; init; } = 75;
-    public bool BrightnessSupported { get; init; } = true;
-    public double Volume { get; init; } = 50;
+    public double Brightness { get; init; } = 0;
+    public bool BrightnessSupported { get; init; }
+    public double? Volume { get; init; }
     public bool IsMuted { get; init; }
     public double MicVolume { get; init; } = 100;
     public bool IsMicMuted { get; init; }
     public bool HasMicrophone { get; init; } = true;
     public IReadOnlyList<AudioDeviceInfo> AudioDevices { get; init; } = [];
     public string CurrentAudioName { get; init; } = IsZh ? "扬声器" : "Speakers";
-    public bool IsWifiEnabled { get; init; } = true;
-    public bool IsWifiConnected { get; init; } = true;
-    public string WifiSubtitle { get; init; } = IsZh ? "已连接" : "Connected";
+    public bool IsWifiEnabled { get; init; }
+    public bool IsWifiConnected { get; init; }
+    public string WifiSubtitle { get; init; } = IsZh ? "检测中…" : "Checking…";
     public bool IsBluetoothEnabled { get; init; }
-    public string BluetoothSubtitle { get; init; } = IsZh ? "已关闭" : "Off";
-    public bool IsSystemDarkMode { get; init; } = true;
-    public bool AreDesktopIconsVisible { get; init; } = true;
+    public string BluetoothSubtitle { get; init; } = IsZh ? "检测中…" : "Checking…";
+    public bool IsSystemDarkMode { get; init; }
+    public bool AreDesktopIconsVisible { get; init; }
+
+    public static ControlSnapshot CreateEmpty() => new()
+    {
+        Brightness = 0,
+        BrightnessSupported = false,
+        Volume = null,
+        IsMuted = false,
+        MicVolume = 0,
+        IsMicMuted = true,
+        HasMicrophone = false,
+        CurrentAudioName = IsZh ? "检测中…" : "Checking…",
+        IsWifiEnabled = false,
+        IsWifiConnected = false,
+        WifiSubtitle = IsZh ? "检测中…" : "Checking…",
+        IsBluetoothEnabled = false,
+        BluetoothSubtitle = IsZh ? "检测中…" : "Checking…",
+        IsSystemDarkMode = true,
+        AreDesktopIconsVisible = true,
+    };
 
     public static ControlSnapshot CreatePreview() => new()
     {
@@ -61,15 +80,18 @@ public sealed class ControlCenterService
     private static bool IsZh =>
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
 
-    private double cachedBrightness = 80;
-    private bool brightnessSupported = true;
+    private double cachedBrightness;
+    private bool brightnessSupported;
     private int pendingBrightness = -1;
     private int brightnessWorkerRunning;
     private DateTime lastBrightnessPollUtc = DateTime.MinValue;
 
-    private bool cachedWifiEnabled = true;
-    private bool cachedWifiConnected = true;
-    private string cachedWifiSubtitle = "Wi-Fi";
+    private int pendingVolume = -1;
+    private int volumeWorkerRunning;
+
+    private bool cachedWifiEnabled;
+    private bool cachedWifiConnected;
+    private string cachedWifiSubtitle = IsZh ? "检测中…" : "Checking…";
     private bool cachedBluetoothEnabled;
     private string cachedBluetoothSubtitle = IsZh ? "已关闭" : "Off";
     private DateTime lastRadioPollUtc = DateTime.MinValue;
@@ -118,12 +140,12 @@ public sealed class ControlCenterService
         };
     }
 
-    public (double VolumePercent, bool IsMuted) GetMasterVolumeAndMute()
+    public (double? VolumePercent, bool IsMuted) GetMasterVolumeAndMute()
     {
         try
         {
             var ep = GetAudioEndpointVolume(EDataFlow.eRender, ERole.eMultimedia);
-            if (ep == null) return (50, false);
+            if (ep == null) return (null, false);
             try
             {
                 ep.GetMasterVolumeLevelScalar(out float level);
@@ -137,11 +159,37 @@ public sealed class ControlCenterService
         }
         catch
         {
-            return (50, false);
+            return (null, false);
         }
     }
 
     public void SetMasterVolume(double percent)
+    {
+        int clamped = (int)Math.Round(Math.Clamp(percent, 0, 100));
+        Interlocked.Exchange(ref pendingVolume, clamped);
+
+        if (Interlocked.CompareExchange(ref volumeWorkerRunning, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        int target = Interlocked.Exchange(ref pendingVolume, -1);
+                        if (target < 0) break;
+                        ApplyMasterVolumeHardware(target);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref volumeWorkerRunning, 0);
+                }
+            });
+        }
+    }
+
+    private static void ApplyMasterVolumeHardware(int percent)
     {
         try
         {
@@ -482,6 +530,8 @@ public sealed class ControlCenterService
             }
         }
         catch { }
+
+        brightnessSupported = false;
     }
 
     private static void ApplyBrightnessHardware(int targetPercent)

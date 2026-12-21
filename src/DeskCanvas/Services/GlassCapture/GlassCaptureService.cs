@@ -103,6 +103,13 @@ internal sealed class GlassCaptureService : IDisposable
     public bool HasSession { get { lock (gate) return pool != IntPtr.Zero; } }
 
     /// <summary>
+    /// Optional sink invoked on the WGC FrameArrived callback thread as soon as the pool has a new
+    /// frame. The live sampler wires this to its wake latch so it does not wait for the next timer
+    /// pulse; it must stay non-blocking (the callback thread does no capture work).
+    /// </summary>
+    internal Action? FrameArrived { get; set; }
+
+    /// <summary>
     /// The newest region-sized pixels, <b>handed over</b> to the caller, or null when nothing has
     /// been pulled yet. The session forgets them, so the next pull rents a fresh buffer from
     /// <see cref="PatchBitmapPool"/> and no pixels are copied twice.
@@ -343,6 +350,12 @@ internal sealed class GlassCaptureService : IDisposable
                 GlassDiagnostics.Event("[glass-capture] capture session refused");
                 return false;
             }
+
+            // Event-driven wake: the pool calls this the instant a frame is produced, letting the
+            // sampler pull it without waiting for the next timer pulse. Best-effort — if the
+            // registration is refused, the pacer keeps driving the session exactly as before.
+            if (FrameArrived != null && WinRtInterop.AddFrameArrived(newPool, () => FrameArrived?.Invoke()))
+                GlassDiagnostics.Event("[glass-capture] FrameArrived wake registered");
 
             WinRtInterop.SetCursorCaptureEnabled(newSession, false);
 

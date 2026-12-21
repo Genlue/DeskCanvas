@@ -120,7 +120,6 @@ pub fn RemindersPage() -> impl IntoView {
         let due_raw = edit_due.get_untracked().trim().to_string();
         let due_val = if due_raw.is_empty() { None } else { Some(due_raw) };
         let priority = edit_priority.get_untracked();
-        editing_item.set(None);
 
         spawn_local(async move {
             match ipc_call::<RemindersSnapshotDto>(
@@ -142,6 +141,7 @@ pub fn RemindersPage() -> impl IntoView {
             {
                 Ok(res) => {
                     snap.set(res);
+                    editing_item.set(None);
                     toast_with("已保存修改", Tone::Success, None);
                 }
                 Err(e) => {
@@ -178,10 +178,6 @@ pub fn RemindersPage() -> impl IntoView {
         let flagged = view == "smart:flagged";
         let priority = new_priority.get_untracked();
 
-        new_title.set(String::new());
-        new_due.set(String::new());
-        new_priority.set(0);
-
         spawn_local(async move {
             match ipc_call::<RemindersSnapshotDto>(
                 "reminders.upsert",
@@ -199,7 +195,12 @@ pub fn RemindersPage() -> impl IntoView {
             )
             .await
             {
-                Ok(res) => snap.set(res),
+                Ok(res) => {
+                    snap.set(res);
+                    new_title.set(String::new());
+                    new_due.set(String::new());
+                    new_priority.set(0);
+                }
                 Err(e) => {
                     toast_with(format!("添加失败：{e}"), Tone::Danger, None);
                 }
@@ -241,8 +242,6 @@ pub fn RemindersPage() -> impl IntoView {
             return;
         }
         let color = new_list_color.get_untracked();
-        new_list_name.set(String::new());
-        adding_list.set(false);
         spawn_local(async move {
             match ipc_call::<RemindersSnapshotDto>(
                 "reminders.addList",
@@ -250,15 +249,17 @@ pub fn RemindersPage() -> impl IntoView {
             )
             .await
             {
-                Ok(res) => snap.set(res),
+                Ok(res) => {
+                    snap.set(res);
+                    new_list_name.set(String::new());
+                    adding_list.set(false);
+                }
                 Err(e) => {
                     toast_with(format!("创建列表失败：{e}"), Tone::Danger, None);
                 }
             }
         });
     });
-
-    let today_str = today_iso();
 
     let counts = Memo::new(move |_| {
         let s = snap.get();
@@ -458,14 +459,22 @@ pub fn RemindersPage() -> impl IntoView {
                             let lid = l.id.clone();
                             let key_sel = format!("list:{lid}");
                             let key_click = key_sel.clone();
+                            let dot_color = if l.color.trim().is_empty() { "#007AFF".to_string() } else { l.color.clone() };
                             let count = s.items.iter().filter(|i| !i.is_completed && i.list_id == lid).count();
                             view! {
-                                <NavItem
-                                    label=format!("{}（{count}）", l.name)
-                                    icon=IconName::SQUARE_CHECK
-                                    selected=Signal::derive(move || active_view.get() == key_sel)
-                                    on_click=Callback::new(move |_| active_view.set(key_click.clone()))
-                                />
+                                <button
+                                    type="button"
+                                    class="dc-folder-row"
+                                    style=move || if active_view.get() == key_sel {
+                                        "background:color-mix(in srgb, var(--accent) 16%, transparent);color:var(--accent);font-weight:600;"
+                                    } else {
+                                        ""
+                                    }
+                                    on:click=move |_| active_view.set(key_click.clone())
+                                >
+                                    <span class="dc-color-dot" style=format!("background:{dot_color};") />
+                                    <span class="dc-folder-name">{format!("{}（{count}）", l.name)}</span>
+                                </button>
                             }
                         }).collect_view()
                     }}
@@ -674,7 +683,7 @@ pub fn RemindersPage() -> impl IntoView {
                                     }
                                     .into_any();
                                 }
-                                let today = today_str.clone();
+                                let today = today_iso();
                                 items
                                     .into_iter()
                                     .map(|item| {

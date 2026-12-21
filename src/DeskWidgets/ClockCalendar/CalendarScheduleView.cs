@@ -85,9 +85,14 @@ public sealed class CalendarScheduleView : FixedWidgetBase<CalendarModel>
 
     private async Task ReloadEventsAsync()
     {
-        loadCts?.Cancel();
+        var prev = loadCts;
         loadCts = new CancellationTokenSource();
         var ct = loadCts.Token;
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
         var today = DateTime.Today;
         try
         {

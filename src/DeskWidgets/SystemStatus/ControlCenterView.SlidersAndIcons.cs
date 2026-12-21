@@ -18,11 +18,12 @@ namespace DeskWidgets.Views;
 public sealed partial class ControlCenterView
 {
     private void DrawHorizontalSlider(
-        DrawingContext ctx, Rect rect, ControlItemType type, ControlTileShape shape, double value, bool muted,
+        DrawingContext ctx, Rect rect, ControlItemType type, ControlTileShape shape, double value, bool muted, bool supported,
         double radius, double iconScale, VisualMode mode, Color fgColor, bool showPercent)
     {
-        var isHovered = hoveredZone?.ItemType == type;
-        var pct = muted ? 0.0 : Math.Clamp(value, 0.0, 100.0);
+        var isHovered = supported && hoveredZone?.ItemType == type;
+        var pct = (!supported || muted) ? 0.0 : Math.Clamp(value, 0.0, 100.0);
+        var dimAlpha = supported ? 1.0 : 0.45;
 
         // Capsule mode: full-height pill slider aligned pixel-for-pixel with adjacent tiles, flat progress edge
         if (shape == ControlTileShape.Capsule)
@@ -31,8 +32,11 @@ public sealed partial class ControlCenterView
             var barH = barRect.Height;
             var barR = barH * 0.5;
 
-            var leadZone = new Rect(barRect.X, barRect.Y, Math.Min(barH, barRect.Width * 0.4), barH);
-            hitZones.Add(new HitZone(barRect, type, HitKind.Slider, IsVerticalSlider: false, LeadingIconRect: leadZone));
+            if (supported)
+            {
+                var leadZone = new Rect(barRect.X, barRect.Y, Math.Min(barH, barRect.Width * 0.4), barH);
+                hitZones.Add(new HitZone(barRect, type, HitKind.Slider, IsVerticalSlider: false, LeadingIconRect: leadZone));
+            }
 
             var troughColor = mode == VisualMode.FullColor
                 ? Color.FromArgb(isHovered ? (byte)0x48 : (byte)0x38, 0x00, 0x00, 0x00)
@@ -58,24 +62,25 @@ public sealed partial class ControlCenterView
             var iconCenter = new Point(barRect.X + barR * 0.92, barRect.Center.Y);
             var iconSize = Math.Clamp(barH * 0.40 * iconScale, 16.0, 24.0);
             var iconOnFill = fillW >= (iconCenter.X - barRect.X) + iconSize * 0.15;
-            var iconColor = iconOnFill ? Color.Parse("#2C2C2E") : WidgetHelper.WithAlpha(fgColor, 0.90);
-            DrawControlIcon(ctx, type, iconCenter, iconSize, new SolidColorBrush(iconColor), !muted, value);
+            var iconColor = iconOnFill ? Color.Parse("#2C2C2E") : WidgetHelper.WithAlpha(fgColor, 0.90 * dimAlpha);
+            DrawControlIcon(ctx, type, iconCenter, iconSize, new SolidColorBrush(iconColor), !muted && supported, value);
 
             if (showPercent && barRect.Width >= 100)
             {
+                var pctLabel = supported ? $"{(int)Math.Round(pct)}%" : "--";
                 var pctFt = new FormattedText(
-                    $"{(int)Math.Round(pct)}%",
+                    pctLabel,
                     CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight,
                     new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
                     Math.Clamp(barH * 0.24, 11.0, 13.5),
-                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.78)));
+                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.78 * dimAlpha)));
                 var pctX = barRect.Right - pctFt.Width - Math.Clamp(barR * 0.58, 12.0, 20.0);
                 var pctOnFill = fillW >= (pctX - barRect.X) + pctFt.Width * 0.45;
                 if (pctOnFill)
                 {
                     pctFt = new FormattedText(
-                        $"{(int)Math.Round(pct)}%",
+                        pctLabel,
                         CultureInfo.InvariantCulture,
                         FlowDirection.LeftToRight,
                         new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),
@@ -122,19 +127,22 @@ public sealed partial class ControlCenterView
             if (showPercent)
             {
                 var pctFt = new FormattedText(
-                    $"{(int)Math.Round(pct)}%",
+                    supported ? $"{(int)Math.Round(pct)}%" : "--",
                     CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight,
                     new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.Medium),
                     Math.Clamp(modRect.Height * 0.155, 10.5, 12.5),
-                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.62)));
+                    new SolidColorBrush(WidgetHelper.WithAlpha(fgColor, 0.62 * dimAlpha)));
                 ctx.DrawText(pctFt, new Point(trackRect.Right - pctFt.Width - 1.0, hdrY + (hdrFt.Height - pctFt.Height) * 0.5));
             }
         }
 
-        var hitB = new Rect(trackRect.X, modRect.Y, trackRect.Width, modRect.Height);
-        var leadZ = new Rect(trackRect.X, trackRect.Y - 4, trackH + 6, trackH + 8);
-        hitZones.Add(new HitZone(hitB, type, HitKind.Slider, IsVerticalSlider: false, LeadingIconRect: leadZ));
+        if (supported)
+        {
+            var hitB = new Rect(trackRect.X, modRect.Y, trackRect.Width, modRect.Height);
+            var leadZ = new Rect(trackRect.X, trackRect.Y - 4, trackH + 6, trackH + 8);
+            hitZones.Add(new HitZone(hitB, type, HitKind.Slider, IsVerticalSlider: false, LeadingIconRect: leadZ));
+        }
 
         var troughCol = mode == VisualMode.FullColor
             ? Color.FromArgb(0x3C, 0x00, 0x00, 0x00)
@@ -160,24 +168,28 @@ public sealed partial class ControlCenterView
         var ic = new Point(trackRect.X + trackR, trackRect.Center.Y);
         var iSize = Math.Clamp(trackH * 0.58 * iconScale, 13.0, 18.0);
         var onFill = fw >= trackR + iSize * 0.15;
-        var col = onFill ? Color.Parse("#2C2C2E") : WidgetHelper.WithAlpha(fgColor, 0.86);
-        DrawControlIcon(ctx, type, ic, iSize, new SolidColorBrush(col), !muted, value);
+        var col = onFill ? Color.Parse("#2C2C2E") : WidgetHelper.WithAlpha(fgColor, 0.86 * dimAlpha);
+        DrawControlIcon(ctx, type, ic, iSize, new SolidColorBrush(col), !muted && supported, value);
     }
 
     private void DrawVerticalSlider(
-        DrawingContext ctx, Rect rect, ControlItemType type, ControlTileShape shape, double value, bool muted,
+        DrawingContext ctx, Rect rect, ControlItemType type, ControlTileShape shape, double value, bool muted, bool supported,
         double radius, double iconScale, VisualMode mode, Color fgColor, bool showPercent)
     {
         var modRect = ResolveShapeRect(rect, shape, out var modRadius, out var isPureCircle, radius);
-        var leadZone = new Rect(modRect.X, modRect.Bottom - Math.Min(modRect.Width, modRect.Height * 0.36), modRect.Width, Math.Min(modRect.Width, modRect.Height * 0.36));
-        hitZones.Add(new HitZone(modRect, type, HitKind.Slider, IsVerticalSlider: true, LeadingIconRect: leadZone));
+        if (supported)
+        {
+            var leadZone = new Rect(modRect.X, modRect.Bottom - Math.Min(modRect.Width, modRect.Height * 0.36), modRect.Width, Math.Min(modRect.Width, modRect.Height * 0.36));
+            hitZones.Add(new HitZone(modRect, type, HitKind.Slider, IsVerticalSlider: true, LeadingIconRect: leadZone));
+        }
 
+        var dimAlpha = supported ? 1.0 : 0.45;
         var trackColor = mode == VisualMode.FullColor
             ? Color.FromArgb(0x38, 0x00, 0x00, 0x00)
             : WidgetHelper.WithAlpha(fgColor, 0.14);
         DrawGlassModule(ctx, modRect, modRadius, isPureCircle, trackColor, fgColor, false);
 
-        var pct = muted ? 0.0 : Math.Clamp(value, 0.0, 100.0);
+        var pct = (!supported || muted) ? 0.0 : Math.Clamp(value, 0.0, 100.0);
         var fillH = pct <= 0 ? 0.0 : modRect.Height * (pct / 100.0);
         fillH = Math.Min(fillH, modRect.Height);
 
@@ -202,18 +214,18 @@ public sealed partial class ControlCenterView
         var iconOnFill = (modRect.Bottom - iconY) <= fillH - 4.0;
         var iconColor = iconOnFill
             ? Color.Parse("#2C2C2E")
-            : WidgetHelper.WithAlpha(fgColor, 0.90);
+            : WidgetHelper.WithAlpha(fgColor, 0.90 * dimAlpha);
         var iconSize = Math.Clamp(minDim * 0.38 * iconScale, 16, 32);
-        DrawControlIcon(ctx, type, new Point(modRect.Center.X, iconY), iconSize, new SolidColorBrush(iconColor), !muted, value);
+        DrawControlIcon(ctx, type, new Point(modRect.Center.X, iconY), iconSize, new SolidColorBrush(iconColor), !muted && supported, value);
 
         if (showPercent && isTall)
         {
             var fontSize = Math.Clamp(modRect.Width * 0.18, 11.0, 13.5);
             var pctColor = fillH >= modRect.Height - 28
                 ? Color.Parse("#2C2C2E")
-                : WidgetHelper.WithAlpha(fgColor, 0.82);
+                : WidgetHelper.WithAlpha(fgColor, 0.82 * dimAlpha);
             var ft = new FormattedText(
-                $"{(int)Math.Round(pct)}%",
+                supported ? $"{(int)Math.Round(pct)}%" : "--",
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 new Typeface(WidgetHelper.AppleFont, FontStyle.Normal, FontWeight.SemiBold),

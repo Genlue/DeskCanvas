@@ -96,13 +96,22 @@ pub fn GalleryPage(
                         size=Size::Sm
                         on_click=Callback::new(move |_| {
                             spawn_local(async move {
-                                if let Ok(cat) = ipc_call::<GalleryCatalogResult>("gallery.list", serde_json::json!({})).await {
-                                    catalog.set(cat);
+                                let cat_res = ipc_call::<GalleryCatalogResult>("gallery.list", serde_json::json!({})).await;
+                                let sc_res = ipc_call::<ScreensListResult>("screens.refresh", serde_json::json!({})).await;
+                                let mut errs = Vec::new();
+                                match cat_res {
+                                    Ok(cat) => catalog.set(cat),
+                                    Err(e) => errs.push(format!("组件库：{e}")),
                                 }
-                                if let Ok(sc) = ipc_call::<ScreensListResult>("screens.refresh", serde_json::json!({})).await {
-                                    screens.set(sc);
+                                match sc_res {
+                                    Ok(sc) => screens.set(sc),
+                                    Err(e) => errs.push(format!("显示器：{e}")),
                                 }
-                                toast_with("组件库与显示器状态已刷新", Tone::Info, None);
+                                if errs.is_empty() {
+                                    toast_with("组件库与显示器状态已刷新", Tone::Info, None);
+                                } else {
+                                    toast_with(format!("刷新失败（{}）", errs.join("；")), Tone::Danger, None);
+                                }
                             });
                         })
                     />

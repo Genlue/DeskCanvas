@@ -73,7 +73,7 @@ public sealed class CalendarMonthView : FixedWidgetBase<CalendarModel>
         var accentColor = mode == VisualMode.FullColor ? WidgetHelper.FullColorAccentRed(isDark) : monoFg;
         var dayColor = mode == VisualMode.FullColor ? WidgetHelper.FullColorPrimaryInk(isDark) : monoFg;
         var weekendColor = mode == VisualMode.FullColor
-            ? (isDark ? Color.Parse("#8E8E93") : Color.Parse("#8E8E93"))
+            ? Color.Parse("#8E8E93")
             : WidgetHelper.WithAlpha(monoFg, 0.56);
         var sepColor = mode == VisualMode.FullColor
             ? (isDark ? Color.Parse("#3A3A3C") : Color.Parse("#D8D8DC"))

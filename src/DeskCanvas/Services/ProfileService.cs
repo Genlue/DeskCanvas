@@ -283,10 +283,13 @@ public class ProfileService
                         if (settings != null)
                         {
                             settings = settings with { ActiveProfile = name };
-                            File.WriteAllText(newSettingsFile, JsonSerializer.Serialize(settings));
+                            File.WriteAllText(newSettingsFile, AppSettingsProvider.ToFileJson(settings));
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[ProfileService] CreateProfile failed to update ActiveProfile in '{newSettingsFile}': {ex.Message}");
+                    }
                 }
             }
             else
@@ -385,7 +388,8 @@ public class ProfileService
             HttpProxy = current.HttpProxy, // the file form (ProxyAutoDetect) is derived on write
             ShowTrayIcon = current.ShowTrayIcon,
             TitleBarStyle = current.TitleBarStyle,
-            TitleBarSize = current.TitleBarSize
+            TitleBarSize = current.TitleBarSize,
+            HasCompletedOnboarding = current.HasCompletedOnboarding
         };
     }
 
@@ -438,10 +442,13 @@ public class ProfileService
                     if (settings != null)
                     {
                         settings = settings with { ActiveProfile = newName };
-                        File.WriteAllText(settingsFile, JsonSerializer.Serialize(settings));
+                        File.WriteAllText(settingsFile, AppSettingsProvider.ToFileJson(settings));
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[ProfileService] RenameProfile failed to update ActiveProfile in '{settingsFile}': {ex.Message}");
+                }
             }
 
             if (isActive)
@@ -524,10 +531,13 @@ public class ProfileService
                     if (settings != null)
                     {
                         settings = settings with { ActiveProfile = newName };
-                        File.WriteAllText(settingsFile, JsonSerializer.Serialize(settings));
+                        File.WriteAllText(settingsFile, AppSettingsProvider.ToFileJson(settings));
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[ProfileService] DuplicateProfile failed to update ActiveProfile in '{settingsFile}': {ex.Message}");
+                }
             }
 
             ProfilesListChanged?.Invoke(this, EventArgs.Empty);
@@ -598,7 +608,7 @@ public class ProfileService
             var json = File.ReadAllText(sourceFilePath);
             var backup = BackupService.Parse(json);
             backup = backup with { AppSettings = backup.AppSettings with { ActiveProfile = targetName } };
-            File.WriteAllText(Path.Combine(targetPath, Const.AppSettingsFileName), JsonSerializer.Serialize(backup.AppSettings));
+            File.WriteAllText(Path.Combine(targetPath, Const.AppSettingsFileName), AppSettingsProvider.ToFileJson(backup.AppSettings));
             File.WriteAllText(Path.Combine(targetPath, Const.LayoutFileName), JsonSerializer.Serialize(backup.Screens));
         }
 

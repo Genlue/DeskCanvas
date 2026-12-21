@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{LogicalPosition, LogicalSize, Manager, State, WindowEvent};
 
 const PIPE_PATH: &str = r"\\.\pipe\DeskCanvas.GlassUi.v1";
+static NEXT_IPC_ID: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(windows)]
 #[link(name = "shell32")]
@@ -93,6 +94,7 @@ fn apply_process_app_user_model_id(launch: &LaunchContext) {
         },
         "widget-settings" => "DeskCanvas.WidgetSettings",
         "context-menu" => "DeskCanvas.ContextMenu",
+        "onboarding" => "DeskCanvas.Onboarding",
         _ => "DeskCanvas.Settings",
     };
     let wide: Vec<u16> = app_id.encode_utf16().chain(std::iter::once(0)).collect();
@@ -211,42 +213,47 @@ fn get_launch_context(state: State<'_, LaunchContext>) -> LaunchContext {
 }
 
 #[tauri::command]
-fn ipc_call(method: String, params: Option<Value>) -> Result<Value, String> {
-    let mut pipe = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(PIPE_PATH)
-        .map_err(|e| format!("无法连接到 DeskCanvas 宿主进程 ({PIPE_PATH}): {e}"))?;
+async fn ipc_call(method: String, params: Option<Value>) -> Result<Value, String> {
+    let req_id = NEXT_IPC_ID.fetch_add(1, Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut pipe = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(PIPE_PATH)
+            .map_err(|e| format!("无法连接到 DeskCanvas 宿主进程 ({PIPE_PATH}): {e}"))?;
 
-    let req = json!({
-        "id": "1",
-        "method": method,
-        "params": params.unwrap_or_else(|| json!({})),
-    });
+        let req = json!({
+            "id": req_id.to_string(),
+            "method": method,
+            "params": params.unwrap_or_else(|| json!({})),
+        });
 
-    let payload = format!("{}\n", req);
-    pipe.write_all(payload.as_bytes())
-        .and_then(|_| pipe.flush())
-        .map_err(|e| format!("IPC 发送失败: {e}"))?;
+        let payload = format!("{}\n", req);
+        pipe.write_all(payload.as_bytes())
+            .and_then(|_| pipe.flush())
+            .map_err(|e| format!("IPC 发送失败: {e}"))?;
 
-    let mut reader = BufReader::new(pipe);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("IPC 读取失败: {e}"))?;
+        let mut reader = BufReader::new(pipe);
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("IPC 读取失败: {e}"))?;
 
-    let resp: Value =
-        serde_json::from_str(line.trim()).map_err(|e| format!("IPC JSON 解析失败: {e}"))?;
+        let resp: Value =
+            serde_json::from_str(line.trim()).map_err(|e| format!("IPC JSON 解析失败: {e}"))?;
 
-    if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-    } else {
-        Err(resp
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("未知宿主错误")
-            .to_string())
-    }
+        if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+            Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+        } else {
+            Err(resp
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未知宿主错误")
+                .to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("IPC 后台任务异常: {e}"))?
 }
 
 #[tauri::command]
@@ -273,8 +280,11 @@ fn window_resize(
     height: f64,
 ) {
     if let Some(win) = app.get_webview_window("main") {
-        let w = width.clamp(220.0, 420.0);
-        let mut h = height.clamp(120.0, 820.0);
+        let (w, mut h) = if launch.mode == "context-menu" {
+            (width.clamp(220.0, 420.0), height.clamp(120.0, 820.0))
+        } else {
+            (width.max(320.0), height.max(240.0))
+        };
 
         if launch.mode == "context-menu" {
             if let Ok(Some(mon)) = win.current_monitor() {
@@ -374,6 +384,15 @@ fn main() {
                         if let (Some(x), Some(y)) = (launch_for_setup.x, launch_for_setup.y) {
                             let _ = win.set_position(LogicalPosition::new(x as f64, y as f64));
                         }
+                    }
+                    "onboarding" => {
+                        let _ = win.set_decorations(false);
+                        let _ = win.set_shadow(true);
+                        let _ = win.set_resizable(true);
+                        let _ = win.set_title("欢迎使用 DeskCanvas 5.0");
+                        let _ = win.set_size(LogicalSize::new(860.0, 620.0));
+                        let _ = win.set_min_size(Some(LogicalSize::new(740.0, 540.0)));
+                        let _ = win.center();
                     }
                     "widget-settings" => {
                         let _ = win.set_shadow(true);

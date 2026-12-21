@@ -53,20 +53,27 @@ public sealed class DailyWeatherView : WeatherWidgetBase
         WeatherForecastView.DrawShadowedText(context, cityFt, new Point(pad, pad), mode);
         WeatherForecastView.DrawLocationArrow(context, new Point(pad + cityFt.Width + 4, pad + 3.5), 9.0, primaryBrush);
 
-        var tempFt = WeatherForecastView.MakeText($"{snapshot.CurrentTemp}°", 36.0, FontWeight.Light, primaryBrush);
+        var unavail = snapshot.IsUnavailable;
+        var tempFt = WeatherForecastView.MakeText(unavail ? "--°" : $"{snapshot.CurrentTemp}°", 36.0, FontWeight.Light, primaryBrush);
         WeatherForecastView.DrawShadowedText(context, tempFt, new Point(pad - 1, pad + 16), mode);
 
         var rightX = w - pad;
         WeatherForecastView.DrawWeatherGlyph(context, snapshot.CurrentGlyph, new Point(rightX - 11, pad + 8), 16, mode, primaryColor);
 
-        var hiFt = WeatherForecastView.MakeText($"{snapshot.TodayHigh}°", 12.5, FontWeight.SemiBold, primaryBrush);
+        var hiFt = WeatherForecastView.MakeText(unavail ? "--°" : $"{snapshot.TodayHigh}°", 12.5, FontWeight.SemiBold, primaryBrush);
         WeatherForecastView.DrawShadowedText(context, hiFt, new Point(rightX - hiFt.Width, pad + 21), mode);
 
-        var loFt = WeatherForecastView.MakeText($"{snapshot.TodayLow}°", 12.0, FontWeight.Medium, secondaryBrush);
+        var loFt = WeatherForecastView.MakeText(unavail ? "--°" : $"{snapshot.TodayLow}°", 12.0, FontWeight.Medium, secondaryBrush);
         WeatherForecastView.DrawShadowedText(context, loFt, new Point(rightX - loFt.Width, pad + 37), mode);
 
         var listTop = pad + 64;
         var rows = Math.Min(4, snapshot.Daily.Count);
+        if (rows == 0)
+        {
+            var msgFt = WeatherForecastView.MakeText(snapshot.ErrorMessage ?? "暂无数据", 12.0, FontWeight.Medium, secondaryBrush);
+            WeatherForecastView.DrawShadowedText(context, msgFt, new Point(pad, listTop + 8), mode);
+            return;
+        }
         var availH = Math.Max(40, h - listTop - pad);
         var rowH = availH / Math.Max(1, rows);
 

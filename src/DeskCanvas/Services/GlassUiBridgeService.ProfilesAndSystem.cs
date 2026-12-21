@@ -77,7 +77,7 @@ public sealed partial class GlassUiBridgeService
         var ok = false;
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            ok = profileService.CreateProfile(newName, copyCurrent: string.Equals(sourceName, profileService.GetActiveProfile(), StringComparison.OrdinalIgnoreCase));
+            ok = profileService.DuplicateProfile(sourceName, newName);
         });
 
         return BuildProfilesList().Also(o => o["duplicated"] = ok);
@@ -156,7 +156,7 @@ public sealed partial class GlassUiBridgeService
         return new JsonObject { ["refreshed"] = true };
     }
 
-    private static readonly System.Net.Http.HttpClient RegionHttp = new()
+    private static readonly System.Net.Http.HttpClient RegionHttp = new(DeskCanvas.Core.Services.ProxySettings.CreateHandler())
     {
         Timeout = TimeSpan.FromSeconds(10),
     };
@@ -236,7 +236,7 @@ public sealed partial class GlassUiBridgeService
             "releases" => baseUpdate,
             "repo" => repoRoot,
             "issues" => repoRoot.TrimEnd('/') + "/issues",
-            "upstream" => repoRoot.Replace("Genlue/DeskCanvas", "creewick/uWidgets", StringComparison.OrdinalIgnoreCase),
+            "upstream" => "https://github.com/creewick/uWidgets",
             _ => urlOrKind,
         };
         if (string.IsNullOrWhiteSpace(target) || (!target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))

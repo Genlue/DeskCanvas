@@ -234,7 +234,7 @@ internal static class MoonHelper
     private static readonly DateTime KnownNewMoonUtc = new(2000, 1, 6, 18, 14, 0, DateTimeKind.Utc);
     private static readonly ConcurrentDictionary<string, WriteableBitmap> BitmapCache = new();
 
-    public static MoonPhaseInfo ComputeForDate(DateTime localDate, double latitude = 30.8, double longitude = 103.9)
+    public static MoonPhaseInfo ComputeForDate(DateTime localDate, double latitude = 0.0, double longitude = 0.0)
     {
         var utc = localDate.Kind == DateTimeKind.Utc ? localDate : localDate.ToUniversalTime();
         var daysSince = (utc - KnownNewMoonUtc).TotalDays;
@@ -287,7 +287,24 @@ internal static class MoonHelper
         var cacheKey = $"{size}_{qPhase}_{tintKey}";
 
         if (BitmapCache.Count > 240)
-            BitmapCache.Clear();
+        {
+            var evicted = new List<WriteableBitmap>();
+            foreach (var key in BitmapCache.Keys.ToList())
+            {
+                if (BitmapCache.TryRemove(key, out var oldBmp))
+                    evicted.Add(oldBmp);
+            }
+            if (evicted.Count > 0)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    foreach (var bmp in evicted)
+                    {
+                        try { bmp.Dispose(); } catch { }
+                    }
+                }, Avalonia.Threading.DispatcherPriority.Background);
+            }
+        }
 
         return BitmapCache.GetOrAdd(cacheKey, _ => BuildMoonBitmap(size, qPhase / 72.0, mode, tintColor));
     }

@@ -687,17 +687,7 @@ public class UpdateService
 
         Process.Start(startInfo);
 
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            {
-                desktop.Shutdown();
-            }
-            else
-            {
-                Environment.Exit(0);
-            }
-        });
+        Dispatcher.UIThread.Post(AppShutdown.Request);
     }
 
     /// <summary>

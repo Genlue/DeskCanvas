@@ -22,10 +22,10 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
 
     private MultiDashboardModel model => Model;
     private bool disposed => IsDisposed;
-    private readonly string owner = $"macos-multidashboard-{Guid.NewGuid():N}";
+    private readonly string owner = $"multidashboard-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource lifetime = new();
     private readonly Action tickAction;
-    private readonly double[] percents = new double[4];
+    private readonly double?[] percents = new double?[4];
     private int tickSubscribed;
     private int pollInFlight;
 
@@ -34,7 +34,8 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
     public MultiDashboardView(MultiDashboardModel model, IWidgetSession? session = null)
         : base(model, session)
     {
-        SeedPreviewValues();
+        if (IsPreviewMode)
+            SeedPreviewValues();
         tickAction = TriggerPoll;
     }
 
@@ -46,7 +47,12 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
 
     protected override void OnModelUpdated(MultiDashboardModel previous, MultiDashboardModel current, WidgetLayout layout)
     {
-        SeedPreviewValues();
+        if (IsPreviewMode)
+        {
+            SeedPreviewValues();
+            return;
+        }
+        Array.Clear(percents);
         TriggerPoll();
     }
 
@@ -75,8 +81,8 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
         try
         {
             var slots = new[] { model.GetSlot(0), model.GetSlot(1), model.GetSlot(2), model.GetSlot(3) };
-            var cache = new Dictionary<MetricType, double>(4);
-            var nextValues = new double[4];
+            var cache = new Dictionary<MetricType, double?>(4);
+            var nextValues = new double?[4];
 
             for (var i = 0; i < 4; i++)
             {
@@ -89,7 +95,7 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
                         .AcquireAsync(owner, sysMetric, lifetime.Token)
                         .ConfigureAwait(false);
                     var ratio = lease.Snapshot.Value?.Ratio;
-                    pct = ratio.HasValue ? Math.Clamp(ratio.Value * 100.0, 0.0, 100.0) : percents[i];
+                    pct = ratio.HasValue ? Math.Clamp(ratio.Value * 100.0, 0.0, 100.0) : null;
                     cache[type] = pct;
                 }
                 nextValues[i] = pct;
@@ -165,7 +171,7 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
             var cx = pad + col * cellW + cellW * 0.5;
             var cy = pad + row * cellH + cellH * 0.5;
             var metric = model.GetSlot(i);
-            var pct = (int)Math.Round(Math.Clamp(percents[i], 0, 100));
+            int? pct = percents[i].HasValue ? (int)Math.Round(Math.Clamp(percents[i]!.Value, 0, 100)) : null;
             DrawMetricRing(ctx, new Point(cx, cy), ringRadius, strokeW, metric, pct, mode, fgColor, trackColor);
         }
     }
@@ -188,11 +194,11 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
         {
             var cx = padX + colW * i + colW * 0.5;
             var metric = model.GetSlot(i);
-            var pct = (int)Math.Round(Math.Clamp(percents[i], 0, 100));
+            int? pct = percents[i].HasValue ? (int)Math.Round(Math.Clamp(percents[i]!.Value, 0, 100)) : null;
             DrawMetricRing(ctx, new Point(cx, ringY), ringRadius, strokeW, metric, pct, mode, fgColor, trackColor);
 
             var pctFt = new FormattedText(
-                $"{pct}%",
+                pct.HasValue ? $"{pct.Value}%" : "--",
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 pctTypeface,
@@ -243,16 +249,16 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
             }
 
             var metric = model.GetSlot(i);
-            var pct = (int)Math.Round(Math.Clamp(percents[i], 0, 100));
+            int? pct = percents[i].HasValue ? (int)Math.Round(Math.Clamp(percents[i]!.Value, 0, 100)) : null;
 
-            DrawMetricGlyph(ctx, metric, new Point(padX + 12, cy), 18, fgBrush, pct);
+            DrawMetricGlyph(ctx, metric, new Point(padX + 12, cy), 18, fgBrush, pct ?? 0);
 
             var capX = w - padX - capsuleW;
             var capY = cy - capsuleH * 0.5;
-            DrawCapsuleMeter(ctx, new Rect(capX, capY, capsuleW, capsuleH), metric, pct, mode, fgColor, trackColor);
+            DrawCapsuleMeter(ctx, new Rect(capX, capY, capsuleW, capsuleH), metric, pct ?? 0, mode, fgColor, trackColor);
 
             var pctFt = new FormattedText(
-                $"{pct}%",
+                pct.HasValue ? $"{pct.Value}%" : "--",
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 pctTypeface,
@@ -279,36 +285,39 @@ public sealed class MultiDashboardView : FixedWidgetBase<MultiDashboardModel>
 
     private void DrawMetricRing(
         DrawingContext ctx, Point center, double radius, double strokeW,
-        MetricType metric, int percent, VisualMode mode, Color fgColor, Color trackColor)
+        MetricType metric, int? percent, VisualMode mode, Color fgColor, Color trackColor)
     {
         var trackPen = new Pen(new SolidColorBrush(trackColor), strokeW);
         ctx.DrawEllipse(null, trackPen, center, radius, radius);
 
-        var ringColor = ResolveMetricColor(metric, percent, mode, fgColor);
-        var pct = Math.Clamp(percent, 0, 100);
-        if (pct >= 100)
+        if (percent.HasValue)
         {
-            ctx.DrawEllipse(null, new Pen(new SolidColorBrush(ringColor), strokeW), center, radius, radius);
-        }
-        else if (pct > 0)
-        {
-            var startRad = -Math.PI / 2.0;
-            var sweepRad = (pct / 100.0) * 2.0 * Math.PI;
-            var endRad = startRad + sweepRad;
-            var startPt = new Point(center.X + Math.Cos(startRad) * radius, center.Y + Math.Sin(startRad) * radius);
-            var endPt = new Point(center.X + Math.Cos(endRad) * radius, center.Y + Math.Sin(endRad) * radius);
-
-            var arc = new StreamGeometry();
-            using (var gc = arc.Open())
+            var pct = Math.Clamp(percent.Value, 0, 100);
+            var ringColor = ResolveMetricColor(metric, pct, mode, fgColor);
+            if (pct >= 100)
             {
-                gc.BeginFigure(startPt, false);
-                gc.ArcTo(endPt, new Size(radius, radius), 0, sweepRad > Math.PI, SweepDirection.Clockwise);
-                gc.EndFigure(false);
+                ctx.DrawEllipse(null, new Pen(new SolidColorBrush(ringColor), strokeW), center, radius, radius);
             }
-            ctx.DrawGeometry(null, new Pen(new SolidColorBrush(ringColor), strokeW, lineCap: PenLineCap.Round), arc);
+            else if (pct > 0)
+            {
+                var startRad = -Math.PI / 2.0;
+                var sweepRad = (pct / 100.0) * 2.0 * Math.PI;
+                var endRad = startRad + sweepRad;
+                var startPt = new Point(center.X + Math.Cos(startRad) * radius, center.Y + Math.Sin(startRad) * radius);
+                var endPt = new Point(center.X + Math.Cos(endRad) * radius, center.Y + Math.Sin(endRad) * radius);
+
+                var arc = new StreamGeometry();
+                using (var gc = arc.Open())
+                {
+                    gc.BeginFigure(startPt, false);
+                    gc.ArcTo(endPt, new Size(radius, radius), 0, sweepRad > Math.PI, SweepDirection.Clockwise);
+                    gc.EndFigure(false);
+                }
+                ctx.DrawGeometry(null, new Pen(new SolidColorBrush(ringColor), strokeW, lineCap: PenLineCap.Round), arc);
+            }
         }
 
-        DrawMetricGlyph(ctx, metric, center, radius * 0.92, new SolidColorBrush(fgColor), pct);
+        DrawMetricGlyph(ctx, metric, center, radius * 0.92, new SolidColorBrush(fgColor), percent ?? 0);
     }
 
     private void DrawCapsuleMeter(

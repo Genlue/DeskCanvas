@@ -214,7 +214,7 @@ pub fn CalendarPage() -> impl IntoView {
         let next_y = if m == 12 { y + 1 } else { y };
         let next_m = if m == 12 { 1 } else { m + 1 };
         let start = format_ymd(prev_y, prev_m, 1);
-        let end = format_ymd(next_y, next_m, 28);
+        let end = format_ymd(next_y, next_m, days_in_month(next_y, next_m));
         spawn_local(async move {
             match ipc_call::<EventsResultDto>(
                 "calendar.getEvents",

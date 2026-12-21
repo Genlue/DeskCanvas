@@ -111,14 +111,18 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
         catch { }
     }
 
+    private readonly object reloadLock = new();
     private DateTime lastExternalReloadUtc = DateTime.MinValue;
 
     private void OnExternalHistoryChanged(object sender, FileSystemEventArgs e)
     {
         if (disposed) return;
-        var now = DateTime.UtcNow;
-        if ((now - lastExternalReloadUtc).TotalMilliseconds < 350) return;
-        lastExternalReloadUtc = now;
+        lock (reloadLock)
+        {
+            var now = DateTime.UtcNow;
+            if ((now - lastExternalReloadUtc).TotalMilliseconds < 350) return;
+            lastExternalReloadUtc = now;
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
@@ -160,6 +164,7 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
                 .Where(x => x.Thumbnail != null)
                 .GroupBy(x => x.Id)
                 .ToDictionary(g => g.Key, g => g.First().Thumbnail);
+            var reusedIds = new HashSet<string>(StringComparer.Ordinal);
 
             monitor.History.Clear();
             foreach (var item in diskList)
@@ -167,6 +172,7 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
                 if (existingThumbs.TryGetValue(item.Id, out var thumb))
                 {
                     item.Thumbnail = thumb;
+                    reusedIds.Add(item.Id);
                 }
                 else if (item.Type == ClipboardType.Image && !string.IsNullOrEmpty(item.ImagePath) && File.Exists(item.ImagePath))
                 {
@@ -178,6 +184,14 @@ public sealed class ClipboardView : FixedWidgetBase<ClipboardModel>
                     catch { }
                 }
                 monitor.History.Add(item);
+            }
+
+            foreach (var (id, thumb) in existingThumbs)
+            {
+                if (!reusedIds.Contains(id))
+                {
+                    try { thumb?.Dispose(); } catch { }
+                }
             }
         }
         catch { }

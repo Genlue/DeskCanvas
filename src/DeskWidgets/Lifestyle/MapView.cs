@@ -101,7 +101,13 @@ public sealed class MapView : FixedWidgetBase<MapModel>
             isDragging = true;
             movedDuringDrag = false;
             dragStartPos = pos;
-            (dragStartWorldX, dragStartWorldY) = MapTileService.LatLonToWorldPixels(viewLat, viewLon, viewZoom);
+            var effectiveProvider = WidgetHelper.ResolveVisualMode(this) == VisualMode.ClearDimmed
+                ? "AppleDark"
+                : MapTileService.NormalizeProvider(model.Provider);
+            var (startLat, startLon) = MapTileService.UsesGcj02(effectiveProvider)
+                ? MapTileService.Wgs84ToGcj02(viewLat, viewLon)
+                : (viewLat, viewLon);
+            (dragStartWorldX, dragStartWorldY) = MapTileService.LatLonToWorldPixels(startLat, startLon, viewZoom);
             e.Pointer.Capture(this);
             e.Handled = true;
         }
@@ -120,7 +126,13 @@ public sealed class MapView : FixedWidgetBase<MapModel>
 
         if (movedDuringDrag)
         {
-            (viewLat, viewLon) = MapTileService.WorldPixelsToLatLon(dragStartWorldX - dx, dragStartWorldY - dy, viewZoom);
+            var (newLat, newLon) = MapTileService.WorldPixelsToLatLon(dragStartWorldX - dx, dragStartWorldY - dy, viewZoom);
+            var effectiveProvider = WidgetHelper.ResolveVisualMode(this) == VisualMode.ClearDimmed
+                ? "AppleDark"
+                : MapTileService.NormalizeProvider(model.Provider);
+            (viewLat, viewLon) = MapTileService.UsesGcj02(effectiveProvider)
+                ? MapTileService.Gcj02ToWgs84(newLat, newLon)
+                : (newLat, newLon);
             InvalidateVisual();
         }
     }
@@ -143,7 +155,7 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         var isDouble = (now - lastClickUtc).TotalMilliseconds <= 360;
         lastClickUtc = now;
 
-        if (isDouble || (model.ShowInfoPill && infoPillRect.Contains(pos) && isDouble))
+        if (isDouble)
         {
             OpenExternalMap();
             e.Handled = true;
@@ -167,10 +179,12 @@ public sealed class MapView : FixedWidgetBase<MapModel>
     {
         try
         {
-            var latStr = viewLat.ToString("F6", CultureInfo.InvariantCulture);
-            var lonStr = viewLon.ToString("F6", CultureInfo.InvariantCulture);
+            var useGcj = MapTileService.UsesGcj02(model.Provider);
+            var (extLat, extLon) = useGcj ? MapTileService.Wgs84ToGcj02(viewLat, viewLon) : (viewLat, viewLon);
+            var latStr = extLat.ToString("F6", CultureInfo.InvariantCulture);
+            var lonStr = extLon.ToString("F6", CultureInfo.InvariantCulture);
             var name = Uri.EscapeDataString(string.IsNullOrWhiteSpace(model.LocationName) ? "位置" : model.LocationName);
-            var url = model.Provider is "Amap" or "AmapSatellite"
+            var url = useGcj
                 ? $"https://uri.amap.com/marker?position={lonStr},{latStr}&name={name}"
                 : $"https://www.openstreetmap.org/?mlat={latStr}&mlon={lonStr}#map={viewZoom}/{latStr}/{lonStr}";
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
@@ -204,7 +218,14 @@ public sealed class MapView : FixedWidgetBase<MapModel>
         // Draw map tiles
         if (!isSuspended)
         {
-            var (centerWorldX, centerWorldY) = MapTileService.LatLonToWorldPixels(viewLat, viewLon, viewZoom);
+            var effectiveProvider = mode == VisualMode.ClearDimmed
+                ? "AppleDark"
+                : MapTileService.NormalizeProvider(model.Provider);
+
+            var (tileLat, tileLon) = MapTileService.UsesGcj02(effectiveProvider)
+                ? MapTileService.Wgs84ToGcj02(viewLat, viewLon)
+                : (viewLat, viewLon);
+            var (centerWorldX, centerWorldY) = MapTileService.LatLonToWorldPixels(tileLat, tileLon, viewZoom);
             var topLeftWorldX = centerWorldX - width * 0.5;
             var topLeftWorldY = centerWorldY - height * 0.5;
 
@@ -212,10 +233,6 @@ public sealed class MapView : FixedWidgetBase<MapModel>
             var endTileX = (int)Math.Floor((topLeftWorldX + width) / MapTileService.TileSize);
             var startTileY = (int)Math.Floor(topLeftWorldY / MapTileService.TileSize);
             var endTileY = (int)Math.Floor((topLeftWorldY + height) / MapTileService.TileSize);
-
-            var effectiveProvider = mode == VisualMode.ClearDimmed
-                ? "AppleDark"
-                : MapTileService.NormalizeProvider(model.Provider);
 
             for (var tx = startTileX; tx <= endTileX; tx++)
             {

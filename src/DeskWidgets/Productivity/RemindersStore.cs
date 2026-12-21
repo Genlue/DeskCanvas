@@ -40,13 +40,12 @@ internal static class RemindersStore
             if (arr == null) return [];
 
             var result = new List<ReminderItem>(arr.Count);
-            var idx = 0;
-            foreach (var entry in arr)
+            for (var rawIdx = 0; rawIdx < arr.Count; rawIdx++)
             {
-                if (entry is not JsonObject item) continue;
+                if (arr[rawIdx] is not JsonObject item) continue;
                 var id = item["id"]?.GetValue<string>()
                          ?? item["Id"]?.GetValue<string>()
-                         ?? idx.ToString();
+                         ?? rawIdx.ToString();
                 var title = item["title"]?.GetValue<string>()
                             ?? item["Title"]?.GetValue<string>()
                             ?? item["text"]?.GetValue<string>()
@@ -66,7 +65,6 @@ internal static class RemindersStore
                 if (!includeCompleted && done) continue;
 
                 result.Add(new ReminderItem(id, title, done, due));
-                idx++;
             }
 
             return result;
@@ -98,26 +96,25 @@ internal static class RemindersStore
             }
             if (arr == null) return false;
 
-            var idx = 0;
-            foreach (var entry in arr)
+            for (var rawIdx = 0; rawIdx < arr.Count; rawIdx++)
             {
-                if (entry is not JsonObject item) continue;
+                if (arr[rawIdx] is not JsonObject item) continue;
                 var curId = item["id"]?.GetValue<string>()
                             ?? item["Id"]?.GetValue<string>()
-                            ?? idx.ToString();
+                            ?? rawIdx.ToString();
                 if (string.Equals(curId, id, StringComparison.Ordinal))
                 {
                     var key = item.ContainsKey("IsCompleted") ? "IsCompleted"
                         : item.ContainsKey("isCompleted") ? "isCompleted"
                         : item.ContainsKey("Completed") ? "Completed"
                         : item.ContainsKey("completed") ? "completed"
+                        : item.ContainsKey("done") ? "done"
                         : "IsCompleted";
                     var current = item[key]?.GetValue<bool>() ?? false;
                     item[key] = !current;
                     File.WriteAllText(path, root.ToJsonString(WriteOpts));
                     return true;
                 }
-                idx++;
             }
         }
         catch

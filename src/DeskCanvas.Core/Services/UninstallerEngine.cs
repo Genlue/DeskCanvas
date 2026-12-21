@@ -114,8 +114,26 @@ public static class UninstallerEngine
 
         try
         {
-            var processes = Process.GetProcessesByName(AppName)
+            string[] processNames =
+            [
+                AppName,
+                "DeskCanvas.GlassShell",
+                "deskcanvas-glass-shell",
+                "DeskCanvas.Notes",
+                "DeskCanvas.Reminders",
+                "DeskCanvas.Calendar",
+                "DeskCanvas.Clock",
+                "DeskCanvas.Weather",
+                "DeskCanvas.Maps",
+                "DeskCanvas.Schedule",
+                "DeskCanvas.Clipboard",
+            ];
+
+            var processes = processNames
+                .SelectMany(Process.GetProcessesByName)
                 .Where(p => p.Id != currentPid)
+                .GroupBy(p => p.Id)
+                .Select(g => g.First())
                 .ToList();
 
             if (processes.Count == 0) return 0;

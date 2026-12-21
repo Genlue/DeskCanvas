@@ -172,7 +172,9 @@ public sealed partial class NativeAppsService
         var results = new JsonArray();
         if (query.Length < 1) return new JsonObject { ["results"] = results };
 
-        var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=8&language=zh&format=json";
+        var lang = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+        var url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(query)}&count=8&language={Uri.EscapeDataString(lang)}&format=json";
         using var resp = await WeatherHttp.GetAsync(url, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) return new JsonObject { ["results"] = results };
         var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);

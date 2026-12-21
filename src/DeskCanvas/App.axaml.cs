@@ -79,7 +79,6 @@ public class App : Application
             .BuildServiceProvider();
 
         Services = services;
-        services.GetRequiredService<IGlassUiShellService>().Start();
 
         var appSettingsProvider = services
             .GetRequiredService<IAppSettingsProvider>();
@@ -94,6 +93,8 @@ public class App : Application
         themeService.Apply(appSettingsProvider.Get());
         UpdateCornerRadiusResources(appSettingsProvider.Get());
         appSettingsProvider.DataChanged += (_, _, newSettings) => UpdateCornerRadiusResources(newSettings);
+
+        services.GetRequiredService<IGlassUiShellService>().Start();
 
         // The settings window paints its own rounded glass surface on top of Avalonia's
         // WinUIComposition backdrop, so it has to be clipped to the radius that backdrop was
@@ -217,6 +218,9 @@ public class App : Application
         var profileService = services.GetRequiredService<ProfileService>();
         profileService.EnsureSeeded();
 
+        // One-time idempotent v4.14.0 -> v5.0.0 widget layout migration before widgets are created.
+        var migrationReport = V4MigrationService.RunIfNeeded(services.GetRequiredService<ILayoutProvider>());
+
         var displayMonitor = services.GetRequiredService<DisplayMonitorService>();
         var widgetFactory = (WidgetFactory) services.GetRequiredService<IWidgetFactory<Window, UserControl>>();
 
@@ -305,6 +309,15 @@ public class App : Application
         var tray = new TrayIconService(appSettingsProvider, SharedSettingsWindow, widgetFactory);
         tray.Start();
 
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime shutdownLifetime)
+        {
+            shutdownLifetime.ShutdownRequested += (_, _) =>
+            {
+                try { tray.Dispose(); } catch { }
+                try { services.GetRequiredService<IGlassUiShellService>().Dispose(); } catch { }
+            };
+        }
+
         // 聚焦搜索: start after the anchor exists (it needs a TopLevel for screen enumeration) and
         // before any window is shown, so the global hotkey is live from the first moment. The
         // overlay itself is created lazily on the first summon; only the folder index runs now.
@@ -325,8 +338,17 @@ public class App : Application
             }
         });
 
-        if ((ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args.Length: > 0 } desktop && desktop.Args[0] == "--settings") || !widgetFactory.HasWidgets)
-            services.GetRequiredService<IGlassUiShellService>().OpenAppSettings();
+        var glassShell = services.GetRequiredService<IGlassUiShellService>();
+        var shouldOpenOnboarding = migrationReport != null
+            || (!appSettingsProvider.Get().HasCompletedOnboarding && !V4MigrationService.IsSentinelCompleted());
+        if (shouldOpenOnboarding)
+        {
+            glassShell.OpenOnboarding(migrated: migrationReport != null);
+        }
+        else if ((ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args.Length: > 0 } desktop && desktop.Args[0] == "--settings") || !widgetFactory.HasWidgets)
+        {
+            glassShell.OpenAppSettings();
+        }
 
         // Development / shortcut entry: open 聚焦搜索 immediately instead of waiting for the
         // global hotkey. Only meaningful on the first launch — a second launch hands over to the

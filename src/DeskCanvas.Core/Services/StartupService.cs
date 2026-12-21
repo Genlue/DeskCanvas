@@ -50,7 +50,7 @@ public class StartupService : IStartupService
         {
             // CreateSubKey (not OpenSubKey) so the entry is written even if the
             // Run key is somehow missing; normally it already exists.
-            var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
             if (value)
                 key.SetValue(Const.AppName, QuotedExePath);
             else

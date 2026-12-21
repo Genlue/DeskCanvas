@@ -145,24 +145,29 @@ pub fn ValueSlider(
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
 export function dc_copy_text(text) {
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch (_) {}
-  try {
     const ta = document.createElement('textarea');
     ta.value = text;
+    ta.setAttribute('readonly', '');
     ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand('copy');
+    const ok = !!document.execCommand('copy');
     document.body.removeChild(ta);
-    return true;
-  } catch (_) {
-    return false;
-  }
+    if (ok) return true;
+  } catch (_) {}
+  return false;
+}
+
+export async function dc_copy_text_async(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  return dc_copy_text(text);
 }
 
 export function dc_viewport_size() {
@@ -210,6 +215,7 @@ export function dc_exec_edit_cmd(cmd) {
 ")]
 extern "C" {
     fn dc_copy_text(text: &str) -> bool;
+    async fn dc_copy_text_async(text: &str) -> wasm_bindgen::JsValue;
     fn dc_viewport_size() -> js_sys::Array;
     fn dc_textarea_apply_format(id: &str, prefix: &str, suffix: &str, placeholder: &str) -> Option<String>;
     fn dc_textarea_insert_line(id: &str, prefix: &str) -> Option<String>;
@@ -218,6 +224,11 @@ extern "C" {
 
 pub fn copy_to_clipboard(text: &str) -> bool {
     dc_copy_text(text)
+}
+
+#[allow(dead_code)]
+pub async fn copy_to_clipboard_async(text: &str) -> bool {
+    dc_copy_text_async(text).await.as_bool().unwrap_or(false)
 }
 
 pub fn textarea_apply_format(id: &str, prefix: &str, suffix: &str, placeholder: &str) -> Option<String> {

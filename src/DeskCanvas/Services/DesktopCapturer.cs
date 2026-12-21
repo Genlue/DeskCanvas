@@ -317,14 +317,17 @@ public static class DesktopCapturer
     /// release it with <see cref="PatchBitmapPool.Release"/>) instead of disposing it, and it must
     /// stay writable — a pooled buffer is rewritten on every rent.</param>
     internal static SKBitmap? CaptureBitmap(out bool flat, out CaptureRect region, out bool unchanged,
-        bool freshOnly, out bool pooled, SKBitmap? reuse = null)
+        bool freshOnly, out bool pooled, SKBitmap? reuse = null, bool fullDesktop = false)
     {
         flat = false;
         region = default;
         unchanged = false;
         pooled = false;
 
-        var interest = GlassInterest.SamplingRegion();
+        // Static material and the live drag freeze sample one screen-anchored frame of the whole
+        // desktop; live sampling over a moving wallpaper or a screen overlay keeps the union of
+        // the glass footprints so a per-frame readback stays small.
+        var interest = fullDesktop ? GlassInterest.VirtualScreen : GlassInterest.SamplingRegion();
         if (interest.IsEmpty) return null;
 
         // Screen capture stays a pinned diagnostic source only (DESKCANVAS_GLASS_CAPTURE=screen): a

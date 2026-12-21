@@ -17,7 +17,7 @@ public class LayoutProvider() : JsonParser<ScreensLayout>(() => Const.LayoutFile
         {
             json = File.ReadAllText(Const.LayoutFile);
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             // First run without a layout file — empty primary entry.
             return data = Normalize(new ScreensLayout(
@@ -30,9 +30,20 @@ public class LayoutProvider() : JsonParser<ScreensLayout>(() => Const.LayoutFile
         }
         catch (JsonException)
         {
-            // Format v1: a plain WidgetLayout array → wrap as the legacy primary screen.
-            var legacy = JsonSerializer.Deserialize<List<WidgetLayout>>(json) ?? [];
-            data = ScreensLayout.FromLegacy(legacy);
+            try
+            {
+                // Format v1: a plain WidgetLayout array → wrap as the legacy primary screen.
+                var legacy = JsonSerializer.Deserialize<List<WidgetLayout>>(json) ?? [];
+                data = ScreensLayout.FromLegacy(legacy);
+            }
+            catch (JsonException ex)
+            {
+                QuarantineCorruptFile(Const.LayoutFile, ex);
+                var empty = Normalize(new ScreensLayout(
+                    [new ScreenLayout(ScreensLayout.LegacyPrimaryId, null, null, null, null, null, [])]));
+                Save(empty);
+                return data = empty;
+            }
         }
 
         if (data == null)

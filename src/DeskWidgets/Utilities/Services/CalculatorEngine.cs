@@ -71,7 +71,7 @@ public static class CalculatorEngine
         [
             new("cm2", "平方厘米", "cm²", 0.0001d, EnName: "Sq. Centimeters"),
             new("m2", "平方米", "m²", 1d, EnName: "Sq. Meters"),
-            new("mu", "亩", "亩", 666.6666667d, EnName: "Mu"),
+            new("mu", "亩", "亩", 2000.0 / 3.0, EnName: "Mu"),
             new("ha", "公顷", "ha", 10000d, EnName: "Hectares"),
             new("km2", "平方千米", "km²", 1_000_000d, EnName: "Sq. Kilometers"),
         ], "Area"),
@@ -639,8 +639,8 @@ public static class CalculatorEngine
                 char op = text[pos++];
                 long right = ParseUnary();
                 if (op == '*') left *= right;
-                else if (op == '/') left = right == 0 ? 0 : left / right;
-                else left = right == 0 ? 0 : left % right;
+                else if (op == '/') left = right == 0 ? throw new DivideByZeroException("不能除以 0") : left / right;
+                else left = right == 0 ? throw new DivideByZeroException("不能对 0 取余") : left % right;
             }
             return left;
         }
