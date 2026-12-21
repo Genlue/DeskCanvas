@@ -19,6 +19,7 @@ namespace DeskWidgets.Views;
 
 public sealed class MapView : FixedWidgetBase<MapModel>
 {
+    public override string? LinkedNativeAppId => "maps";
     private static readonly (int Columns, int Rows)[] Spans = [(2, 2), (4, 2), (4, 4)];
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 

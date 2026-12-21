@@ -124,13 +124,13 @@ try {
     Repair-DirectoryAcl $root
     Repair-DirectoryAcl $dist
 
-    # Stop any running DeskCanvas / GlassShell instances to prevent file lock during publish
-    foreach ($procName in @("DeskCanvas", "deskcanvas-glass-shell")) {
+    # Stop any running DeskCanvas / GlassShell / NativeApp instances to prevent file lock during publish
+    foreach ($procName in @("DeskCanvas", "deskcanvas-glass-shell", "DeskCanvas.Notes", "DeskCanvas.Reminders", "DeskCanvas.Calendar", "DeskCanvas.Clock", "DeskCanvas.Weather", "DeskCanvas.Maps", "DeskCanvas.Schedule", "DeskCanvas.Clipboard")) {
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
         if ($running) {
             Write-Warning "$procName is currently running. Stopping process to overwrite output binary..."
             Stop-Process -Name $procName -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 300
+            Start-Sleep -Milliseconds 200
         }
     }
 
@@ -232,6 +232,18 @@ try {
                 & icacls $glassShellDist /reset /q 2>$null | Out-Null
                 [void](Clear-IntegrityLabel $glassShellDist)
                 Write-Host "==> GlassDesign shell: $glassShellDist" -ForegroundColor Green
+
+                $nativeAppsScript = Join-Path $root "scripts\build-native-apps.ps1"
+                $nativeAppsDist = Join-Path $dist "NativeApps"
+                if (Test-Path $nativeAppsScript) {
+                    & $nativeAppsScript -SourceShellExe $glassShellDist -OutputDir $nativeAppsDist
+                    if (Test-Path $nativeAppsDist) {
+                        Get-ChildItem $nativeAppsDist -Filter "*.exe" | ForEach-Object {
+                            & icacls $_.FullName /reset /q 2>$null | Out-Null
+                            [void](Clear-IntegrityLabel $_.FullName)
+                        }
+                    }
+                }
             } else {
                 Write-Warning "deskcanvas-glass-shell.exe not found after build-shell.ps1."
             }
@@ -247,6 +259,10 @@ try {
         Copy-Item $exe $portableDir
         if ($glassShellDist -and (Test-Path $glassShellDist)) {
             Copy-Item $glassShellDist $portableDir
+        }
+        $nativeAppsDist = Join-Path $dist "NativeApps"
+        if (Test-Path $nativeAppsDist) {
+            Copy-Item $nativeAppsDist (Join-Path $portableDir "NativeApps") -Recurse
         }
         Copy-Item (Join-Path $root "src\DeskCanvas\appSettings.json") $portableDir
         Copy-Item (Join-Path $root "src\DeskCanvas\layout.json") $portableDir

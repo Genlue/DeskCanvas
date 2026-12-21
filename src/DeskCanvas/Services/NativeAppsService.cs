@@ -75,7 +75,8 @@ public sealed partial class NativeAppsService
             || method.StartsWith("clock.", StringComparison.OrdinalIgnoreCase)
             || method.StartsWith("schedule.", StringComparison.OrdinalIgnoreCase)
             || method.StartsWith("weather.", StringComparison.OrdinalIgnoreCase)
-            || method.StartsWith("clipboard.", StringComparison.OrdinalIgnoreCase);
+            || method.StartsWith("clipboard.", StringComparison.OrdinalIgnoreCase)
+            || method.StartsWith("maps.", StringComparison.OrdinalIgnoreCase);
     }
 
     public Task<JsonNode?> HandleAsync(string method, JsonObject? @params, CancellationToken ct = default)
@@ -118,6 +119,13 @@ public sealed partial class NativeAppsService
             "schedule.get" => ScheduleGetAsync(ct),
             "schedule.save" => ScheduleSaveAsync(@params, ct),
             "schedule.getguide" => Task.FromResult<JsonNode?>(new JsonObject { ["prompt"] = TimetableAiPrompt }),
+
+            "maps.getstate" => MapsGetStateAsync(ct),
+            "maps.savestate" => MapsSaveStateAsync(@params, ct),
+            "maps.search" => MapsSearchAsync(@params, ct),
+            "maps.reverse" => MapsReverseAsync(@params, ct),
+            "maps.route" => MapsRouteAsync(@params, ct),
+            "maps.weather" => MapsWeatherBadgeAsync(@params, ct),
             "schedule.copyprompt" => ScheduleCopyPromptAsync(ct),
             "schedule.copyjson" => ScheduleCopyJsonAsync(ct),
             "schedule.validatejson" => ScheduleValidateJsonAsync(@params, ct),

@@ -4,6 +4,7 @@ mod pages_clipboard;
 mod pages_clock;
 mod pages_control_center_editor;
 mod pages_gallery;
+mod pages_maps;
 mod pages_notes;
 mod pages_reminders;
 mod pages_schedule;
@@ -28,6 +29,7 @@ use pages_clipboard::ClipboardPage;
 use pages_clock::ClockPage;
 use pages_control_center_editor::ControlCenterCanvasEditor;
 use pages_gallery::GalleryPage;
+use pages_maps::MapsPage;
 use pages_notes::NotesPage;
 use pages_reminders::RemindersPage;
 use pages_schedule::SchedulePage;
@@ -455,6 +457,55 @@ fn SettingsShell(launch: LaunchContext) -> impl IntoView {
                             </span>
                             <span class="dc-mac-app-lbl">"天气"</span>
                         </button>
+                        <button
+                            class="dc-mac-app-btn"
+                            title="地图（独立窗口）"
+                            on:click=move |_| {
+                                spawn_local(async move {
+                                    let _ = ipc_call::<Value>("system.openNativeApp", serde_json::json!({ "app": "maps" })).await;
+                                });
+                            }
+                        >
+                            <span class="dc-mac-squircle dc-mac-ico-maps">
+                                <svg viewBox="0 0 36 36" width="34" height="34">
+                                    <rect width="36" height="36" rx="9" fill="#EBF2E4"/>
+                                    <path d="M0 24L36 10V17L0 31Z" fill="#FFD60A"/>
+                                    <path d="M16 0H22V36H16Z" fill="#FFFFFF"/>
+                                    <path d="M23 0H36V13H23Z" fill="#8AD2FF" fill-opacity="0.75"/>
+                                    <path d="M0 0H14V14H0Z" fill="#6BD46B" fill-opacity="0.85"/>
+                                    <circle cx="19" cy="18" r="6.2" fill="#007AFF" stroke="#FFFFFF" stroke-width="1.8"/>
+                                    <path d="M19 14.6L21.8 20.6L19 19.2L16.2 20.6Z" fill="#FFFFFF"/>
+                                </svg>
+                            </span>
+                            <span class="dc-mac-app-lbl">"地图"</span>
+                        </button>
+                        <button
+                            class="dc-mac-app-btn"
+                            title="剪贴板（独立窗口）"
+                            on:click=move |_| {
+                                spawn_local(async move {
+                                    let _ = ipc_call::<Value>("system.openNativeApp", serde_json::json!({ "app": "clipboard" })).await;
+                                });
+                            }
+                        >
+                            <span class="dc-mac-squircle dc-mac-ico-clipboard">
+                                <svg viewBox="0 0 36 36" width="34" height="34">
+                                    <defs>
+                                        <linearGradient id="dc-cb-bg" x1="0" y1="0" x2="1" y2="1">
+                                            <stop offset="0%" stop-color="#5E5CE6"/>
+                                            <stop offset="100%" stop-color="#0A84FF"/>
+                                        </linearGradient>
+                                    </defs>
+                                    <rect width="36" height="36" rx="9" fill="url(#dc-cb-bg)"/>
+                                    <rect x="9" y="9" width="18" height="21" rx="3.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                                    <rect x="13.5" y="6.5" width="9" height="4.5" rx="2" fill="#D1D1D6"/>
+                                    <rect x="12.5" y="15" width="11" height="2" rx="1" fill="#007AFF" fill-opacity="0.65"/>
+                                    <rect x="12.5" y="19.5" width="11" height="2" rx="1" fill="#8E8E93" fill-opacity="0.55"/>
+                                    <rect x="12.5" y="24" width="7.5" height="2" rx="1" fill="#8E8E93" fill-opacity="0.55"/>
+                                </svg>
+                            </span>
+                            <span class="dc-mac-app-lbl">"剪贴板"</span>
+                        </button>
                     </div>
                 </NavGroup>
 
@@ -555,6 +606,7 @@ fn NativeAppShell(launch: LaunchContext) -> impl IntoView {
         "clock" => view! { <ClockPage /> }.into_any(),
         "schedule" => view! { <SchedulePage /> }.into_any(),
         "weather" => view! { <WeatherPage /> }.into_any(),
+        "maps" => view! { <MapsPage /> }.into_any(),
         "clipboard" => view! { <ClipboardPage /> }.into_any(),
         _ => view! { <NotesPage /> }.into_any(),
     }

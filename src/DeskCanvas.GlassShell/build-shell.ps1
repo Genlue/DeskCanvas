@@ -61,6 +61,13 @@ try {
     cargo build -p deskcanvas-glass-shell --release
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    $NativeAppsScript = Join-Path $Root "..\..\scripts\build-native-apps.ps1"
+    if (Test-Path $NativeAppsScript) {
+        Write-Host "[5/5] Stamping 8 independent native app EXEs..." -ForegroundColor Cyan
+        & $NativeAppsScript -SourceShellExe (Join-Path $Root "target\release\deskcanvas-glass-shell.exe")
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     Write-Host "Done! Binary: $Root\target\release\deskcanvas-glass-shell.exe" -ForegroundColor Green
 }
 finally {

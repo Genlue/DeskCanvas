@@ -234,12 +234,13 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
 
     public bool TryOpenNativeApp(string appId)
     {
-        var normalized = (appId ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalized is not ("notes" or "reminders" or "calendar" or "clock" or "schedule" or "weather" or "clipboard"))
+        if (!NativeAppCatalog.TryGet(appId, out var app))
             return false;
+        var dedicatedExe = NativeAppCatalog.FindExecutable(app);
         return TryLaunchShell(
-            $"--mode native-app --page {normalized}",
-            singleInstanceKey: $"native-app:{normalized}");
+            $"--mode native-app --page {app.Id}",
+            singleInstanceKey: $"native-app:{app.Id}",
+            explicitExePath: dedicatedExe);
     }
 
     private static string? FindShellExecutable()
@@ -269,7 +270,7 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
         return null;
     }
 
-    private bool TryLaunchShell(string arguments, string? singleInstanceKey)
+    private bool TryLaunchShell(string arguments, string? singleInstanceKey, string? explicitExePath = null)
     {
         if (!string.IsNullOrWhiteSpace(singleInstanceKey))
         {
@@ -292,7 +293,9 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
             }
         }
 
-        var exe = FindShellExecutable();
+        var exe = !string.IsNullOrWhiteSpace(explicitExePath) && File.Exists(explicitExePath)
+            ? explicitExePath
+            : FindShellExecutable();
         if (exe == null) return false;
 
         try

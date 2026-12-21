@@ -14,7 +14,54 @@ const PIPE_PATH: &str = r"\\.\pipe\DeskCanvas.GlassUi.v1";
 #[link(name = "shell32")]
 extern "system" {
     fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    fn ExtractIconExW(
+        lpsz_file: *const u16,
+        n_icon_index: i32,
+        phicon_large: *mut isize,
+        phicon_small: *mut isize,
+        n_icons: u32,
+    ) -> u32;
 }
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+}
+
+#[cfg(windows)]
+fn apply_exe_window_icon(win: &tauri::WebviewWindow) {
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+
+    let Ok(hwnd) = win.hwnd() else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    let wide: Vec<u16> = exe
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut large: isize = 0;
+    let mut small: isize = 0;
+    unsafe {
+        let extracted = ExtractIconExW(wide.as_ptr(), 0, &mut large, &mut small, 1);
+        if extracted > 0 {
+            let raw_hwnd = hwnd.0 as isize;
+            if large != 0 {
+                SendMessageW(raw_hwnd, WM_SETICON, ICON_BIG, large);
+            }
+            if small != 0 {
+                SendMessageW(raw_hwnd, WM_SETICON, ICON_SMALL, small);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_exe_window_icon(_win: &tauri::WebviewWindow) {}
 
 #[cfg(windows)]
 fn apply_process_app_user_model_id(launch: &LaunchContext) {
@@ -26,6 +73,8 @@ fn apply_process_app_user_model_id(launch: &LaunchContext) {
             Some("clock") => "DeskCanvas.App.Clock",
             Some("schedule") => "DeskCanvas.App.Schedule",
             Some("weather") => "DeskCanvas.App.Weather",
+            Some("maps") => "DeskCanvas.App.Maps",
+            Some("clipboard") => "DeskCanvas.App.Clipboard",
             _ => "DeskCanvas.App.Generic",
         },
         "widget-settings" => "DeskCanvas.WidgetSettings",
@@ -36,6 +85,23 @@ fn apply_process_app_user_model_id(launch: &LaunchContext) {
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
     }
+}
+
+fn infer_native_app_from_exe() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let app = match stem.as_str() {
+        "deskcanvas.notes" | "notes" => "notes",
+        "deskcanvas.reminders" | "reminders" => "reminders",
+        "deskcanvas.calendar" | "calendar" => "calendar",
+        "deskcanvas.clock" | "clock" => "clock",
+        "deskcanvas.weather" | "weather" => "weather",
+        "deskcanvas.maps" | "maps" => "maps",
+        "deskcanvas.schedule" | "schedule" => "schedule",
+        "deskcanvas.clipboard" | "clipboard" => "clipboard",
+        _ => return None,
+    };
+    Some(app.to_string())
 }
 
 #[cfg(not(windows))]
@@ -82,7 +148,7 @@ pub struct LaunchContext {
 impl LaunchContext {
     fn from_args() -> Self {
         let mut args = std::env::args().skip(1);
-        let mut mode = String::from("settings");
+        let mut mode: Option<String> = None;
         let mut page = None;
         let mut target = None;
         let mut instance_id = None;
@@ -93,7 +159,7 @@ impl LaunchContext {
             match arg.as_str() {
                 "--mode" => {
                     if let Some(v) = args.next() {
-                        mode = v;
+                        mode = Some(v);
                     }
                 }
                 "--page" => page = args.next(),
@@ -105,8 +171,17 @@ impl LaunchContext {
             }
         }
 
+        if mode.is_none() {
+            if let Some(inferred_app) = infer_native_app_from_exe() {
+                mode = Some(String::from("native-app"));
+                if page.is_none() {
+                    page = Some(inferred_app);
+                }
+            }
+        }
+
         Self {
-            mode,
+            mode: mode.unwrap_or_else(|| String::from("settings")),
             page,
             target,
             instance_id,
@@ -287,6 +362,7 @@ fn main() {
                     }
                     "native-app" => {
                         let _ = win.set_shadow(true);
+                        apply_exe_window_icon(&win);
                         let (title, w, h) = match launch_for_setup.page.as_deref() {
                             Some("notes") => ("备忘录", 920.0, 660.0),
                             Some("reminders") => ("提醒事项", 880.0, 640.0),
@@ -294,6 +370,8 @@ fn main() {
                             Some("clock") => ("时钟", 760.0, 620.0),
                             Some("schedule") => ("课程表", 1040.0, 720.0),
                             Some("weather") => ("天气", 980.0, 700.0),
+                            Some("maps") => ("地图", 1120.0, 740.0),
+                            Some("clipboard") => ("剪贴板", 860.0, 620.0),
                             _ => ("DeskCanvas", 920.0, 660.0),
                         };
                         let _ = win.set_title(title);
