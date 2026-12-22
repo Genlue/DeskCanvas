@@ -25,10 +25,13 @@ public sealed class WeatherForecastView : WeatherWidgetBase
     protected override IReadOnlyList<(int Columns, int Rows)> SupportedSpans => Spans;
 
     private const int HourlyVisibleColumns = 6;
+    private const double HourlyGlyphSize = 18.0;
     private double hourlyScrollOffset;
     private bool hourlyDragging;
     private double hourlyDragStartX;
     private double hourlyDragStartOffset;
+    private WeatherSnapshot? hourlyWidthsSnapshot;
+    private double[] hourlyColumnWidths = [];
 
     public WeatherForecastView() : this(new WeatherModel(), null) { }
     public WeatherForecastView(WeatherModel model, IWidgetSession? session = null) : base(model, session) { }
@@ -43,7 +46,7 @@ public sealed class WeatherForecastView : WeatherWidgetBase
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        if (!TryGetMediumHourlyStrip(out var strip)) return;
+        if (!TryGetHourlyStrip(out var strip)) return;
 
         var pos = e.GetPosition(this);
         if (!strip.Contains(pos)) return;
@@ -52,7 +55,8 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         if (maxScroll <= 0.5) return;
 
         // Wheel down scrolls the hourly strip to the right (later hours); wheel up scrolls back.
-        var step = strip.Width / HourlyVisibleColumns;
+        var step = GetHourlyPitch(strip.Width);
+        if (step <= 0.5) return;
         var delta = (-e.Delta.Y + e.Delta.X) * step;
         e.Handled = true;
         if (Math.Abs(delta) < 0.01) return;
@@ -69,7 +73,7 @@ public sealed class WeatherForecastView : WeatherWidgetBase
     {
         base.OnPointerPressed(e);
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (!TryGetMediumHourlyStrip(out var strip)) return;
+        if (!TryGetHourlyStrip(out var strip)) return;
 
         var pos = e.GetPosition(this);
         if (!strip.Contains(pos)) return;
@@ -86,7 +90,7 @@ public sealed class WeatherForecastView : WeatherWidgetBase
     {
         base.OnPointerMoved(e);
         if (!hourlyDragging) return;
-        if (!TryGetMediumHourlyStrip(out var strip))
+        if (!TryGetHourlyStrip(out var strip))
         {
             hourlyDragging = false;
             e.Pointer.Capture(null);
@@ -117,32 +121,89 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         hourlyDragging = false;
     }
 
-    private bool TryGetMediumHourlyStrip(out Rect strip)
+    private bool TryGetHourlyStrip(out Rect strip)
     {
         strip = default;
         var w = Bounds.Width;
         var h = Bounds.Height;
         if (w <= 2 || h <= 2) return false;
-        if (WidgetHelper.ResolveDiscreteSize(w, h) != DiscreteSize.Medium4x2) return false;
-        strip = GetMediumHourlyStripRect(w, h);
-        return true;
+        switch (WidgetHelper.ResolveDiscreteSize(w, h))
+        {
+            case DiscreteSize.Medium4x2:
+                strip = GetMediumHourlyStripRect(w, h);
+                return true;
+            case DiscreteSize.Large4x4:
+            case DiscreteSize.ExtraLargePortrait4x8:
+                strip = GetLargeHourlyStripRect(w, h);
+                return true;
+            default:
+                return false;
+        }
     }
+
+    private static (double PadX, double PadY) GetMediumPadding(double w, double h) =>
+        (Math.Clamp(w * 0.048, 15, 22), Math.Clamp(h * 0.08, 12, 18));
+
+    private static (double PadX, double PadY) GetLargePadding(double w, double h) =>
+        (Math.Clamp(w * 0.052, 16, 22), Math.Clamp(h * 0.04, 14, 22));
 
     private static Rect GetMediumHourlyStripRect(double w, double h)
     {
-        var padX = Math.Clamp(w * 0.048, 15, 22);
-        var padY = Math.Clamp(h * 0.08, 12, 18);
+        var (padX, padY) = GetMediumPadding(w, h);
         var hourlyTop = padY + 66;
         var hourlyH = Math.Max(48, h - hourlyTop - padY);
         return new Rect(padX, hourlyTop, Math.Max(0, w - padX * 2), hourlyH);
     }
 
+    private static Rect GetLargeHourlyStripRect(double w, double h)
+    {
+        var (padX, padY) = GetLargePadding(w, h);
+        return new Rect(padX, padY + 74, Math.Max(0, w - padX * 2), 66.0);
+    }
+
+    /// <summary>
+    /// Horizontal width each hourly column actually occupies (the widest of its time label,
+    /// temperature and glyph). The layout uses these widths to pin the first column's left
+    /// content edge to the header's left padding and the last column's right edge to its right
+    /// padding instead of insetting both by half a uniform cell.
+    /// </summary>
+    private double[] GetHourlyColumnWidths()
+    {
+        if (ReferenceEquals(hourlyWidthsSnapshot, snapshot)) return hourlyColumnWidths;
+
+        var points = snapshot.Hourly;
+        var widths = new double[points.Count];
+        for (var i = 0; i < points.Count; i++)
+        {
+            var pt = points[i];
+            var timeW = MakeText(pt.Label, 11.5, FontWeight.Medium, Brushes.Transparent).Width;
+            var tempW = MakeText($"{pt.Temp}°", 13.0, FontWeight.SemiBold, Brushes.Transparent).Width;
+            widths[i] = Math.Max(Math.Max(timeW, tempW), HourlyGlyphSize);
+        }
+        hourlyWidthsSnapshot = snapshot;
+        hourlyColumnWidths = widths;
+        return widths;
+    }
+
+    private double GetHourlyPitch(double width)
+    {
+        var widths = GetHourlyColumnWidths();
+        var n = Math.Min(HourlyVisibleColumns, widths.Length);
+        if (width <= 1 || n <= 1) return 0;
+        return Math.Max(1, (width - widths[0] * 0.5 - widths[n - 1] * 0.5) / (n - 1));
+    }
+
     private double GetMaxHourlyScroll(double width)
     {
-        var total = snapshot.Hourly.Count;
+        var widths = GetHourlyColumnWidths();
+        var total = widths.Length;
         if (total <= HourlyVisibleColumns || width <= 1) return 0;
-        var colW = width / HourlyVisibleColumns;
-        return Math.Max(0, colW * total - width);
+        var pitch = GetHourlyPitch(width);
+        if (pitch <= 0) return 0;
+        // Scroll far enough for the final column's right content edge to land on the strip's
+        // right edge (the header's right content edge).
+        var max = widths[0] * 0.5 + (total - 1) * pitch - (width - widths[total - 1] * 0.5);
+        return Math.Max(0, max);
     }
 
     public override void Render(DrawingContext context)
@@ -254,28 +315,28 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         DrawingContext ctx, double w, double h, VisualMode mode,
         Color primary, IBrush primaryBrush, IBrush secondaryBrush)
     {
-        var padX = Math.Clamp(w * 0.048, 15, 22);
-        var padY = Math.Clamp(h * 0.08, 12, 18);
+        var (padX, padY) = GetMediumPadding(w, h);
 
         DrawWideHeader(ctx, w, padX, padY, mode, primary, primaryBrush, secondaryBrush);
 
         var stripRect = GetMediumHourlyStripRect(w, h);
         hourlyScrollOffset = Math.Clamp(hourlyScrollOffset, 0, GetMaxHourlyScroll(stripRect.Width));
-        DrawHourlyStrip(ctx, stripRect.X, stripRect.Y, stripRect.Width, stripRect.Height, mode, primary, primaryBrush, secondaryBrush, scrollable: true, scrollOffset: hourlyScrollOffset);
+        DrawHourlyStrip(ctx, stripRect.X, stripRect.Y, stripRect.Width, stripRect.Height, mode, primary, primaryBrush, secondaryBrush, hourlyScrollOffset);
     }
 
     private void RenderLargeOrXL(
         DrawingContext ctx, double w, double h, int maxDailyRows, VisualMode mode,
         Color primary, IBrush primaryBrush, IBrush secondaryBrush, IPen dividerPen)
     {
-        var padX = Math.Clamp(w * 0.052, 16, 22);
-        var padY = Math.Clamp(h * 0.04, 14, 22);
+        var (padX, padY) = GetLargePadding(w, h);
 
         DrawWideHeader(ctx, w, padX, padY, mode, primary, primaryBrush, secondaryBrush);
 
         var hourlyTop = padY + 74;
         var hourlyH = 66.0;
-        DrawHourlyStrip(ctx, padX, hourlyTop, w - padX * 2, hourlyH, mode, primary, primaryBrush, secondaryBrush);
+        var hourlyW = w - padX * 2;
+        hourlyScrollOffset = Math.Clamp(hourlyScrollOffset, 0, GetMaxHourlyScroll(hourlyW));
+        DrawHourlyStrip(ctx, padX, hourlyTop, hourlyW, hourlyH, mode, primary, primaryBrush, secondaryBrush, hourlyScrollOffset);
 
         var divY = hourlyTop + hourlyH + 10;
         ctx.DrawLine(dividerPen, new Point(padX, divY), new Point(w - padX, divY));
@@ -383,33 +444,46 @@ public sealed class WeatherForecastView : WeatherWidgetBase
     private void DrawHourlyStrip(
         DrawingContext ctx, double left, double top, double width, double height,
         VisualMode mode, Color primary, IBrush primaryBrush, IBrush secondaryBrush,
-        bool scrollable = false, double scrollOffset = 0)
+        double scrollOffset = 0)
     {
         var total = snapshot.Hourly.Count;
-        if (total == 0) return;
+        if (total == 0 || width <= 1) return;
+        var widths = GetHourlyColumnWidths();
 
-        // Medium 4×2: show 6 columns per viewport and scroll horizontally across the full day.
-        if (scrollable && total > HourlyVisibleColumns)
+        // Short snapshot: spread the columns so the first column's left content edge lands on
+        // the header's left padding and the last column's right edge on its right padding.
+        if (total <= HourlyVisibleColumns)
         {
-            var colW = width / HourlyVisibleColumns;
-            var maxScroll = Math.Max(0, colW * total - width);
-            var offset = Math.Clamp(scrollOffset, 0, maxScroll);
-            using var stripClip = ctx.PushClip(new Rect(left, top - 2, width, height + 4));
+            if (total == 1)
+            {
+                DrawHourlyColumn(ctx, snapshot.Hourly[0], left + width * 0.5, top, height, mode, primary, primaryBrush, secondaryBrush);
+                return;
+            }
+
+            var firstCx = left + widths[0] * 0.5;
+            var lastCx = left + width - widths[total - 1] * 0.5;
             for (var i = 0; i < total; i++)
             {
-                var cx = left - offset + colW * i + colW * 0.5;
-                if (cx < left - colW * 0.5 || cx > left + width + colW * 0.5) continue;
+                var cx = firstCx + (lastCx - firstCx) * i / (total - 1);
                 DrawHourlyColumn(ctx, snapshot.Hourly[i], cx, top, height, mode, primary, primaryBrush, secondaryBrush);
             }
             return;
         }
 
-        // Small / large / extra-large (and any short snapshot): keep the static 6-column strip.
-        var count = Math.Min(HourlyVisibleColumns, total);
-        var staticColW = width / count;
-        for (var i = 0; i < count; i++)
+        // Every size showing the strip (4×2 / 4×4 / 4×8) scrolls the full day horizontally:
+        // six columns per viewport. The first column's left content edge is anchored to the
+        // header's left padding, and the scroll range ends with the last column's right edge
+        // on the header's right padding, so both ends line up with the header at rest.
+        var pitch = GetHourlyPitch(width);
+        if (pitch <= 0) return;
+        var maxScroll = GetMaxHourlyScroll(width);
+        var offset = Math.Clamp(scrollOffset, 0, maxScroll);
+        var anchor = left + widths[0] * 0.5;
+        using var stripClip = ctx.PushClip(new Rect(left, top - 2, width, height + 4));
+        for (var i = 0; i < total; i++)
         {
-            var cx = left + staticColW * i + staticColW * 0.5;
+            var cx = anchor + pitch * i - offset;
+            if (cx < left - widths[i] * 0.5 || cx > left + width + widths[i] * 0.5) continue;
             DrawHourlyColumn(ctx, snapshot.Hourly[i], cx, top, height, mode, primary, primaryBrush, secondaryBrush);
         }
     }
