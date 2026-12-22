@@ -256,8 +256,12 @@ public partial class Widget
         // 高光 specular rim…).
         if (oldData?.Dimensions != newData.Dimensions || oldData?.Theme != newData.Theme)
         {
-            if (oldData?.Theme != null)
-                _lastWasColorful = oldData.Theme.IsColorful;
+            // Never write _lastWasColorful from oldData here: FocusThemeCoordinator already
+            // poked this window for the same save before DataChanged reaches us, and that
+            // first RefreshThemeVisuals already advanced the "last rendered material" state
+            // and started the FullColor→glass hold. Rewinding the flag to the old theme made
+            // this second refresh look like another transition and hit CancelColorfulHold(),
+            // dropping the overlay before the glass frame existed — the brief disappearance.
             RefreshThemeVisuals();
         }
     }
@@ -274,6 +278,21 @@ public partial class Widget
     private RenderTargetBitmap? _pendingColorfulSnapshot;
     private DispatcherTimer? _colorfulToGlassHoldTimer;
     private bool _waitingForGlassPublish;
+    /// <summary>
+    /// True from the moment the frozen FullColor card is put over the glass until the glass
+    /// surface has published a real frame (or the fallback timeout fired). A settings save
+    /// refreshes every widget twice — once from <see cref="OnFocusThemeChanged"/> (the focus
+    /// coordinator's poke) and once from <see cref="OnAppSettingsUpdated"/> — so the hold must
+    /// survive any number of refreshes while the target material is still glass. Only leaving
+    /// the glass material, publishing, or timing out may end it.
+    /// </summary>
+    private bool _colorfulHoldActive;
+
+    /// <summary>Generous fallback for the hold: the glass frame is the normal release signal,
+    /// this only covers a render that never publishes (failed capture, unsupported GPU).
+    /// Long enough that a busy first GPU prepare (capture + backdrop build + shader compile)
+    /// finishes while the FullColor card is still on screen.</summary>
+    private static readonly TimeSpan ColorfulToGlassHoldTimeout = TimeSpan.FromMilliseconds(2000);
 
     /// <summary>
     /// True when the hosted view opts into the FullColor glass outer frame (e.g. the circular
@@ -367,6 +386,12 @@ public partial class Widget
 
     private void OnColorfulToGlassHoldElapsed(object? sender, EventArgs e)
     {
+        // 兜底：正常情况下 MaterialPublished 会早早撤掉快照。只有渲染确实不发布帧时才会走到这里。
+        if (_colorfulHoldActive && GlassSurface is { IsMaterialReady: true })
+        {
+            OnGlassMaterialPublishedForHold(GlassSurface, EventArgs.Empty);
+            return;
+        }
         CancelColorfulHold();
     }
 
@@ -380,6 +405,7 @@ public partial class Widget
     private void CancelColorfulHold()
     {
         _colorfulToGlassHoldTimer?.Stop();
+        _colorfulHoldActive = false;
         if (_waitingForGlassPublish)
         {
             _waitingForGlassPublish = false;
@@ -438,58 +464,76 @@ public partial class Widget
         }
     }
 
+    /// <summary>
+    /// Capture the currently displayed FullColor card right before a focus-driven material swap.
+    /// Called by <see cref="FocusThemeCoordinator"/> while the old focus state (and therefore the
+    /// old FullColor pixels) is still live, mirroring what <see cref="OnAppSettingsChanging"/> does
+    /// for a settings save. Consumed by the hold in the next <see cref="RefreshThemeVisuals"/>.
+    /// </summary>
+    public void PrepareForFocusMaterialTransition()
+    {
+        if (tornDown || _colorfulHoldActive) return;
+        void Capture()
+        {
+            if (tornDown || _colorfulHoldActive) return;
+            DiscardPendingColorfulSnapshot();
+            if (CanHoldColorfulCard && GlassMaterial.IsColorful)
+                _pendingColorfulSnapshot = CaptureColorfulSnapshot();
+        }
+
+        // Synchronous on the UI thread: the coordinator commits the new focus state right
+        // after this call, and the snapshot must be rendered from the still-old FullColor pixels.
+        if (Dispatcher.UIThread.CheckAccess()) Capture();
+        else Dispatcher.UIThread.Invoke(Capture);
+    }
+
     private void RefreshThemeVisuals()
     {
         var curTheme = GlassMaterial;
         bool isNowColorful = curTheme.IsColorful;
         bool isNowGlass = curTheme.UsesRenderedGlass;
-        bool colorfulToGlass = _lastWasColorful && isNowGlass && CanHoldColorfulCard;
+        bool wasColorful = _lastWasColorful;
         _lastWasColorful = isNowColorful;
 
-        if (colorfulToGlass && TryBeginColorfulHold())
+        bool colorfulToGlass = wasColorful && isNowGlass && CanHoldColorfulCard;
+
+        // 全彩 → 液态玻璃：先留住全彩卡片的真实像素，再切换绑定并立刻启动玻璃渲染；玻璃发布
+        // 首帧后才撤掉全彩，期间界面一直看到全彩（见 OnGlassMaterialPublishedForHold）。
+        // 注意：同一次设置保存会进两次 RefreshThemeVisuals（焦点协调器 poke 一次、本窗口
+        // DataChanged 再刷新一次）。第二次进来时 _lastWasColorful 已是玻璃，不能再当作新的
+        // 过渡去 CancelColorfulHold —— 那正是之前“全彩快照刚盖上就被撤掉、玻璃未算完时卡片
+        // 短暂消失”的根因。只要目标材质仍是玻璃，已激活的 hold 就保持到发布/超时/离开玻璃。
+        bool holdStarted = false;
+        if (colorfulToGlass && !_colorfulHoldActive && TryBeginColorfulHold())
         {
-            // 用变更前定格的真实全彩卡片像素先盖住卡片，再在下方同步切换到液态玻璃并立刻触发
-            // 采样渲染；待 LiquidGlassSurface 发布真实玻璃首帧后再原子撤掉全彩快照（260ms 兜底
-            // 超时），彻底避免透明/纯白过渡闪烁，也不会把内容重影叠到新玻璃上。
+            _colorfulHoldActive = true;
+            holdStarted = true;
             if (GlassSurface != null)
             {
                 _waitingForGlassPublish = true;
+                GlassSurface.MaterialPublished -= OnGlassMaterialPublishedForHold;
                 GlassSurface.MaterialPublished += OnGlassMaterialPublishedForHold;
             }
 
-            ApplyTransparencyHint();
-            ApplyTextRenderingMode();
-            Notify(nameof(GlassMaterial));
-            Notify(nameof(SurfaceGlassMaterial));
-            Notify(nameof(ShowsGlassMaterial));
-            Notify(nameof(WidgetMargin));
-            UpdateOverlayLayout();
-            Notify(nameof(WidgetCardBackground));
-            Notify(nameof(Radius));
-            Notify(nameof(InnerRadius));
-            Notify(nameof(PillRadius));
-            Notify(nameof(SizeMenuTitle));
-            Notify(nameof(ShowsSpecularHighlight));
-            Notify(nameof(HighlightStrength));
-            Notify(nameof(HighlightAngle));
-            UpdateContentSize();
-            ApplyWidgetRegion();
-            RefreshHostedContentAndVisual();
-            SpecularRimLayer?.InvalidateVisual();
-
-            // 立刻触发当前卡片的液态玻璃渲染（跳过 90ms 防抖），尽量在几十毫秒内完成替换。
-            GlassSurface?.RequestRender(immediate: true);
-
             if (_colorfulToGlassHoldTimer == null)
             {
-                _colorfulToGlassHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+                _colorfulToGlassHoldTimer = new DispatcherTimer { Interval = ColorfulToGlassHoldTimeout };
                 _colorfulToGlassHoldTimer.Tick += OnColorfulToGlassHoldElapsed;
             }
+            _colorfulToGlassHoldTimer.Stop();
             _colorfulToGlassHoldTimer.Start();
-            return;
         }
-
-        CancelColorfulHold();
+        else if (_colorfulHoldActive && !isNowGlass)
+        {
+            // 过渡途中目标又切回了非玻璃材质（如快速来回切换）：撤掉快照让新材质正常显示。
+            CancelColorfulHold();
+        }
+        else if (!_colorfulHoldActive && !colorfulToGlass)
+        {
+            // A snapshot captured ahead of a predicted transition that did not happen after all
+            // must not linger and be mistaken for a later switch.
+            DiscardPendingColorfulSnapshot();
+        }
 
         ApplyTransparencyHint();
         ApplyTextRenderingMode();
@@ -518,6 +562,23 @@ public partial class Widget
         // materials share one 高光 angle), so the layer may still hold the previous surface's
         // raster. Repaint it explicitly once the native clip for the new material is applied.
         SpecularRimLayer?.InvalidateVisual();
+
+        // 过渡期间（以及刚开始切到玻璃时）跳过 90ms 防抖立刻求帧；LiquidGlassSurface 会在
+        // 布局拿到真实 Bounds 后马上开算，全彩快照一直盖在上面直到真实玻璃首帧发布。
+        if (isNowGlass && (holdStarted || colorfulToGlass) && GlassSurface is { IsMaterialReady: false })
+        {
+            GlassSurface.RequestRender(immediate: true);
+            // The bindings/layout of this pass normally commit synchronously, but if they land
+            // on a later dispatcher tick the immediate request above hits the visibility guard
+            // and is lost. One deferred retry picks that case up; it is a no-op once the
+            // prepare is already running or the frame has already arrived.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (tornDown) return;
+                if ((_colorfulHoldActive || colorfulToGlass) && GlassSurface is { IsMaterialReady: false, IsPreparing: false })
+                    GlassSurface.RequestRender(immediate: true);
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>
@@ -673,6 +734,7 @@ public partial class Widget
 
         if (ContextMenu != null)
             ContextMenu.Opened -= OnContextMenuOpened;
+        CancelColorfulHold();
         widgetLayoutProvider.DataChanged -= OnWidgetLayoutUpdated;
         appSettingsProvider.DataChanging -= OnAppSettingsChanging;
         appSettingsProvider.DataChanged -= OnAppSettingsUpdated;
@@ -705,8 +767,17 @@ public partial class Widget
     {
         if (tornDown) return;
 
-        RefreshThemeVisuals();
-        (ContentPresenter.Content as IFocusThemedContent)?.OnFocusThemeChanged();
+        try
+        {
+            RefreshThemeVisuals();
+            (ContentPresenter.Content as IFocusThemedContent)?.OnFocusThemeChanged();
+        }
+        finally
+        {
+            // If the predicted FullColor→glass transition was consumed by TryBeginColorfulHold
+            // this is a no-op; otherwise drop the unneeded pre-captured snapshot.
+            DiscardPendingColorfulSnapshot();
+        }
     }
 
     private void OnWidgetLayoutUpdated(object? sender, WidgetLayout? oldLayout, WidgetLayout newLayout)

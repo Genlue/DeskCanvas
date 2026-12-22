@@ -371,11 +371,23 @@ public class LiquidGlassSurface : GlassSurfaceBase
     /// <summary>True once a real GPU or CPU liquid-glass frame has been published for this surface.</summary>
     public bool IsMaterialReady => prepared is { Source: not null } or { Cpu: not null };
 
+    /// <summary>True while a prepare is running on this surface (UI-thread read).</summary>
+    public bool IsPreparing => busy;
+
     /// <summary>Raised on the UI thread immediately after a new liquid-glass frame is published.</summary>
     public event EventHandler? MaterialPublished;
     private bool attached;
     private bool busy;
     private int revision;
+
+    /// <summary>
+    /// An immediate frame was requested while the surface was just made visible and layout had
+    /// not produced real Bounds yet (a FullColor→glass switch turns IsVisible on and asks for a
+    /// frame in the same UI tick). Without this flag that request was a no-op and the first
+    /// prepare only started after the 90 ms Bounds-change debounce — long enough for the
+    /// FullColor hold to time out first. The flag fires the prepare at the instant Bounds lands.
+    /// </summary>
+    private bool pendingImmediateRender;
 
     // A sampled frame arrived while this surface was mid-prepare and was dropped (frames are
     // dropped under load, not queued). For an animated wallpaper the next publish retries the
@@ -411,6 +423,7 @@ public class LiquidGlassSurface : GlassSurfaceBase
         attached = false;
         Active.Remove(this);
         revision++;
+        pendingImmediateRender = false;
         Interlocked.Exchange(ref pendingSampledFrame, 0);
         debounce.Stop();
         if (window != null) window.PositionChanged -= OnPositionChanged;
@@ -570,6 +583,15 @@ public class LiquidGlassSurface : GlassSurfaceBase
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == BoundsProperty && pendingImmediateRender
+            && Bounds.Width >= 1 && Bounds.Height >= 1)
+        {
+            // The deferred immediate request from a just-shown surface: start the prepare now
+            // instead of restarting the debounce and losing another 90 ms.
+            pendingImmediateRender = false;
+            RequestRender(immediate: true);
+            return;
+        }
         if (change.Property == MaterialProperty || change.Property == CornerRadiusProperty
             || change.Property == BoundsProperty || change.Property == IsVisibleProperty
             || change.Property == PreviewProperty || change.Property == SettingsSurfaceProperty
@@ -618,12 +640,23 @@ public class LiquidGlassSurface : GlassSurfaceBase
         LiquidGlassWallpaper.RefreshSamplerState();
         if (!IsVisible || Material?.UsesRenderedGlass != true)
         {
+            pendingImmediateRender = false;
             ReleasePrepared();
             InvalidateVisual();
             return;
         }
         if (immediate || dragActive)
         {
+            if (Bounds.Width < 1 || Bounds.Height < 1)
+            {
+                // Newly shown surface, layout has not sized it yet. Remember the immediate
+                // request so the Bounds change starts the prepare right away (see field docs);
+                // keep a debounce as the fallback if Bounds arrives without a change event.
+                pendingImmediateRender = true;
+                debounce.Start();
+                return;
+            }
+            pendingImmediateRender = false;
             // Under load the frame is dropped, not queued (the existing contract) — but a drag
             // moves the card again in a few milliseconds, so arming one follow-up keeps the last
             // position of the drag from being the one frame that was lost while a prepare ran.

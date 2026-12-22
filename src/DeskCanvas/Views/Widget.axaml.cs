@@ -27,7 +27,7 @@ using DeskCanvas.Views.Controls;
 
 namespace DeskCanvas.Views;
 
-public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
+public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow, IFocusMaterialTransitionPreparable
 {
     private readonly IWidgetLayoutProvider widgetLayoutProvider;
     private readonly IAppSettingsProvider appSettingsProvider;
@@ -295,6 +295,10 @@ public partial class Widget : Window, INotifyPropertyChanged, IFocusThemedWindow
         Width = widgetLayoutProvider.Get().Width;
         Title = $"{widgetLayoutProvider.Get().Type} {widgetLayoutProvider.Get().SubType}";
         DataContext = this;
+        // Seed the material-transition tracker from the material actually rendered first, so
+        // the very first FullColor→LiquidGlass refresh (even before any focus poke or another
+        // settings save) is recognised as a transition and gets the FullColor hold.
+        _lastWasColorful = GlassMaterial.IsColorful;
         
         SetMinMaxSize(false);
         // Text AA follows the card material (see ApplyTextRenderingMode): subpixel over the

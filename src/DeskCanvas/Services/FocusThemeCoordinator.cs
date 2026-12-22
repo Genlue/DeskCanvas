@@ -91,6 +91,10 @@ public sealed class FocusThemeCoordinator : IDisposable
 
         focusWatch.StateChanged += (_, snapshot) =>
         {
+            // Let windows that are about to flip FullColor → rendered glass freeze their
+            // current card pixels before the new state takes effect (the focus-driven twin of
+            // the settings path's DataChanging capture).
+            PrepareFocusMaterialTransition(snapshot);
             state = snapshot;
             Reapply();
         };
@@ -203,6 +207,28 @@ public sealed class FocusThemeCoordinator : IDisposable
         lastPokedWallpaperDark = wallpaperDark;
         lastPokedPalette = wallpaperPalette;
         PokeAll();
+    }
+
+    /// <summary>
+    /// Before <see cref="state"/> moves to <paramref name="next"/>, find the tracked windows
+    /// whose own effective material is about to go from FullColor to rendered glass and let
+    /// them snapshot the still-live FullColor card. Per-screen resolution is used so only
+    /// windows whose screen actually changes material pay for a capture.
+    /// </summary>
+    private void PrepareFocusMaterialTransition(FocusStateSnapshot next)
+    {
+        if (windows.Count == 0) return;
+        var settings = appSettingsProvider.Get();
+        foreach (var reference in windows)
+        {
+            if (!reference.TryGetTarget(out var window) || window is not IFocusMaterialTransitionPreparable preparable)
+                continue;
+            var screen = ResolveWindowScreen(window);
+            var before = ResolveWindowTheme(settings, state, screen);
+            var after = ResolveWindowTheme(settings, next, screen);
+            if (before.IsColorful && after.UsesRenderedGlass)
+                preparable.PrepareForFocusMaterialTransition();
+        }
     }
 
     /// <summary>Tell every tracked window to re-resolve its material (the refresh half of a
