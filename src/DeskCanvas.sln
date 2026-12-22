@@ -12,6 +12,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DeskCanvas.UI", "DeskCanvas
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DeskWidgets", "DeskWidgets\DeskWidgets.csproj", "{A8C4E210-7B3F-4D29-9E11-5C6A8F4D2B90}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DeskCanvas.DataSources", "DeskCanvas.DataSources\DeskCanvas.DataSources.csproj", "{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BluetoothDataSourceHarness", "..\tools\BluetoothDataSourceHarness\BluetoothDataSourceHarness.csproj", "{12162D79-A1DD-4587-BD22-5FD514D2A8C1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -94,5 +98,32 @@ Global
 		{A8C4E210-7B3F-4D29-9E11-5C6A8F4D2B90}.Release|x64.Build.0 = Release|x64
 		{A8C4E210-7B3F-4D29-9E11-5C6A8F4D2B90}.Release|x86.ActiveCfg = Release|x86
 		{A8C4E210-7B3F-4D29-9E11-5C6A8F4D2B90}.Release|x86.Build.0 = Release|x86
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|x64.Build.0 = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Debug|x86.Build.0 = Debug|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|x64.ActiveCfg = Release|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|x64.Build.0 = Release|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|x86.ActiveCfg = Release|Any CPU
+		{9BCCE5F2-883B-47DD-9345-4D16DD56DAB6}.Release|x86.Build.0 = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|x64.Build.0 = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Debug|x86.Build.0 = Debug|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|x64.ActiveCfg = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|x64.Build.0 = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|x86.ActiveCfg = Release|Any CPU
+		{12162D79-A1DD-4587-BD22-5FD514D2A8C1}.Release|x86.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
 	EndGlobalSection
 EndGlobal

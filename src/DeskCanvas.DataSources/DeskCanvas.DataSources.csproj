@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    DeskCanvas.DataSources — 独立、可测试的设备数据源层（当前提供蓝牙设备发现与电量监控）。
+    目标框架直接使用 Windows 10 19041 的 WinRT 投影（DeviceWatcher / BluetoothLEDevice /
+    GattCharacteristic 等），因此无需任何第三方 NuGet 包；WinRT 投影随 TFM 自带。
+    宿主 TFM 为 net10.0，本库刻意不被宿主直接引用，供 Windows 专用组件（DeskWidgets）或
+    独立诊断工具按需消费。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <RootNamespace>DeskCanvas.DataSources</RootNamespace>
+    <AssemblyName>DeskCanvas.DataSources</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- WinRT / PnP 调用全部由运行时 Platform 检查与 try/catch 保护，本库只面向 Windows。 -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+</Project>
