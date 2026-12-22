@@ -1852,6 +1852,13 @@
       background: rgba(128, 128, 138, 0.14);
       border: 1px solid rgba(128, 128, 138, 0.16);
       flex-shrink: 0;
+      box-sizing: border-box;
+    }
+    /* 焦点环画在整个搜索框上（图标 + 输入框 + 清除按钮），并沿用外框自己的 10px 圆角；
+       原生 input 会被 GlassDesign 全局 :focus-visible 规则画出只包右半边的 13px 胶囊描边。 */
+    .dc-maps-search-box:focus-within {
+      border-color: var(--accent, #007AFF);
+      box-shadow: 0 0 0 3px var(--accent-ring, rgb(10 132 255 / 0.35));
     }
     .dc-maps-search-input {
       flex: 1;
@@ -1861,6 +1868,11 @@
       background: transparent;
       color: inherit;
       font-size: 13px;
+    }
+    .dc-maps-search-input:focus,
+    .dc-maps-search-input:focus-visible {
+      outline: none;
+      border-radius: 0;
     }
     .dc-maps-clear-btn {
       width: 18px;
@@ -2094,6 +2106,10 @@
       height: 32px;
       border-radius: 9px;
       background: rgba(128, 128, 138, 0.12);
+      box-sizing: border-box;
+    }
+    .dc-maps-dir-row:focus-within {
+      box-shadow: 0 0 0 3px var(--accent-ring, rgb(10 132 255 / 0.35));
     }
     .dc-maps-dot {
       width: 8px;
@@ -2111,6 +2127,11 @@
       background: transparent;
       color: inherit;
       font-size: 12.5px;
+    }
+    .dc-maps-input:focus,
+    .dc-maps-input:focus-visible {
+      outline: none;
+      border-radius: 0;
     }
     .dc-maps-dir-actions {
       display: flex;
