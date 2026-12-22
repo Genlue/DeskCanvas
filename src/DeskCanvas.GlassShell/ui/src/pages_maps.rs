@@ -147,7 +147,7 @@ struct MapsWeatherResponse {
 // ── WGS-84 ↔ GCJ-02 Coordinate Conversion (for AutoNavi China tiles) ──────────
 
 fn is_gcj02_mode(mode: &str) -> bool {
-    !matches!(mode, "driving" | "minimal")
+    !matches!(mode, "minimal")
 }
 
 fn out_of_china(lat: f64, lon: f64) -> bool {
@@ -252,7 +252,12 @@ fn tile_url(mode: &str, dark: bool, z: i32, x: i64, y: i64) -> (String, Option<S
             (base, Some(labels))
         }
         "driving" => {
-            let base = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+            // AutoNavi road tiles: the OSM tile server is unreachable on many networks in
+            // mainland China, which left the driving mode with a blank map. Driving shares
+            // the GCJ-02 projection with explore/satellite (see is_gcj02_mode).
+            let base = format!(
+                "https://webrd0{sub}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}"
+            );
             (base, None)
         }
         "minimal" => {
@@ -397,6 +402,7 @@ pub fn MapsPage() -> impl IntoView {
     let search_query = RwSignal::new(String::new());
     let search_results = RwSignal::new(Vec::<MapPlaceDto>::new());
     let searching = RwSignal::new(false);
+    let search_attempted = RwSignal::new(false);
     let selected_place = RwSignal::new(None::<MapPlaceDto>);
 
     let route_mode = RwSignal::new("driving".to_string());
@@ -531,9 +537,11 @@ pub fn MapsPage() -> impl IntoView {
         let q = search_query.get_untracked().trim().to_string();
         if q.is_empty() {
             search_results.set(Vec::new());
+            search_attempted.set(false);
             return;
         }
         searching.set(true);
+        search_attempted.set(true);
         spawn_local(async move {
             let res = ipc_call::<MapsSearchResponse>("maps.search", json!({ "query": q })).await;
             searching.set(false);
@@ -619,7 +627,7 @@ pub fn MapsPage() -> impl IntoView {
             routing.set(false);
 
             match res {
-                Ok(r) if r.ok => {
+                Ok(r) if r.ok || !r.points.is_empty() => {
                     let mid_lat = (o_coord.0 + t_lat) / 2.0;
                     let mid_lon = (o_coord.1 + t_lon) / 2.0;
                     center_lat.set(mid_lat);
@@ -1364,6 +1372,7 @@ pub fn MapsPage() -> impl IntoView {
                                             let v = event_target_value(&ev);
                                             if v.trim().is_empty() {
                                                 search_results.set(Vec::new());
+                                                search_attempted.set(false);
                                             }
                                             search_query.set(v);
                                         }
@@ -1381,6 +1390,7 @@ pub fn MapsPage() -> impl IntoView {
                                                 on:click=move |_| {
                                                     search_query.set(String::new());
                                                     search_results.set(Vec::new());
+                                                    search_attempted.set(false);
                                                 }
                                             >"×"</button>
                                         }.into_any()
@@ -1420,6 +1430,13 @@ pub fn MapsPage() -> impl IntoView {
                                                             </button>
                                                         }
                                                     }).collect_view()}
+                                                </div>
+                                            }.into_any();
+                                        }
+                                        if search_attempted.get() && !search_query.get().trim().is_empty() {
+                                            return view! {
+                                                <div class="dc-maps-hint">
+                                                    "未找到相关地点，换个关键词试试（例如：春熙路、故宫博物院）"
                                                 </div>
                                             }.into_any();
                                         }
