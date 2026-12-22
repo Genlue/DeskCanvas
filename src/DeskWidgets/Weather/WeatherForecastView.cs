@@ -493,12 +493,22 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         VisualMode mode, Color primary, IBrush primaryBrush, IBrush secondaryBrush)
     {
         var timeFt = MakeText(pt.Label, 11.5, FontWeight.Medium, secondaryBrush);
-        DrawShadowedText(ctx, timeFt, new Point(cx - timeFt.Width * 0.5, top), mode);
-
-        DrawWeatherGlyph(ctx, pt.Glyph, new Point(cx, top + height * 0.48), 18, mode, primary);
-
         var tFt = MakeText($"{pt.Temp}°", 13.0, FontWeight.SemiBold, primaryBrush);
-        DrawShadowedText(ctx, tFt, new Point(cx - tFt.Width * 0.5, top + height - tFt.Height), mode);
+
+        // Group time / glyph / temperature as one compact stack centered in the strip.
+        // Previously time sat on the strip's top edge and temperature on its bottom edge, so
+        // a taller 4×2 card (and the large sizes) left a big vertical gap around the icon.
+        const double gap = 4.0;
+        var blockH = timeFt.Height + gap + HourlyGlyphSize + gap + tFt.Height;
+        var blockTop = top + Math.Max(0, (height - blockH) * 0.5);
+
+        DrawShadowedText(ctx, timeFt, new Point(cx - timeFt.Width * 0.5, blockTop), mode);
+
+        var glyphCenterY = blockTop + timeFt.Height + gap + HourlyGlyphSize * 0.5;
+        DrawWeatherGlyph(ctx, pt.Glyph, new Point(cx, glyphCenterY), HourlyGlyphSize, mode, primary);
+
+        var tempTop = blockTop + timeFt.Height + gap + HourlyGlyphSize + gap;
+        DrawShadowedText(ctx, tFt, new Point(cx - tFt.Width * 0.5, tempTop), mode);
     }
 
     internal static IBrush BuildSkyBrush(WeatherGlyphKind glyph, bool isNight)
