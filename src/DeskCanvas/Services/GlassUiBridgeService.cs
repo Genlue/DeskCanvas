@@ -328,8 +328,12 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
 
                     if (alive)
                     {
-                        TryFocusProcessWindow(existing);
-                        return true;
+                        if (TryFocusProcessWindow(existing)) return true;
+                        // The process is alive but no window of it can be restored (e.g. its
+                        // window is gone): drop the stale entry and launch a fresh shell below
+                        // instead of silently swallowing the click.
+                        try { existing.Dispose(); } catch { }
+                        runningShells.Remove(singleInstanceKey);
                     }
 
                     try { existing.Dispose(); } catch { }
@@ -399,6 +403,9 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -411,43 +418,152 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
     private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    private static extern bool AllowSetForegroundWindow(int dwProcessId);
+    private static extern IntPtr GetForegroundWindow();
 
-    private static void TryFocusProcessWindow(Process proc)
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    private const int SwShow = 5;
+    private const int SwRestore = 9;
+    private static readonly IntPtr HwndTopMost = new(-1);
+    private static readonly IntPtr HwndNotTopMost = new(-2);
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpShowWindow = 0x0040;
+    private const uint GwOwner = 4;
+
+    /// <summary>
+    /// Surface the main window of an already-running shell process (settings, widget settings,
+    /// onboarding ...). Returns false when the process has no restorable window left, so the
+    /// caller can drop the stale entry and launch a fresh shell.
+    /// <para>
+    /// The previous implementation called <c>ShowWindow(SW_RESTORE)</c> and
+    /// <c>SetForegroundWindow</c> straight from the host process. When the settings window was
+    /// minimized that restored it in the background at best: the host is not the foreground
+    /// process, so Windows silently refused <c>SetForegroundWindow</c> — from the user's side
+    /// the "软件设置" menu click did nothing at all. It also depended on
+    /// <see cref="Process.MainWindowHandle"/> alone, which misses a hidden/owned window. Here
+    /// the window is located by enumerating all top-level windows of the process, restored with
+    /// SW_RESTORE, and actually raised by sharing the input state with the foreground/target
+    /// threads before calling SetForegroundWindow (the standard Win32 foreground-lock bypass).
+    /// </para>
+    /// </summary>
+    private static bool TryFocusProcessWindow(Process proc)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            try { return !proc.HasExited; } catch { return false; }
+        }
+
         try
         {
             proc.Refresh();
-            IntPtr target = proc.MainWindowHandle;
-            if (target == IntPtr.Zero)
-            {
-                uint pid = (uint)proc.Id;
-                EnumWindows((hWnd, _) =>
-                {
-                    GetWindowThreadProcessId(hWnd, out uint wPid);
-                    if (wPid == pid && IsWindowVisible(hWnd))
-                    {
-                        target = hWnd;
-                        return false;
-                    }
-                    return true;
-                }, IntPtr.Zero);
-            }
+            uint pid = (uint)proc.Id;
+            var target = proc.MainWindowHandle;
+            if (!IsProcessTopLevelWindow(target, pid))
+                target = FindProcessWindow(pid);
+            if (target == IntPtr.Zero) return false;
 
-            if (target != IntPtr.Zero)
-            {
-                if (IsIconic(target))
-                    ShowWindow(target, 9); // SW_RESTORE
-                else
-                    ShowWindow(target, 5); // SW_SHOW
-                AllowSetForegroundWindow(proc.Id);
-                BringWindowToTop(target);
-                SetForegroundWindow(target);
-            }
+            RestoreAndActivateWindow(target);
+            return true;
         }
         catch
         {
             // Best-effort foreground activation.
+            return false;
+        }
+    }
+
+    private static bool IsProcessTopLevelWindow(IntPtr hWnd, uint pid) =>
+        hWnd != IntPtr.Zero
+        && IsWindow(hWnd)
+        && GetWindowThreadProcessId(hWnd, out var windowPid) != 0
+        && windowPid == pid;
+
+    /// <summary>
+    /// Pick the process's real top-level window: prefer a visible, unowned window with a
+    /// title (the Tauri main window). Owned popups/tool windows are skipped; if none is visible
+    /// a hidden unowned titled window is returned as a last resort so SW_SHOW can bring it back.
+    /// </summary>
+    private static IntPtr FindProcessWindow(uint pid)
+    {
+        IntPtr best = IntPtr.Zero;
+        var bestScore = -1;
+        EnumWindows((hWnd, _) =>
+        {
+            if (GetWindowThreadProcessId(hWnd, out var windowPid) == 0 || windowPid != pid) return true;
+            if (GetWindow(hWnd, GwOwner) != IntPtr.Zero) return true;
+
+            var visible = IsWindowVisible(hWnd);
+            var titled = GetWindowTextLength(hWnd) > 0;
+            var score = (visible ? 4 : 0) + (titled ? 2 : 0) + (IsIconic(hWnd) ? 0 : 1);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = hWnd;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    private static void RestoreAndActivateWindow(IntPtr target)
+    {
+        var wasMinimized = IsIconic(target);
+
+        // Attach our input queue to the target's (and the current foreground window's) thread so
+        // the foreground lock treats this background host like the foreground process.
+        var foreground = GetForegroundWindow();
+        var currentThread = GetCurrentThreadId();
+        var targetThread = GetWindowThreadProcessId(target, out _);
+        var foregroundThread = foreground != IntPtr.Zero
+            ? GetWindowThreadProcessId(foreground, out _)
+            : 0;
+
+        var attachedToTarget = targetThread != 0 && targetThread != currentThread
+            && AttachThreadInput(currentThread, targetThread, true);
+        var attachedForegroundToTarget = foregroundThread != 0 && targetThread != 0
+            && foregroundThread != targetThread
+            && AttachThreadInput(foregroundThread, targetThread, true);
+        try
+        {
+            ShowWindow(target, wasMinimized ? SwRestore : SwShow);
+
+            // Brief topmost flip is the z-order part that SetForegroundWindow alone cannot
+            // guarantee from a background process.
+            SetWindowPos(target, HwndTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
+            SetWindowPos(target, HwndNotTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
+
+            BringWindowToTop(target);
+            SetForegroundWindow(target);
+            SetFocus(target);
+            if (GetForegroundWindow() != target)
+                SwitchToThisWindow(target, true);
+        }
+        finally
+        {
+            if (attachedForegroundToTarget)
+                AttachThreadInput(foregroundThread, targetThread, false);
+            if (attachedToTarget)
+                AttachThreadInput(currentThread, targetThread, false);
         }
     }
 
