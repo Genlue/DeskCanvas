@@ -500,7 +500,10 @@ public sealed class WeatherForecastView : WeatherWidgetBase
         // a taller 4×2 card (and the large sizes) left a big vertical gap around the icon.
         const double gap = 4.0;
         var blockH = timeFt.Height + gap + HourlyGlyphSize + gap + tFt.Height;
-        var blockTop = top + Math.Max(0, (height - blockH) * 0.5);
+        var slack = Math.Max(0, height - blockH);
+        // Center the stack, then nudge it slightly below the exact middle: the header weight
+        // above and the card's bottom padding made the exactly-centered stack read as too high.
+        var blockTop = top + slack * 0.5 + Math.Min(4.0, slack * 0.3);
 
         DrawShadowedText(ctx, timeFt, new Point(cx - timeFt.Width * 0.5, blockTop), mode);
 
