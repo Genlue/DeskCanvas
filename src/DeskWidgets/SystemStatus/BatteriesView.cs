@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Avalonia;
@@ -7,6 +8,7 @@ using Avalonia.Threading;
 using DeskCanvas.Contracts;
 using DeskCanvas.Core.Interfaces;
 using DeskCanvas.Core.Models;
+using DeskCanvas.DataSources.Bluetooth;
 using DeskWidgets.Helpers;
 using DeskWidgets.Models;
 using DeskWidgets.Services;
@@ -23,11 +25,14 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>, IWidgetActi
     /// </summary>
     public override bool UsesGlassFrameInColorful => true;
 
+    private const int MaxDevices = 4;
+
     private BatteriesModel model => Model;
     private bool disposed => IsDisposed;
+    private readonly BluetoothBatteryDataSource bluetooth;
+    private Task? pendingStop;
+    private IReadOnlyList<BluetoothDeviceInfo> bluetoothSnapshot = [];
     private IReadOnlyList<BatteryDevice> devices;
-    private int refreshInFlight;
-    private int refreshQueued;
 
     private static bool IsZh =>
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
@@ -36,14 +41,32 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>, IWidgetActi
 
     public BatteriesView(BatteriesModel model) : base(model)
     {
+        bluetooth = new BluetoothBatteryDataSource(new BluetoothBatteryDataSourceOptions());
+        bluetooth.DevicesChanged += OnBluetoothDevicesChanged;
+        bluetooth.DiagnosticLogged += OnBluetoothDiagnostic;
+
         devices = PowerService.QueryLocalOnly();
         RegisterTimer(TimeSpan.FromSeconds(15), RefreshDevices);
     }
 
-    protected override void OnAttached() => RefreshDevices();
+    protected override void OnAttached()
+    {
+        if (!IsPreviewMode)
+            StartBluetooth();
+        RefreshDevices();
+    }
+
+    protected override void OnDetached() => StopBluetooth();
 
     protected override void OnModelUpdated(BatteriesModel previous, BatteriesModel current, WidgetLayout layout)
-        => RefreshDevices();
+        => RebuildDevices();
+
+    protected override void OnDispose()
+    {
+        bluetooth.DevicesChanged -= OnBluetoothDevicesChanged;
+        bluetooth.DiagnosticLogged -= OnBluetoothDiagnostic;
+        bluetooth.Dispose();
+    }
 
     /// <summary>
     /// Settings-panel action hook: the "刷新设备列表" button calls this with action=refreshDevices.
@@ -53,48 +76,172 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>, IWidgetActi
         if (string.Equals(action, "refreshDevices", StringComparison.OrdinalIgnoreCase))
         {
             RefreshDevices();
+            if (!IsPreviewMode && bluetooth.State == BluetoothDataSourceState.Running)
+                _ = RefreshBluetoothAsync();
             return Task.FromResult<string?>("ok");
         }
 
         return Task.FromResult<string?>(null);
     }
 
-    private void RefreshDevices()
+    private void StartBluetooth()
     {
         if (disposed) return;
-        if (Interlocked.CompareExchange(ref refreshInFlight, 1, 0) != 0)
+
+        var stop = pendingStop;
+        pendingStop = null;
+        if (stop is not null && !stop.IsCompleted)
         {
-            // A scan is already running; queue one more pass so manual refreshes are never lost.
-            Interlocked.Exchange(ref refreshQueued, 1);
+            // Detach/attach happened while the previous stop was draining: wait for it to
+            // finish before starting a new watcher session so workers can't overlap.
+            _ = RestartAfterStopAsync(stop);
             return;
         }
 
-        var includePeripherals = model.ShowPeripherals;
-        var overrides = model.DeviceTypeOverrides;
-        _ = Task.Run(async () =>
+        StartBluetoothCore();
+    }
+
+    private void StartBluetoothCore()
+    {
+        if (disposed) return;
+        try
         {
-            try
-            {
-                var next = await PowerService.QueryDevicesAsync(includePeripherals, overrides).ConfigureAwait(false);
-                if (disposed) return;
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (disposed) return;
-                    devices = next;
-                    InvalidateVisual();
-                }, DispatcherPriority.Background);
-            }
-            catch
-            {
-                // Keep last known snapshot.
-            }
-            finally
-            {
-                Interlocked.Exchange(ref refreshInFlight, 0);
-                if (!disposed && Interlocked.Exchange(ref refreshQueued, 0) != 0)
-                    Dispatcher.UIThread.Post(RefreshDevices);
-            }
+            bluetooth.Start();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[Batteries] bluetooth start failed: {ex.Message}");
+        }
+    }
+
+    private async Task RestartAfterStopAsync(Task stop)
+    {
+        try
+        {
+            await stop.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed || !IsAttached || IsPreviewMode) return;
+            StartBluetoothCore();
         });
+    }
+
+    private void StopBluetooth()
+    {
+        if (bluetooth.State is BluetoothDataSourceState.Running or BluetoothDataSourceState.Faulted)
+            pendingStop = bluetooth.StopAsync();
+    }
+
+    private async Task RefreshBluetoothAsync()
+    {
+        try
+        {
+            await bluetooth.RefreshAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[Batteries] bluetooth refresh failed: {ex.Message}");
+        }
+    }
+
+    private void OnBluetoothDevicesChanged(object? sender, BluetoothDevicesChangedEventArgs e)
+    {
+        var snapshot = e.Devices;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed) return;
+            bluetoothSnapshot = snapshot;
+            RebuildDevices();
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnBluetoothDiagnostic(object? sender, string line)
+        => Debug.WriteLine($"[Batteries] {line}");
+
+    /// <summary>
+    /// Timer / model-refresh entry point: host battery percentage and remaining time drift on
+    /// their own, while Bluetooth peripherals are pushed by the event-driven data source.
+    /// </summary>
+    private void RefreshDevices() => RebuildDevices();
+
+    /// <summary>Combines the host laptop battery with the latest Bluetooth peripheral snapshot.</summary>
+    private void RebuildDevices()
+    {
+        if (disposed) return;
+
+        var next = new List<BatteryDevice>(MaxDevices);
+        try
+        {
+            foreach (var local in PowerService.QueryLocalOnly())
+            {
+                if (next.Count >= MaxDevices) break;
+                next.Add(local);
+            }
+        }
+        catch
+        {
+            // Keep going with peripherals.
+        }
+
+        if (model.ShowPeripherals)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var local in next)
+                seen.Add(local.Name);
+
+            foreach (var device in bluetoothSnapshot)
+            {
+                if (next.Count >= MaxDevices) break;
+                if (!device.IsConnected) continue;
+                if (device.BatteryLevel is not int level || level is < 0 or > 100) continue;
+                if (string.IsNullOrWhiteSpace(device.Name)) continue;
+                if (!seen.Add(device.Name)) continue;
+
+                next.Add(new BatteryDevice(device.Name, level, false, ResolveDeviceKind(device), -1));
+            }
+        }
+
+        devices = next;
+        InvalidateVisual();
+    }
+
+    private DeviceKind ResolveDeviceKind(BluetoothDeviceInfo device)
+    {
+        var overrides = model.DeviceTypeOverrides;
+        if (overrides is not null)
+        {
+            var name = device.Name;
+            if (overrides.TryGetValue(name, out var mapped)) return mapped;
+            var trimmed = name.Trim();
+            if (trimmed.Length > 0 && overrides.TryGetValue(trimmed, out mapped)) return mapped;
+            foreach (var pair in overrides)
+            {
+                if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(pair.Key, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return pair.Value;
+                }
+            }
+        }
+
+        return device.DeviceType switch
+        {
+            BluetoothDeviceType.Headset => DeviceKind.Headphones,
+            BluetoothDeviceType.Mouse => DeviceKind.Mouse,
+            BluetoothDeviceType.Keyboard => DeviceKind.Keyboard,
+            BluetoothDeviceType.Gamepad => DeviceKind.Controller,
+            // CoD / Appearance could not classify it: fall back to the name keyword heuristics
+            // (keeps phones and Chinese-named accessories recognizable).
+            _ => PowerService.InferDeviceKind(device.Name),
+        };
     }
 
     // ==================== Remaining time / charging copy ====================
