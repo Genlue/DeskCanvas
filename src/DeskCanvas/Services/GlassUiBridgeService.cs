@@ -697,6 +697,13 @@ public sealed partial class GlassUiBridgeService : IGlassUiShellService
                 "region.setDefault" => await SetDefaultRegionAsync(@params).ConfigureAwait(false),
                 "region.clearDefault" => await ClearDefaultRegionAsync().ConfigureAwait(false),
                 "update.check" => await CheckForUpdatesForShellAsync().ConfigureAwait(false),
+                "update.getState" => BuildUpdateState(),
+                "update.download" => StartUpdateDownload(),
+                "update.cancel" => CancelUpdateDownload(),
+                "update.install" => InstallUpdate(),
+                "update.later" => LaterUpdate(),
+                "update.skip" => SkipUpdate(),
+                "update.openBrowser" => OpenUpdateInBrowser(),
                 _ when nativeApps.CanHandle(method) => await nativeApps.HandleAsync(method, @params).ConfigureAwait(false),
                 _ => throw new InvalidOperationException($"Unknown IPC method: {method}"),
             };

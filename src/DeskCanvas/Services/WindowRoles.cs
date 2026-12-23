@@ -118,8 +118,7 @@ public sealed record WindowRoleProfile(
 /// values: EditWidget (ShowInTaskbar=true, EditWidget.axaml:13), ShortcutsEditorWindow
 /// (ShowInTaskbar=true, ShortcutsEditorWindow.axaml:14), and the non-modal windows shown with
 /// plain <c>Show()</c> — GridEditor (ShowInTaskbar=false, GridEditor.axaml:6),
-/// WallpaperAlignDialog (Appearance.axaml.cs:57) and UpdatePopup (About.axaml.cs:55,
-/// GeneralViewModel.cs:249, UpdateService.cs:125). The registration point, not the profile,
+/// WallpaperAlignDialog (Appearance.axaml.cs:57). The registration point, not the profile,
 /// carries those nuances today.</item>
 /// <item><b>Preview</b> — reserved placeholder, all-inert (no implementation exists yet).</item>
 /// <item><b>Spotlight</b> — ShowInTaskbar=false, ZBand=None (summoned above whatever is in front,

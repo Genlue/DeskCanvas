@@ -52,7 +52,7 @@ public partial class About : UserControl
         var (info, result) = await svc.CheckForUpdatesDetailedAsync(isManual: true);
         if (result == UpdateCheckResult.UpdateAvailable && info != null)
         {
-            new UpdatePopup(info, svc).Show();
+            svc.ShowUpdatePrompt(info);
         }
         else
         {

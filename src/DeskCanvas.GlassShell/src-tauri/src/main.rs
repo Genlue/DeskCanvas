@@ -95,6 +95,7 @@ fn apply_process_app_user_model_id(launch: &LaunchContext) {
         "widget-settings" => "DeskCanvas.WidgetSettings",
         "context-menu" => "DeskCanvas.ContextMenu",
         "onboarding" => "DeskCanvas.Onboarding",
+        "update" => "DeskCanvas.Update",
         _ => "DeskCanvas.Settings",
     };
     let wide: Vec<u16> = app_id.encode_utf16().chain(std::iter::once(0)).collect();
@@ -419,6 +420,15 @@ fn main() {
                         let _ = win.set_shadow(true);
                         let _ = win.set_size(LogicalSize::new(680.0, 720.0));
                         let _ = win.set_min_size(Some(LogicalSize::new(520.0, 480.0)));
+                        let _ = win.center();
+                    }
+                    "update" => {
+                        let _ = win.set_decorations(false);
+                        let _ = win.set_shadow(true);
+                        let _ = win.set_resizable(false);
+                        let _ = win.set_title("软件更新");
+                        let _ = win.set_size(LogicalSize::new(560.0, 640.0));
+                        let _ = win.set_min_size(Some(LogicalSize::new(560.0, 640.0)));
                         let _ = win.center();
                     }
                     "native-app" => {

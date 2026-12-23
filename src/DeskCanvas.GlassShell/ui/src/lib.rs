@@ -10,6 +10,7 @@ mod pages_onboarding;
 mod pages_reminders;
 mod pages_schedule;
 mod pages_system;
+mod pages_update;
 mod pages_weather;
 mod ui_helpers;
 
@@ -40,6 +41,7 @@ use pages_system::{
     AboutPage, AdvancedPage, AppearancePage, GeneralPage, MultiScreenPage, ProfilesPage,
     SpotlightPage,
 };
+use pages_update::UpdateShell;
 use ui_helpers::{GlassContextMenuHost, GlassContextMenuState, SettingRow, ValueSlider};
 
 #[wasm_bindgen(inline_js = "export function set_shell_mode(m) { document.documentElement.setAttribute('data-shell-mode', m); } export function get_shell_theme() { try { return localStorage.getItem('dc_shell_theme') || 'system'; } catch (_) { return 'system'; } } export function set_shell_theme(m) { try { localStorage.setItem('dc_shell_theme', m); } catch (_) {} } export function dc_prefers_dark() { try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (_) { return false; } } export function dc_set_root_var(k, v) { document.documentElement.style.setProperty(k, v); }")]
@@ -170,6 +172,7 @@ fn App() -> impl IntoView {
                 "widget-settings" => view! { <WidgetSettingsShell launch=launch /> }.into_any(),
                 "native-app" => view! { <NativeAppShell launch=launch /> }.into_any(),
                 "onboarding" => view! { <OnboardingShell on_accent=on_accent /> }.into_any(),
+                "update" => view! { <UpdateShell on_accent=on_accent /> }.into_any(),
                 _ => view! { <SettingsShell launch=launch /> }.into_any(),
             },
         }}

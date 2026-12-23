@@ -16,8 +16,6 @@ using DeskCanvas.Core;
 using DeskCanvas.Core.Interfaces;
 using DeskCanvas.Core.Models.Settings;
 using DeskCanvas.Core.Services;
-using DeskCanvas.Views;
-
 namespace DeskCanvas.Services;
 
 /// <summary>
@@ -120,10 +118,34 @@ public class UpdateService
         var (info, result) = await CheckForUpdatesDetailedAsync(isManual);
         if (result == UpdateCheckResult.UpdateAvailable && info != null)
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                new UpdatePopup(info, this).Show();
-            });
+            Dispatcher.UIThread.Post(() => ShowUpdatePrompt(info));
+        }
+    }
+
+    /// <summary>
+    /// Opens the GlassDesign software-update secondary window (with its own download/install
+    /// controls), falling back to the release page when the shell executable is unavailable.
+    /// </summary>
+    public void ShowUpdatePrompt(ReleaseInfo info)
+    {
+        if (info is null) return;
+
+        if (App.Services?.GetService(typeof(IGlassUiShellService)) is IGlassUiShellService shell
+            && shell.OpenUpdateWindow(info))
+        {
+            return;
+        }
+
+        try
+        {
+            var url = string.IsNullOrWhiteSpace(info.ReleasePageUrl)
+                ? "https://github.com/Genlue/DeskCanvas/releases/latest"
+                : info.ReleasePageUrl;
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            GlassDiagnostics.Event($"[Update] failed to show update prompt: {ex.Message}");
         }
     }
 

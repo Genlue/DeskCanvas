@@ -248,10 +248,7 @@ public class GeneralViewModel : ReactiveObject, IDisposable
                 UpdateStatusText = !string.IsNullOrWhiteSpace(storedStatus)
                     ? storedStatus
                     : string.Format(Locale.Settings_General_Update_FoundNew, info.Version);
-                Dispatcher.UIThread.Post(() =>
-                {
-                    new UpdatePopup(info, updateService).Show();
-                });
+                updateService.ShowUpdatePrompt(info);
             }
             else if (result == UpdateCheckResult.UpToDate)
             {

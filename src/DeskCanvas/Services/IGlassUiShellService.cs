@@ -29,4 +29,10 @@ public interface IGlassUiShellService : IDisposable
 
     /// <summary>Opens the v5.0 onboarding wizard in GlassDesign shell.</summary>
     void OpenOnboarding(bool migrated = false);
+
+    /// <summary>
+    /// Opens the GlassDesign secondary window for software updates, showing the given release's
+    /// notes and download/install controls. Returns false when the shell executable is unavailable.
+    /// </summary>
+    bool OpenUpdateWindow(ReleaseInfo info);
 }
