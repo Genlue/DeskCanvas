@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.4 安装包</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.5 安装包</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">问题反馈</a> ・
   <a href="BUILDING.md">构建说明</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.4-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.5-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 DeskCanvas 5.0 全面革新
 
-> **v5.0.4**：新增离线中国区县级地名索引（372 个地级市 + 2814 个区县），天气城市搜索、天气小组件与默认地区搜索现在可直接选择「郫都区」等区县；海外及未收录地点仍回退 Open-Meteo 地理编码。
+> **v5.0.5**：电量小组件改用事件驱动的蓝牙设备数据源（DeviceWatcher + PnP 电量属性 + BLE GATT 兜底），蓝牙外设电量变化实时推送；修复地图地理编码/路线服务商不可达与驾车瓦片问题；修复设置窗口最小化后重新打开无法恢复、全彩切换液态玻璃重影，以及天气小时条对齐与滚动。
 
 1. **统一 HyperAppleGlass 液态玻璃引擎**
    - Skia 运行时着色器 + 13-tap mip 降采样，atlas 子着色器缓存消除整屏纹理重传，静态桌面整屏锚定采样 + 拖拽同帧定位，并接入事件驱动 WGC 实时捕获。
@@ -73,7 +73,7 @@ pwsh -File ./build.ps1 -Setup -NoPause
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.4-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.5-x64-Setup.exe`
 
 ---
 

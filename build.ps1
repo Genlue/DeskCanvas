@@ -285,7 +285,7 @@ try {
         Write-Host "==> Building Setup Installer ($Runtime)..." -ForegroundColor Cyan
         $assemblyInfo = Get-Content (Join-Path $root "src\DeskCanvas\AssemblyInfo.cs") -Raw
         $appVerMatch = [regex]::Match($assemblyInfo, 'AssemblyVersion\("([0-9\.]+)"\)')
-        $appVer = if ($appVerMatch.Success) { $appVerMatch.Groups[1].Value } else { "5.0.4" }
+        $appVer = if ($appVerMatch.Success) { $appVerMatch.Groups[1].Value } else { "5.0.5" }
 
         $arch = switch ($Runtime) {
             "win-x64" { "x64" }
@@ -329,7 +329,7 @@ try {
         $wxsPath = Join-Path $root "installer\Package.wxs"
         $wxsContent = Get-Content $wxsPath -Raw
         $verMatch = [regex]::Match($wxsContent, 'Version="([0-9\.]+)"')
-        $wxsVer = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "5.0.4" }
+        $wxsVer = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "5.0.5" }
 
         # Keep the installer's version in step with the app. The app version lives in
         # src\DeskCanvas\AssemblyInfo.cs, so reading it here means a release can never ship an MSI
