@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.5 Release</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">Download v5.0.6 Release</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">Report an Issue</a> ・
   <a href="BUILDING.md">Build Guide</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.5-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.6-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 What's New in DeskCanvas 5.0
 
-> **v5.0.5**: the Batteries widget now runs on the event-driven Bluetooth battery data source (DeviceWatcher + PnP battery property with BLE GATT fallback) for live peripheral battery updates; fixes unreachable map geocoding/routing providers and driving tiles, restores minimized Settings windows when reopened, holds FullColor until LiquidGlass's first frame, and aligns the weather hourly strip with scrolling at all sizes.
+> **v5.0.6**: the software update prompt is now a GlassDesign secondary window (matching Settings, with download progress, cancel, install now, skip version and open-in-browser actions); the Batteries widget runs on the event-driven Bluetooth data source, alongside the v5.0.5 map provider and driving-tile fixes, minimized Settings restore, FullColor first-frame hold, and weather hourly strip alignment/scrolling.
 
 1. **Unified HyperAppleGlass Rendering Engine**
    - Native Skia runtime shader optics with 13-tap mip downsampling, cached atlas sub-shaders, static full-screen anchored sampling for instant drag positioning, and event-driven WGC live capture.
@@ -73,7 +73,7 @@ Output:
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.5-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.6-x64-Setup.exe`
 
 ---
 

@@ -3,4 +3,4 @@
 [assembly: AssemblyTitle("DeskCanvas.Core")]
 [assembly: AssemblyDescription("Core functionality for DeskCanvas")]
 [assembly: AssemblyCompany("Genlue")]
-[assembly: AssemblyVersion("5.0.5")]
+[assembly: AssemblyVersion("5.0.6")]
