@@ -157,6 +157,18 @@ public sealed partial class GlassUiBridgeService
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             displayMonitor.Refresh();
+            // Refresh() is debounced around display changes: it keeps the previous
+            // Attached snapshot while the topology settles. Placing against that
+            // snapshot put the card on a screen that no longer exists (e.g. a remote
+            // tool's virtual display) — the save "succeeded", the widget was hidden by
+            // the topology guard and then closed on reconciliation. Refuse instead of
+            // reporting a phantom success.
+            if (displayMonitor.IsTopologyChanging)
+            {
+                outcome = new JsonObject { ["placed"] = false, ["error"] = "显示器正在切换，请稍后重试" };
+                return;
+            }
+
             var attachedList = displayMonitor.Attached;
             var attached = (!string.IsNullOrWhiteSpace(targetScreenId)
                     ? displayMonitor.FindByConfigId(targetScreenId)

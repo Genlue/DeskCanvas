@@ -256,7 +256,7 @@ public static class WidgetZOrder
              prev = GetWindow(prev, GW_HWNDPREV))
         {
             if (prev == self) continue;
-            if (!IsWindowVisible(prev)) continue;
+            if (!IsWindowVisible(prev) || IsIconic(prev)) continue;
             if (!IsTopmostWindow(prev) && !IsDesktopBackdrop(prev) && !IsDesktopShell(prev)) return prev;
         }
 
@@ -445,33 +445,28 @@ public static class WidgetZOrder
     }
 
     /// <summary>
-    /// The highest visible <see cref="IsDesktopBackdrop"/> window contiguous with the shell
-    /// window (<c>Progman</c>/<c>WorkerW</c>), or <see cref="IntPtr.Zero"/> when none is present.
-    /// Invisible windows, desktop-shell windows and widget-band windows are skipped so a widget
-    /// already trapped below the backdrop still finds it and lifts back above it.
+    /// The highest visible <see cref="IsDesktopBackdrop"/> window in the normal band, or
+    /// <see cref="IntPtr.Zero"/> when none is present.
+    /// <para>
+    /// The backdrop is NOT required to be contiguous with the desktop shell: minimized
+    /// windows keep <c>WS_VISIBLE</c> and stay in the z-order as off-screen ghost windows
+    /// (a 159×27 placeholder at -25600) interleaved between the shell and the backdrop.
+    /// The old shell-relative walk stopped at the first such ghost and concluded there was
+    /// no backdrop, so widgets were lowered to <c>HWND_BOTTOM</c> underneath MyDockFinder's
+    /// top band and had their top sliced off. Scanning the chain from the top for the first
+    /// visible, non-minimized backdrop is independent of whatever interleaves below it.
+    /// </para>
     /// </summary>
     private static IntPtr TopDesktopBackdrop()
     {
-        var shell = GetShellWindow();
-        if (shell == IntPtr.Zero) return IntPtr.Zero;
-
-        var top = IntPtr.Zero;
-        for (var cur = GetWindow(shell, GW_HWNDPREV);
+        for (var cur = GetTopWindow(IntPtr.Zero);
              cur != IntPtr.Zero;
-             cur = GetWindow(cur, GW_HWNDPREV))
+             cur = GetWindow(cur, GW_HWNDNEXT))
         {
-            if (!IsWindowVisible(cur) || IsDesktopShell(cur)) continue;
-            bool isBandMember;
-            lock (gate) isBandMember = widgetHandles.ContainsKey(cur);
-            if (isBandMember) continue;
-            if (IsDesktopBackdrop(cur))
-            {
-                top = cur;
-                continue;
-            }
-            break;
+            if (!IsWindowVisible(cur) || IsIconic(cur) || IsDesktopShell(cur)) continue;
+            if (IsDesktopBackdrop(cur)) return cur;
         }
-        return top;
+        return IntPtr.Zero;
     }
 
     /// <summary>
@@ -489,7 +484,10 @@ public static class WidgetZOrder
              prev = GetWindow(prev, GW_HWNDPREV))
         {
             if (prev == self) continue;
-            if (!IsWindowVisible(prev)) continue;
+            // Minimized windows stay WS_VISIBLE in the chain at their off-screen resting
+            // position; anchoring on one would be harmless visually but makes the anchor
+            // depend on ghost placement. Skip them like invisible windows.
+            if (!IsWindowVisible(prev) || IsIconic(prev)) continue;
             if (IsTopmostWindow(prev) || IsDesktopBackdrop(prev) || IsDesktopShell(prev)) continue;
             return prev;
         }
@@ -550,6 +548,10 @@ public static class WidgetZOrder
                  below = GetWindow(below, GW_HWNDNEXT))
             {
                 if (!IsWindowVisible(below)) continue;
+                // Minimized application windows remain visible in the chain at their
+                // off-screen ghost position; they do not cover the widget, so they are
+                // not band violations (counting them made every correction re-fire).
+                if (IsIconic(below)) continue;
                 if (below == backdrop)
                 {
                     seenBackdropBelow = true;

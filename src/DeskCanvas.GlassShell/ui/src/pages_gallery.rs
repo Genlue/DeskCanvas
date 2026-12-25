@@ -20,19 +20,42 @@ pub fn GalleryPage(
     let span_indices = RwSignal::new(HashMap::<String, usize>::new());
     let expanded_cats = RwSignal::new(HashSet::<String>::new());
 
+    // The screens signal is shared with the shell and may predate a display hot-plug
+    // (e.g. a remote-control virtual screen disappearing). Re-read it whenever the
+    // gallery mounts so placement never targets a screen that is no longer attached.
+    {
+        let screens = screens;
+        spawn_local(async move {
+            if let Ok(sc) = ipc_call::<ScreensListResult>("screens.refresh", serde_json::json!({})).await {
+                screens.set(sc);
+            }
+        });
+    }
+
+    // Reconcile the selection with the current attached list: a display can vanish
+    // while the page is open (virtual screen / unplugged monitor), leaving a stale
+    // device name selected that the dropdown no longer offers and placement cannot
+    // resolve. Fall back to the primary (or first) attached screen.
     Effect::new(move |_| {
         let sc = screens.get();
-        if selected_screen.get_untracked().is_empty() && !sc.attached.is_empty() {
-            let preferred = sc
-                .attached
-                .iter()
-                .find(|s| s.is_primary)
-                .or_else(|| sc.attached.first())
-                .map(|s| s.device_name.clone())
-                .unwrap_or_default();
-            if !preferred.is_empty() {
-                selected_screen.set(preferred);
-            }
+        if sc.attached.is_empty() {
+            return;
+        }
+        let current = selected_screen.get_untracked();
+        let still_attached = !current.is_empty()
+            && sc.attached.iter().any(|s| s.device_name == current);
+        if still_attached {
+            return;
+        }
+        let preferred = sc
+            .attached
+            .iter()
+            .find(|s| s.is_primary)
+            .or_else(|| sc.attached.first())
+            .map(|s| s.device_name.clone())
+            .unwrap_or_default();
+        if !preferred.is_empty() {
+            selected_screen.set(preferred);
         }
     });
 

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using DeskCanvas.Contracts;
 using DeskCanvas.Core.Models;
 using DeskWidgets.Helpers;
@@ -24,6 +25,7 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
     // Markdown body hosted as a clipped, hit-test-transparent child below the yellow header.
     private readonly Border markdownHost;
     private string? markdownRenderKey;
+    private bool markdownHostSyncPosted;
 
     public NoteSingleView() : this(new NotesModel(), null) { }
 
@@ -173,7 +175,18 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
         // 4. Markdown body (default rendering path)
         if (!string.IsNullOrWhiteSpace(pinnedMarkdown))
         {
-            UpdateMarkdownHost(w, h, mode, isDark, monoFg, padX, bodyTop);
+            // Render() draws the card surface; the markdown itself lives in the child host.
+            // Its size/visibility/content can only be computed here (theme, scale, bounds),
+            // but mutating the visual tree during a render pass throws
+            // "Visual was invalidated during the render pass" and crashes the whole app.
+            // Compare the target state here and hand the mutation to the dispatcher, which
+            // runs after the render pass; the next layout tick applies it.
+            var bottomPad = Math.Clamp(h * 0.045, 8, 12);
+            var margin = new Thickness(padX, bodyTop, padX, bottomPad);
+            var fontSize = Math.Clamp(w * 0.058, 10.5, 12.5);
+            var key = $"{markdownRevision}|{mode}|{isDark}|{fontSize:F1}";
+            if (!markdownHost.IsVisible || markdownHost.Margin != margin || markdownRenderKey != key)
+                ScheduleMarkdownHostSync();
             return;
         }
 
@@ -197,13 +210,49 @@ public sealed class NoteSingleView : FixedWidgetBase<NotesModel>
 
     private void HideMarkdownHost()
     {
-        if (markdownHost.IsVisible)
-            markdownHost.IsVisible = false;
+        if (!markdownHost.IsVisible && markdownRenderKey == null) return;
+        ScheduleMarkdownHostSync();
     }
 
-    private void UpdateMarkdownHost(
-        double w, double h, VisualMode mode, bool isDark, Color monoFg, double padX, double bodyTop)
+    /// <summary>
+    /// Queue a markdown-host sync after the current render pass. The host's margin,
+    /// visibility and child content are visual-tree mutations and are illegal inside
+    /// <see cref="Render"/> (Avalonia throws "Visual was invalidated during the render pass").
+    /// </summary>
+    private void ScheduleMarkdownHostSync()
     {
+        if (markdownHostSyncPosted) return;
+        markdownHostSyncPosted = true;
+        Dispatcher.UIThread.Post(SyncMarkdownHost, DispatcherPriority.Normal);
+    }
+
+    private void SyncMarkdownHost()
+    {
+        markdownHostSyncPosted = false;
+        if (IsDisposed || !IsAttached) return;
+
+        if (pinnedNote == null || string.IsNullOrWhiteSpace(pinnedMarkdown))
+        {
+            if (markdownHost.IsVisible)
+                markdownHost.IsVisible = false;
+            markdownRenderKey = null;
+            return;
+        }
+
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        if (w <= 4 || h <= 4) return;
+
+        var mode = WidgetHelper.ResolveVisualMode(this);
+        var isDark = WidgetHelper.IsDarkMode(this);
+        var monoFg = mode == VisualMode.Tinted
+            ? WidgetHelper.ResolveTintColor(this, Colors.White)
+            : WidgetHelper.ResolveMonoColor(this, Colors.White);
+
+        var headerH = Math.Clamp(h * 0.25, 34, 46);
+        var dotY = headerH + 6.5;
+        var padX = Math.Clamp(w * 0.085, 14, 18);
+        var bodyTop = dotY + 12.0;
         var bottomPad = Math.Clamp(h * 0.045, 8, 12);
         var margin = new Thickness(padX, bodyTop, padX, bottomPad);
         if (markdownHost.Margin != margin)
