@@ -9,13 +9,13 @@
 </div>
 
 <h3 align="center">
-  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.6 安装包</a></b> ・
+  <b><a href="https://github.com/Genlue/DeskCanvas/releases">下载 v5.0.7 安装包</a></b> ・
   <a href="https://github.com/Genlue/DeskCanvas/issues">问题反馈</a> ・
   <a href="BUILDING.md">构建说明</a>
 </h3>
 
 <div align="center">
-  <img src="https://img.shields.io/badge/Version-5.0.6-blue"/>
+  <img src="https://img.shields.io/badge/Version-5.0.7-blue"/>
   <img src="https://img.shields.io/badge/.NET-10.0-blue?logo=dotnet"/>
   <img src="https://img.shields.io/badge/Avalonia-12.1-purple?logo=avaloniaui"/>
   <img src="https://img.shields.io/badge/GlassDesign-Tauri%202%20%2B%20Leptos%20WASM-0078D6"/>
@@ -32,7 +32,7 @@
 
 ## 🌟 DeskCanvas 5.0 全面革新
 
-> **v5.0.6**：软件更新界面改用 GlassDesign 二级窗口（与设置中心同款玻璃界面，支持下载进度、取消下载、立即安装、跳过此版本与在浏览器中打开）；电量小组件改用事件驱动的蓝牙设备数据源（DeviceWatcher + PnP 电量属性 + BLE GATT 兜底），并包含地图地理编码/路线服务商与驾车瓦片修复、设置窗口最小化恢复、全彩切换首帧时序以及天气小时条对齐与滚动等 v5.0.5 改进。
+> **v5.0.7**：修复便签组件在渲染阶段修改子控件导致的崩溃及重启后无法启动的问题；修复虚拟屏（远程控制虚拟显示器）消失后组件库“提示添加成功但组件不出现”的问题；修复开启 MyDockFinder 时组件顶部被其桌面背景条裁切的问题。
 
 1. **统一 HyperAppleGlass 液态玻璃引擎**
    - Skia 运行时着色器 + 13-tap mip 降采样，atlas 子着色器缓存消除整屏纹理重传，静态桌面整屏锚定采样 + 拖拽同帧定位，并接入事件驱动 WGC 实时捕获。
@@ -73,7 +73,7 @@ pwsh -File ./build.ps1 -Setup -NoPause
 - `dist/win-x64/DeskCanvas.exe`
 - `dist/win-x64/deskcanvas-glass-shell.exe`
 - `dist/win-x64/NativeApps/DeskCanvas.*.exe`
-- `dist/installer/DeskCanvas-5.0.6-x64-Setup.exe`
+- `dist/installer/DeskCanvas-5.0.7-x64-Setup.exe`
 
 ---
 
