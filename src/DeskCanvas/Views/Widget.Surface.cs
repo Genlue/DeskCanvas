@@ -274,8 +274,8 @@ public partial class Widget
     /// the specular rim, the overlay placement, the content size and the native window region.
     /// </summary>
     private bool _lastWasColorful;
-    private RenderTargetBitmap? _heldColorfulSnapshot;
-    private RenderTargetBitmap? _pendingColorfulSnapshot;
+    private Bitmap? _heldColorfulSnapshot;
+    private Bitmap? _pendingColorfulSnapshot;
     private DispatcherTimer? _colorfulToGlassHoldTimer;
     private bool _waitingForGlassPublish;
     /// <summary>
@@ -344,7 +344,7 @@ public partial class Widget
         _pendingColorfulSnapshot = null;
     }
 
-    private RenderTargetBitmap? CaptureColorfulSnapshot()
+    private Bitmap? CaptureColorfulSnapshot()
     {
         if (Border == null) return null;
         var w = Border.Bounds.Width > 0 ? Border.Bounds.Width : Border.Width;
@@ -354,11 +354,7 @@ public partial class Widget
         try
         {
             var scale = RenderScaling > 0 ? RenderScaling : 1.0;
-            var pxW = Math.Max(1, (int)Math.Ceiling(w * scale));
-            var pxH = Math.Max(1, (int)Math.Ceiling(h * scale));
-            var snapshot = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            snapshot.Render(Border);
-            return snapshot;
+            return ScaledVisualRenderer.Capture(Border, w, h, scale);
         }
         catch
         {

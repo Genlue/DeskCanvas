@@ -66,7 +66,21 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(4, 0, 4, 6),
+            Background = Brushes.Transparent,
             IsVisible = false,
+        };
+        headerTitleText.PointerEntered += (_, _) =>
+        {
+            if (TryGetWatchedFolder(out _))
+                headerTitleText.Opacity = 0.78;
+        };
+        headerTitleText.PointerExited += (_, _) => headerTitleText.Opacity = 1.0;
+        headerTitleText.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(headerTitleText).Properties.IsLeftButtonPressed) return;
+            if (!TryGetWatchedFolder(out var path)) return;
+            e.Handled = true;
+            LaunchPath(path);
         };
         DockPanel.SetDock(headerTitleText, Dock.Top);
 
@@ -366,12 +380,17 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
                 ? Path.GetFileName(model.WatchFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
                 : string.Empty);
         bool titleVisible = model.ShowTitle && !string.IsNullOrWhiteSpace(resolvedTitle);
+        string watchFolderPath = string.Empty;
+        bool canOpenWatchFolder = titleVisible && TryGetWatchedFolder(out watchFolderPath);
         headerTitleText.IsVisible = titleVisible;
         headerTitleText.Text = resolvedTitle;
         headerTitleText.FontFamily = WidgetHelper.AppleFont;
         headerTitleText.FontSize = 14;
         headerTitleText.FontWeight = model.BoldTitle ? FontWeight.Bold : FontWeight.Normal;
         headerTitleText.Foreground = new SolidColorBrush(inkPrimary);
+        headerTitleText.Cursor = canOpenWatchFolder ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        ToolTip.SetTip(headerTitleText, canOpenWatchFolder ? watchFolderPath : null);
+        if (!canOpenWatchFolder) headerTitleText.Opacity = 1.0;
         headerTitleText.RenderTransform = new TranslateTransform(ComputeTitleOffset(titleVisible, pad, resolvedTitle), 0);
 
         scrollViewer.VerticalScrollBarVisibility = model.ShowScrollbar
@@ -720,6 +739,18 @@ public sealed class FolderView : DeskWidgetBase<FolderModel>
             ? Path.GetFileNameWithoutExtension(trimmed)
             : Path.GetFileName(trimmed);
         return string.IsNullOrEmpty(name) ? path : name;
+    }
+
+    private bool TryGetWatchedFolder(out string path)
+    {
+        var raw = model.WatchFolder?.Trim();
+        if (!string.IsNullOrWhiteSpace(raw) && Directory.Exists(raw))
+        {
+            path = raw;
+            return true;
+        }
+        path = string.Empty;
+        return false;
     }
 
     private static void LaunchPath(string path)

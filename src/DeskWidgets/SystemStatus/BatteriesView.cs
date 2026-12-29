@@ -247,15 +247,13 @@ public sealed class BatteriesView : FixedWidgetBase<BatteriesModel>, IWidgetActi
     // ==================== Remaining time / charging copy ====================
 
     /// <summary>
-    /// "充电中" while charging, or the estimated remaining time for the host laptop battery.
-    /// Returns null when ShowRemainingTime is off or no estimate is available.
+    /// Estimated remaining time for the host laptop battery while discharging.
+    /// Returns null when ShowRemainingTime is off, while charging (the bolt badge already
+    /// indicates charging), or when no estimate is available.
     /// </summary>
     private string? RemainingCaption(BatteryDevice dev)
     {
-        if (!model.ShowRemainingTime) return null;
-
-        if (dev.IsCharging)
-            return IsZh ? "充电中" : "Charging";
+        if (!model.ShowRemainingTime || dev.IsCharging) return null;
 
         if (dev.Kind != DeviceKind.Laptop || dev.RemainingMinutes <= 0)
             return null;

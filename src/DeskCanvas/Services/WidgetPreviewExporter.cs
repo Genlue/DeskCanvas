@@ -229,10 +229,7 @@ public static class WidgetPreviewExporter
                                 control.InvalidateVisual();
                                 await Task.Delay(LayoutSettleMs);
 
-                                using var bitmap = new RenderTargetBitmap(
-                                    new PixelSize((int)(stageW * Scale), (int)(stageH * Scale)),
-                                    new Vector(96 * Scale, 96 * Scale));
-                                bitmap.Render(stageFrame);
+                                using var bitmap = ScaledVisualRenderer.Capture(stageFrame, stageW, stageH, Scale);
                                 using (var stream = File.Create(path)) bitmap.Save(stream, new PngBitmapEncoderOptions());
                                 written++;
                                 stale.Add(path);
